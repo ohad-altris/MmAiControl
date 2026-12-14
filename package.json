@@ -1,0 +1,19 @@
+{
+  "name": "mm-ai-control",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MM AI Control Center: read-only control room for the market-making estate",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test core/dist/test/",
+    "status": "node core/dist/src/cli/estate-status.js",
+    "status:replay": "node core/dist/src/cli/estate-status.js --replay fixtures/baseline.json",
+    "budget": "node tools/bench/measure.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "~5.9.0"
+  }
+}

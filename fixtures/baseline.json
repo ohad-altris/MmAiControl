@@ -1,0 +1,257 @@
+{
+ "version": 1,
+ "recordedAt": "2026-12-14T14:44:51.087Z",
+ "note": "estate-status",
+ "http": [
+  {
+   "url": "http://127.0.0.1:46381/health",
+   "error": "unreachable"
+  },
+  {
+   "url": "http://127.0.0.1:46380/health",
+   "error": "unreachable"
+  },
+  {
+   "url": "http://127.0.0.1:46280/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"aeron\":\"ok\",\"analytics\":\"ok\",\"db\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\",\"replay\":\"ok\"}",
+   "ms": 307
+  },
+  {
+   "url": "http://127.0.0.1:46391/health",
+   "error": "unreachable"
+  },
+  {
+   "url": "http://127.0.0.1:46390/health",
+   "error": "unreachable"
+  },
+  {
+   "url": "http://127.0.0.1:46383/health",
+   "error": "unreachable"
+  },
+  {
+   "url": "http://127.0.0.1:46382/health",
+   "error": "unreachable"
+  },
+  {
+   "url": "http://127.0.0.1:46281/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"checks\":{\"aeron\":\"ok\",\"db\":\"ok\",\"meridian\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\"},\"seats_independent\":true,\"service\":\"sentinel\",\"status\":\"ok\"}",
+   "ms": 392
+  },
+  {
+   "url": "http://127.0.0.1:46282/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"last_dividend_poll_ok\":true,\"last_dividend_poll_time\":\"2026-12-14T13:00:02Z\",\"service\":\"pulse\",\"session\":\"connected\",\"session_since\":\"2026-12-14T07:18:35Z\",\"status\":\"ok\"}",
+   "ms": 395
+  },
+  {
+   "url": "http://127.0.0.1:46283/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"all_mcp_servers\":\"ok\",\"claude\":\"ok\",\"db\":\"ok\",\"mcp\":\"ok\",\"status\":\"ok\"}",
+   "ms": 398
+  },
+  {
+   "url": "http://127.0.0.1:46290/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"status\":\"ok\",\"db\":\"ok\",\"pms_grpc\":\"ok\"}",
+   "ms": 518
+  },
+  {
+   "url": "http://127.0.0.1:46291/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"checks\":{\"gui_loss_deadman\":{\"enabled\":true,\"meridian_url\":\"http://localhost:8080\",\"disable_all_armed\":true,\"sentinel_url\":\"http://localhost:8081\",\"grace_window_sec\":60,\"guardian_down_sent\":0,\"disable_all_sent\":0,\"seat_aware\":true,\"seats_resolvable\":true,\"group_action_armed\":true,\"group_stop_sent\":0},\"nats\":\"ok\",\"redis\":\"ok\",\"websocket_sessions\":7},\"seats_independent\":true,\"service\":\"conduit\",\"status\":\"ok\",\"ws_auth\":[\"subprotocol\",\"query\"],\"ws_reauth\":true}",
+   "ms": 519
+  },
+  {
+   "url": "http://127.0.0.1:46180/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"aeron\":\"ok\",\"analytics\":\"ok\",\"db\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\",\"replay\":\"ok\"}",
+   "ms": 435
+  },
+  {
+   "url": "http://127.0.0.1:46182/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"last_dividend_poll_ok\":true,\"last_dividend_poll_time\":\"2026-12-14T13:00:04Z\",\"service\":\"pulse\",\"session\":\"connected\",\"session_since\":\"2026-12-14T07:19:51Z\",\"status\":\"ok\"}",
+   "ms": 436
+  },
+  {
+   "url": "http://127.0.0.1:46181/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"checks\":{\"aeron\":\"ok\",\"db\":\"ok\",\"meridian\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\"},\"seats_independent\":true,\"service\":\"sentinel\",\"status\":\"ok\"}",
+   "ms": 452
+  },
+  {
+   "url": "http://127.0.0.1:46183/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"all_mcp_servers\":\"ok\",\"claude\":\"ok\",\"db\":\"ok\",\"mcp\":\"ok\",\"status\":\"ok\"}",
+   "ms": 453
+  },
+  {
+   "url": "http://127.0.0.1:46191/health",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"checks\":{\"gui_loss_deadman\":{\"enabled\":true,\"meridian_url\":\"http://localhost:8080\",\"disable_all_armed\":true,\"sentinel_url\":\"http://localhost:8081\",\"grace_window_sec\":60,\"guardian_down_sent\":0,\"disable_all_sent\":0,\"seat_aware\":true,\"seats_resolvable\":true,\"group_action_armed\":true,\"group_stop_sent\":0},\"nats\":\"ok\",\"redis\":\"ok\",\"websocket_sessions\":21},\"seats_independent\":true,\"service\":\"conduit\",\"status\":\"ok\",\"ws_auth\":[\"subprotocol\",\"query\"],\"ws_reauth\":false}",
+   "ms": 453
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"build_time\":\"2026-12-13T22:47:30Z\",\"git_dirty\":false,\"git_sha\":\"704fc7978f1ca6325e266201337ebd1e84f80147\",\"open_off_seat\":false,\"seat_gateway_own\":true,\"seats_independent\":true,\"service\":\"meridian\",\"site_admin_seat_reads\":false,\"site_gateway_follows_groups\":true}",
+   "ms": 134
+  },
+  {
+   "url": "http://127.0.0.1:46281/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"service\":\"sentinel\",\"git_sha\":\"704fc7978f1ca6325e266201337ebd1e84f80147\",\"git_dirty\":false,\"build_time\":\"2026-12-13T22:47:30Z\",\"go_version\":\"go1.24.1\",\"started\":\"2026-12-13T22:50:30Z\",\"profile\":\"\",\"seats_independent\":true,\"site_admin_seat_tools\":false}",
+   "ms": 137
+  },
+  {
+   "url": "http://127.0.0.1:46190/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"status\":\"ok\",\"db\":\"ok\",\"pms_grpc\":\"ok\"}",
+   "ms": 578
+  },
+  {
+   "url": "http://127.0.0.1:46282/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"build_time\":\"2026-12-13T22:47:30Z\",\"git_dirty\":false,\"git_sha\":\"704fc7978f1ca6325e266201337ebd1e84f80147\",\"service\":\"pulse\"}",
+   "ms": 260
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"build_time\":\"2026-12-14T07:17:19Z\",\"git_dirty\":false,\"git_sha\":\"704fc7978f1ca6325e266201337ebd1e84f80147\",\"open_off_seat\":true,\"seat_gateway_own\":true,\"seats_independent\":true,\"service\":\"meridian\",\"site_admin_seat_reads\":true,\"site_gateway_follows_groups\":true}",
+   "ms": 148
+  },
+  {
+   "url": "http://127.0.0.1:46181/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"service\":\"sentinel\",\"git_sha\":\"704fc7978f1ca6325e266201337ebd1e84f80147\",\"git_dirty\":false,\"build_time\":\"2026-12-14T07:17:19Z\",\"go_version\":\"go1.24.1\",\"started\":\"2026-12-14T07:20:00Z\",\"profile\":\"\",\"seats_independent\":true,\"site_admin_seat_tools\":true}",
+   "ms": 149
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"open\":true}",
+   "ms": 135
+  },
+  {
+   "url": "http://127.0.0.1:46182/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"build_time\":\"2026-12-14T07:17:19Z\",\"git_dirty\":false,\"git_sha\":\"704fc7978f1ca6325e266201337ebd1e84f80147\",\"service\":\"pulse\"}",
+   "ms": 292
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway",
+   "status": 200,
+   "contentType": "application/json; charset=utf-8",
+   "body": "{\"open\":true}",
+   "ms": 148
+  }
+ ],
+ "box": [
+  {
+   "alias": "ny51",
+   "command": "hostname; uptime",
+   "code": 0,
+   "stdout": "ny51\n 14:44:55 up 107 days, 17:29, 10 users,  load average: 9.72, 10.13, 10.10\n",
+   "ms": 1856
+  },
+  {
+   "alias": "ny51",
+   "command": "pgrep -a '^apex'",
+   "code": 0,
+   "stdout": "2648264 apex_md_distributor\n2944862 apex_pillar_request_broker\n2952506 apex",
+   "ms": 1867
+  },
+  {
+   "alias": "ny5",
+   "command": "hostname; uptime",
+   "code": 0,
+   "stdout": "ny01\n 14:44:55 up 4 days,  3:38,  8 users,  load average: 0.08, 0.02, 0.01\n",
+   "ms": 1860
+  },
+  {
+   "alias": "ny5",
+   "command": "cat /run/apex/clock_status.json",
+   "code": 0,
+   "stdout": "{\"locked\":true,\"offset_ns\":25.0,\"servo_state\":\"ptp:sync/servo:sync\",\"gm_id\":\"000c:ecff:fe0f:0dda\",\"updated_at\":1797259493}\n",
+   "ms": 1856
+  },
+  {
+   "alias": "ny51",
+   "command": "cat /run/apex/clock_status.json",
+   "code": 0,
+   "stdout": "{\"locked\":true,\"offset_ns\":39.5,\"servo_state\":\"ptp:sync/servo:sync\",\"gm_id\":\"000c:ecff:fe0f:0dda\",\"updated_at\":1797259494}\n",
+   "ms": 1868
+  },
+  {
+   "alias": "ny5",
+   "command": "ls -1 /opt/trading/logs/sessions | tail -n 1",
+   "code": 0,
+   "stdout": "20260904_050843\n",
+   "ms": 1862
+  },
+  {
+   "alias": "ny51",
+   "command": "ls -1 /opt/trading/logs/sessions | tail -n 1",
+   "code": 0,
+   "stdout": "20261213_225013\n",
+   "ms": 1870
+  },
+  {
+   "alias": "ny5",
+   "command": "pgrep -a '^apex'",
+   "code": 1,
+   "stdout": "",
+   "ms": 1911
+  },
+  {
+   "alias": "aur",
+   "command": "ls -1 /opt/trading/logs/sessions | tail -n 1",
+   "code": 0,
+   "stdout": "20261214_071948\n",
+   "ms": 2030
+  },
+  {
+   "alias": "aur",
+   "command": "hostname; uptime",
+   "code": 0,
+   "stdout": "aur-01\n 14:44:55 up 312 days, 26 min, 13 users,  load average: 10.76, 10.78, 9.72\n",
+   "ms": 2042
+  },
+  {
+   "alias": "aur",
+   "command": "cat /run/apex/clock_status.json",
+   "code": 0,
+   "stdout": "{\"locked\":true,\"offset_ns\":13.0,\"servo_state\":\"ptp:sync/servo:sync\",\"gm_id\":\"000c:ecff:fe0f:043b\",\"updated_at\":1797259495}\n",
+   "ms": 2038
+  },
+  {
+   "alias": "aur",
+   "command": "pgrep -a '^apex'",
+   "code": 0,
+   "stdout": "1040336 apex",
+   "ms": 2053
+  }
+ ]
+}

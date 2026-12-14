@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>canvas bench</title>
+<style>html,body{margin:0;background:#05070b}canvas{display:block}</style></head>
+<body><canvas id="c" width="1280" height="800"></canvas>
+<script>
+// Draws a scene as heavy as the planned estate map (isometric objects, link particles, labels)
+// with plain 2D canvas, and reports how long a frame takes on this PC.
+(function(){
+var cv=document.getElementById('c'),g=cv.getContext('2d'),W=cv.width,H=cv.height;
+var OBJ=220,PART=700,LAB=24,SECONDS=6;
+function iso(x,y,z){return [W/2+(x-y)*22,H/2+(x+y)*11-z*18]}
+var objs=[];for(var i=0;i<OBJ;i++)objs.push({x:(i%20)-10,y:Math.floor(i/20)-5,h:.4+((i*37)%10)/6,c:'hsl('+((i*47)%360)+',60%,45%)'});
+var links=[];for(var j=0;j<28;j++)links.push({a:objs[(j*7)%OBJ],b:objs[(j*13+50)%OBJ],lift:2+j%4});
+var parts=[];for(var k=0;k<PART;k++)parts.push({l:links[k%links.length],t:(k*0.6180339)%1,v:.1+(k%7)*.03});
+function box(o){var a=iso(o.x,o.y,0),b=iso(o.x+.7,o.y,0),c=iso(o.x+.7,o.y+.7,0),d=iso(o.x,o.y+.7,0),A=iso(o.x,o.y,o.h),B=iso(o.x+.7,o.y,o.h),C=iso(o.x+.7,o.y+.7,o.h),D=iso(o.x,o.y+.7,o.h);
+ g.fillStyle=o.c;g.beginPath();g.moveTo(A[0],A[1]);g.lineTo(B[0],B[1]);g.lineTo(C[0],C[1]);g.lineTo(D[0],D[1]);g.closePath();g.fill();
+ g.globalAlpha=.7;g.beginPath();g.moveTo(D[0],D[1]);g.lineTo(C[0],C[1]);g.lineTo(c[0],c[1]);g.lineTo(d[0],d[1]);g.closePath();g.fill();
+ g.globalAlpha=.45;g.beginPath();g.moveTo(B[0],B[1]);g.lineTo(C[0],C[1]);g.lineTo(c[0],c[1]);g.lineTo(b[0],b[1]);g.closePath();g.fill();g.globalAlpha=1;
+ g.strokeStyle='rgba(255,255,255,.35)';g.lineWidth=1;g.beginPath();g.moveTo(A[0],A[1]);g.lineTo(B[0],B[1]);g.lineTo(C[0],C[1]);g.lineTo(D[0],D[1]);g.closePath();g.stroke()}
+function pt(l,t){var a=iso(l.a.x,l.a.y,l.a.h),b=iso(l.b.x,l.b.y,l.b.h),mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-l.lift*18,u=1-t;return [u*u*a[0]+2*u*t*mx+t*t*b[0],u*u*a[1]+2*u*t*my+t*t*b[1]]}
+function frame(dt){
+ g.fillStyle='#05070b';g.fillRect(0,0,W,H);
+ g.strokeStyle='rgba(120,160,220,.08)';g.lineWidth=1;g.beginPath();
+ for(var i=-12;i<=12;i++){var a=iso(i,-7,0),b=iso(i,7,0),c=iso(-12,i*7/12,0),d=iso(12,i*7/12,0);g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.moveTo(c[0],c[1]);g.lineTo(d[0],d[1])}g.stroke();
+ for(var o=0;o<OBJ;o++)box(objs[o]);
+ g.strokeStyle='rgba(56,189,248,.45)';g.lineWidth=1.2;
+ for(var l=0;l<links.length;l++){var L=links[l],a2=iso(L.a.x,L.a.y,L.a.h),b2=iso(L.b.x,L.b.y,L.b.h);g.beginPath();g.moveTo(a2[0],a2[1]);g.quadraticCurveTo((a2[0]+b2[0])/2,(a2[1]+b2[1])/2-L.lift*18,b2[0],b2[1]);g.stroke()}
+ g.fillStyle='#7dd3fc';
+ for(var p=0;p<PART;p++){var P=parts[p];P.t+=dt*P.v;if(P.t>1)P.t-=1;var q=pt(P.l,P.t);g.fillRect(q[0]-1.5,q[1]-1.5,3,3)}
+ g.font='11px monospace';g.fillStyle='#e8ecf4';
+ for(var t=0;t<LAB;t++){var ob=objs[(t*9)%OBJ],s=iso(ob.x,ob.y,ob.h+.4);g.fillText('label-'+t+' 12/12 quoting',s[0],s[1])}
+}
+var draws=[],gaps=[],last=0,start=0;
+function tick(now){
+ if(!start){start=now;last=now}
+ var dt=(now-last)/1000;if(now>last)gaps.push(now-last);last=now;
+ var t0=performance.now();frame(dt);draws.push(performance.now()-t0);
+ if(now-start<SECONDS*1000)requestAnimationFrame(tick);else done(now-start)
+}
+function pct(a,p){var s=a.slice().sort(function(x,y){return x-y});return s[Math.min(s.length-1,Math.floor(s.length*p))]}
+function avg(a){return a.reduce(function(x,y){return x+y},0)/a.length}
+function done(ms){
+ var r={objects:OBJ,particles:PART,labels:LAB,width:W,height:H,seconds:+(ms/1000).toFixed(2),frames:draws.length,
+  fps:+(draws.length/(ms/1000)).toFixed(1),drawMsAvg:+avg(draws).toFixed(2),drawMsP95:+pct(draws,.95).toFixed(2),drawMsMax:+Math.max.apply(null,draws).toFixed(2),
+  gapMsP95:+pct(gaps,.95).toFixed(1),ua:navigator.userAgent,cores:navigator.hardwareConcurrency,
+  heapMB:performance.memory?+(performance.memory.usedJSHeapSize/1048576).toFixed(1):null};
+ document.title='done '+JSON.stringify(r);
+ fetch('/result',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(r)}).catch(function(){});
+}
+requestAnimationFrame(tick);
+})();
+</script></body></html>

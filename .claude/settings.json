@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*deploy.sh*)",
+      "Bash(*full_cycle.sh*)",
+      "Bash(*ensure_aur_tunnel*)",
+      "Bash(*ensure_ny51_tunnel*)",
+      "Bash(*ensure_ledger_tunnel*)",
+      "Bash(*wsl --shutdown*)",
+      "Bash(*wsl.exe --shutdown*)",
+      "Bash(*wsl --terminate*)",
+      "Bash(*wsl.exe --terminate*)",
+      "Bash(*mstsc*)",
+      "Bash(*xfreerdp*)",
+      "Bash(*ipmitool*)",
+      "Bash(*orders/outstanding *)",
+      "Bash(*orders/outstanding)",
+      "Bash(*orders/outstanding/*)"
+    ]
+  }
+}

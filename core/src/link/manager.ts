@@ -1,0 +1,199 @@
+/**
+ * The Link manager: one ssh process per site that forwards this PC's lane ports to the box's loopback.
+ *
+ * It only ever runs `ssh -N` with local forwards. It binds 127.0.0.1 on this PC in the 46xxx range,
+ * never a seat port, and it never forwards a port in FORBIDDEN_REMOTE_PORTS. It starts nothing on a
+ * box, and it stops only the ssh processes it started itself.
+ */
+import { spawn as nodeSpawn } from 'node:child_process';
+import { connect } from 'node:net';
+import {
+  FORBIDDEN_REMOTE_PORTS, LANE_MAX, LANE_MIN, SERVICES, SERVICE_NAMES, SSH_ALIAS, isSite, lanePort, type Site,
+} from '../sites.js';
+
+export interface Forward {
+  readonly local: number;
+  readonly remote: number;
+}
+
+export function forwardsFor(site: Site): Forward[] {
+  return SERVICE_NAMES.map((svc) => ({ local: lanePort(site, svc), remote: SERVICES[svc].remotePort }));
+}
+
+/** The exact ssh argument list for a site. Pure, so the tests can pin it. */
+export function sshArgs(site: Site): string[] {
+  if (!isSite(site)) throw new Error('not a site');
+  const args = [
+    '-N', '-T',
+    '-o', 'BatchMode=yes',
+    '-o', 'ExitOnForwardFailure=yes',
+    '-o', 'StrictHostKeyChecking=yes',
+    '-o', 'ConnectTimeout=10',
+    '-o', 'ServerAliveInterval=15',
+    '-o', 'ServerAliveCountMax=3',
+    // Its own connection: the forwards must die with this process, not live on in a shared master.
+    '-o', 'ControlMaster=no',
+    '-o', 'ControlPath=none',
+    '-o', 'ForwardAgent=no',
+    '-o', 'ForwardX11=no',
+    '-o', 'PermitLocalCommand=no',
+    '-o', 'GatewayPorts=no',
+  ];
+  for (const f of forwardsFor(site)) {
+    if (!Number.isInteger(f.local) || f.local < LANE_MIN || f.local > LANE_MAX) throw new Error(`lane port ${f.local} is outside the application's range`);
+    if (FORBIDDEN_REMOTE_PORTS.includes(f.remote)) throw new Error(`remote port ${f.remote} must never be forwarded`);
+    args.push('-L', `127.0.0.1:${f.local}:127.0.0.1:${f.remote}`);
+  }
+  args.push('--', SSH_ALIAS[site]);
+  return args;
+}
+
+export interface LinkChild {
+  kill(): void;
+  onExit(cb: (code: number | null) => void): void;
+  readonly pid: number | undefined;
+}
+
+export type Spawner = (args: readonly string[]) => LinkChild;
+/** Resolves true when something accepts a TCP connection on 127.0.0.1:port. */
+export type Probe = (port: number) => Promise<boolean>;
+
+export const sshSpawner: Spawner = (args) => {
+  const child = nodeSpawn('ssh', [...args], { stdio: 'ignore' });
+  const cbs: Array<(code: number | null) => void> = [];
+  let done = false;
+  const fire = (code: number | null): void => { if (!done) { done = true; for (const cb of cbs) cb(code); } };
+  child.on('exit', (code) => fire(code));
+  // ssh could not be started at all: report it as an exit so nobody waits for it.
+  child.on('error', () => fire(255));
+  return {
+    pid: child.pid,
+    kill: () => { child.kill('SIGTERM'); },
+    onExit: (cb) => { cbs.push(cb); },
+  };
+};
+
+export const tcpProbe: Probe = (port) =>
+  new Promise((resolve) => {
+    const sock = connect({ host: '127.0.0.1', port });
+    const done = (ok: boolean): void => { sock.destroy(); resolve(ok); };
+    sock.setTimeout(800, () => done(false));
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+  });
+
+export type LinkState = 'down' | 'starting' | 'up' | 'failed';
+
+export interface LinkStatus {
+  readonly site: Site;
+  readonly state: LinkState;
+  readonly detail: string;
+  readonly ms: number;
+}
+
+export interface LinkManagerOptions {
+  readonly spawn?: Spawner;
+  readonly probe?: Probe;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly upTimeoutMs?: number;
+}
+
+export class LinkManager {
+  private readonly children = new Map<Site, LinkChild>();
+  private readonly states = new Map<Site, LinkStatus>();
+  private readonly inflight = new Map<Site, Promise<LinkStatus>>();
+  private readonly spawn: Spawner;
+  private readonly probe: Probe;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly upTimeoutMs: number;
+
+  constructor(opts: LinkManagerOptions = {}) {
+    this.spawn = opts.spawn ?? sshSpawner;
+    this.probe = opts.probe ?? tcpProbe;
+    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.upTimeoutMs = opts.upTimeoutMs ?? 20_000;
+  }
+
+  status(site: Site): LinkStatus {
+    return this.states.get(site) ?? { site, state: 'down', detail: 'not started', ms: 0 };
+  }
+
+  /**
+   * Opens the site's forwards. Refuses when a lane port is already answered by something else.
+   * Two calls for one site share one attempt: there is never a second ssh for a site.
+   */
+  up(site: Site): Promise<LinkStatus> {
+    if (!isSite(site)) return Promise.resolve({ site, state: 'failed', detail: 'not a site', ms: 0 });
+    const running = this.inflight.get(site);
+    if (running) return running;
+    if (this.children.has(site)) return Promise.resolve(this.status(site));
+    const attempt = this.open(site).finally(() => { this.inflight.delete(site); });
+    this.inflight.set(site, attempt);
+    return attempt;
+  }
+
+  private async open(site: Site): Promise<LinkStatus> {
+    const t0 = Date.now();
+    const set = (state: LinkState, detail: string): LinkStatus => {
+      const st = { site, state, detail, ms: Date.now() - t0 };
+      this.states.set(site, st);
+      return st;
+    };
+    const lanes = forwardsFor(site).map((f) => f.local);
+    let child: LinkChild | undefined;
+    let exited: number | null | undefined;
+    const fail = (detail: string): LinkStatus => {
+      if (child) {
+        if (this.children.get(site) === child) this.children.delete(site);
+        if (exited === undefined) child.kill();
+      }
+      return set('failed', detail);
+    };
+    try {
+      for (const port of lanes) {
+        if (await this.probe(port)) return fail(`lane port ${port} is already in use by another program; not touching it`);
+      }
+      set('starting', 'ssh starting');
+      const mine = this.spawn(sshArgs(site));
+      child = mine;
+      mine.onExit((code) => {
+        exited = code;
+        if (this.children.get(site) === mine) {
+          this.children.delete(site);
+          this.states.set(site, { site, state: 'down', detail: `ssh exited (${code ?? 'signal'})`, ms: Date.now() - t0 });
+        }
+      });
+      this.children.set(site, mine);
+      while (Date.now() - t0 < this.upTimeoutMs) {
+        if (exited !== undefined) return fail(`ssh exited with code ${exited ?? 'signal'} before the link came up`);
+        if (await this.probe(lanes[0] as number)) {
+          // The lane answers. If another program had taken a lane, ssh exits now (ExitOnForwardFailure):
+          // give it a moment, then require our own ssh to be alive and every lane to answer.
+          await this.sleep(300);
+          if (exited !== undefined) return fail(`ssh exited with code ${exited ?? 'signal'}: a lane is held by another program`);
+          for (const port of lanes) {
+            if (!(await this.probe(port))) return fail(`lane port ${port} did not open`);
+          }
+          return set('up', `forwarding ${lanes.length} lanes`);
+        }
+        await this.sleep(150);
+      }
+      return fail(`link did not come up in ${this.upTimeoutMs} ms`);
+    } catch (e) {
+      return fail(`link could not be opened: ${e instanceof Error ? e.message : 'error'}`);
+    }
+  }
+
+  /** Stops the ssh process this manager started for the site, if any. */
+  down(site: Site): void {
+    const child = this.children.get(site);
+    if (!child) return;
+    this.children.delete(site);
+    child.kill();
+    this.states.set(site, { site, state: 'down', detail: 'stopped', ms: 0 });
+  }
+
+  downAll(): void {
+    for (const site of [...this.children.keys()]) this.down(site);
+  }
+}

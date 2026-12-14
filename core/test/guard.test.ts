@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { MemoryAccessLog } from '../src/guard/access-log.js';
+import { Guard, GuardRefusal, decide, type DecideState, type GetRequest, type RefusalCode } from '../src/guard/guard.js';
+import { ALLOW, NEVER, type AllowRule } from '../src/guard/routes.js';
+import type { RawResponse, Transport } from '../src/guard/transport.js';
+import { LANE_MAX, LANE_MIN, SERVICE_NAMES, SITES, lanePort, type Service, type Site } from '../src/sites.js';
+
+const st = (over: Partial<DecideState> = {}): DecideState => ({ paused: false, hasToken: () => false, lastSent: new Map(), now: 1_000_000, ...over });
+const req = (service: Service, path: string, query?: Record<string, string>, site: Site = 'aur'): GetRequest =>
+  query ? { site, service, path, query } : { site, service, path };
+const codeOf = (r: GetRequest, s = st()): RefusalCode | 'ok' => { const d = decide(r, s); return d.ok ? 'ok' : d.code; };
+
+/** A concrete path for a rule, with valid sample parameters. */
+function sample(rule: AllowRule): string {
+  return rule.path.split('/').map((seg) => {
+    if (!seg.startsWith(':')) return seg;
+    return seg.slice(1) === 'group' ? 'MM' : '158';
+  }).join('/');
+}
+
+class SpyTransport implements Transport {
+  readonly urls: string[] = [];
+  constructor(private readonly answer: Partial<RawResponse> = {}) {}
+  async get(url: string): Promise<RawResponse> {
+    this.urls.push(url);
+    return { status: 200, contentType: 'application/json', body: '{"ok":true}', ms: 1, ...this.answer };
+  }
+}
+
+const OUTSTANDING = '/api/v1/orders/outstanding';
+
+test('allowed reads become the exact lane URL', () => {
+  const d = decide(req('meridian', '/api/v1/gateway'), st());
+  assert.ok(d.ok);
+  assert.equal(d.url, 'http://127.0.0.1:46180/api/v1/gateway');
+  const d2 = decide(req('sentinel', '/health', undefined, 'ny51'), st());
+  assert.ok(d2.ok);
+  assert.equal(d2.url, 'http://127.0.0.1:46281/health');
+  const d3 = decide(req('meridian', '/api/v1/positions', { book: 'physical' }, 'ny5'), st());
+  assert.ok(d3.ok);
+  assert.equal(d3.url, 'http://127.0.0.1:46380/api/v1/positions?book=physical');
+  assert.equal(codeOf(req('meridian', `${OUTSTANDING}-count`)), 'ok');
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/158')), 'ok');
+  assert.equal(codeOf(req('pulse', '/health.dealerweb')), 'ok');
+  assert.equal(codeOf(req('pulse', '/api/v1/health.dealerweb')), 'not-allowed');
+  assert.equal(codeOf(req('pulse', '/health.dealerweb/securities.csv')), 'not-allowed');
+});
+
+test('every route that changes state is refused, on every service and site', () => {
+  const never = [
+    OUTSTANDING, `${OUTSTANDING}/158`, `${OUTSTANDING}/`,
+    '/api/v1/dte/probe', '/api/v1/reports/eod/download', '/api/v1/reports/a/b/download',
+    '/api/v1/quoters/12/templates', '/ws', '/api/v1/ws', '/admin/reload', '/api/v1/admin/x', '/api/v1/gateway/auth-probe',
+  ];
+  for (const site of SITES) for (const service of SERVICE_NAMES) for (const path of never) {
+    const d = decide({ site, service, path }, st({ hasToken: () => true }));
+    assert.equal(d.ok, false, `${site} ${service} ${path} must be refused`);
+  }
+  assert.equal(codeOf(req('meridian', OUTSTANDING)), 'never');
+  assert.equal(codeOf(req('meridian', `${OUTSTANDING}/158`)), 'never');
+  assert.equal(codeOf(req('pulse', '/api/v1/dte/probe')), 'never');
+  assert.equal(codeOf(req('sentinel', '/api/v1/quoters/12/templates'), st({ hasToken: () => true })), 'never');
+});
+
+test('anything not on the allow-list is refused', () => {
+  const cases: Array<[Service, string]> = [
+    ['meridian', '/api/v1'], ['meridian', '/api/v1/orders'], ['meridian', '/api/v1/orders/cancel'],
+    ['meridian', '/api/v1/gateway/open'], ['meridian', '/api/v1/gateway/close'], ['meridian', '/metrics'],
+    ['sentinel', '/api/v1/auth/login'], ['sentinel', '/api/v1/trader/enable'], ['oracle', '/api/v1/build-info'],
+    ['oracle', '/api/v1/chat'], ['prism', '/api/v1/run'], ['conduitAdmin', '/api/v1/gateway'], ['engineMetrics', '/health'],
+    ['pulse', '/api/v1/gateway'], ['sentinel', '/api/v1/gateway'], ['meridian', '/api/v1/trader/state'],
+    ['meridian', '/api/v1/positions/158'], ['meridian', '/api/v1/market/book'], ['meridian', '/health/extra'],
+  ];
+  for (const [service, path] of cases) assert.equal(codeOf(req(service, path), st({ hasToken: () => true })), 'not-allowed', `${service} ${path}`);
+});
+
+test('malformed paths never reach a rule', () => {
+  const bad = [
+    '', '/', 'health', 'http://10.0.0.1/health', '//10.0.0.1/health', '/health?x=1', '/health#x', '/health/', '/api/v1//gateway',
+    '/api/v1/../v1/gateway', '/api/v1/./gateway', '/api/v1/gateway/..', '/api/v1/%2e%2e/orders/x', '/api/v1/orders%2Fx',
+    '/api/v1/gateway\r\nHost: x', '/api/v1/gateway x', '/api/v1/gateway\t', '/api/v1/gateway\\..\\orders', '/@10.0.0.1/health',
+    '/api/v1/gateway;x', '/api/v1/gateway:8081', '/api/v1/.hidden', `/${'a'.repeat(300)}`, '/api/v1/gateway\u0000', '/api/v1/gate‮way',
+    '/api/v1/gateway∕x', '/api/v1/gаteway',
+  ];
+  for (const path of bad) assert.equal(codeOf(req('meridian', path)), 'bad-path', JSON.stringify(path));
+  for (const path of [null, undefined, 7, {}, ['/health']]) {
+    assert.equal(codeOf({ site: 'aur', service: 'meridian', path: path as unknown as string }), 'bad-path');
+  }
+});
+
+test('unknown site or service is refused, including prototype names', () => {
+  for (const site of ['', 'AUR', 'aur ', 'ny', 'constructor', '__proto__', 'toString', 'aur-trader-01', '192.0.2.10']) {
+    assert.equal(codeOf({ site: site as Site, service: 'meridian', path: '/health' }), 'bad-site', site);
+  }
+  for (const service of ['', 'conduit', 'conduitSocket', 'postgres', 'nats', 'constructor', '__proto__', 'hasOwnProperty', 'Meridian']) {
+    assert.equal(codeOf({ site: 'aur', service: service as Service, path: '/health' }), 'bad-service', service);
+  }
+});
+
+test('parameters and query are validated before anything is sent', () => {
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/abc')), 'bad-param');
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/1-2')), 'bad-param');
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/1234567890')), 'bad-param');
+  assert.equal(codeOf(req('meridian', '/api/v1/gateway/group/mm')), 'bad-param');
+  assert.equal(codeOf(req('meridian', '/api/v1/gateway/group/MM')), 'ok');
+  assert.equal(codeOf(req('meridian', '/api/v1/gateway', { x: '1' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { book: 'physical', extra: '1' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { book: 'a b' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { book: 'x&y=1' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { book: '../x' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', JSON.parse('{"__proto__":"x"}') as Record<string, string>)), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { constructor: 'x' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { toString: 'x' })), 'bad-query');
+  assert.equal(codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: { book: ['a', 'b'] as unknown as string } }), 'bad-query');
+  assert.equal(codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: [] as unknown as Record<string, string> }), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '2026-12-14T07:19:00Z' })), 'ok');
+});
+
+test('a non-display instrument cannot be asked for', () => {
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/276')), 'non-display');
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/277')), 'non-display');
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/0276')), 'non-display');
+  assert.equal(codeOf(req('meridian', '/api/v1/market/book/275')), 'ok');
+});
+
+test('routes that need the read-only login are refused until a token exists', () => {
+  const needs = ALLOW.filter((r) => r.needsToken);
+  assert.ok(needs.length >= 25);
+  for (const r of needs) {
+    assert.equal(codeOf(req(r.service, sample(r))), 'needs-login', r.path);
+    assert.equal(codeOf(req(r.service, sample(r)), st({ hasToken: () => true })), 'ok', r.path);
+  }
+  for (const r of ALLOW.filter((x) => x.service === 'sentinel' && x.path.startsWith('/api/v1/') && x.path !== '/api/v1/build-info')) {
+    assert.equal(r.needsToken, true, `Sentinel ${r.path} must need the login: a failed Sentinel GET writes an audit row`);
+  }
+});
+
+test('the once-a-minute route is held to its rate', () => {
+  const path = '/api/v1/credit-line';
+  const last = new Map([[`aur meridian ${path}`, 1_000_000 - 30_000]]);
+  assert.equal(codeOf(req('meridian', path), st({ hasToken: () => true, lastSent: last })), 'too-soon');
+  assert.equal(codeOf(req('meridian', path), st({ hasToken: () => true, lastSent: last, now: 1_000_000 + 31_000 })), 'ok');
+  assert.equal(codeOf(req('meridian', path, undefined, 'ny51'), st({ hasToken: () => true, lastSent: last })), 'ok');
+});
+
+test('pause refuses everything', () => {
+  for (const r of ALLOW) assert.equal(codeOf(req(r.service, sample(r)), st({ paused: true, hasToken: () => true })), 'paused');
+});
+
+test('the tables are consistent: every allow rule is reachable and none is also on the never list', () => {
+  for (const r of ALLOW) {
+    const p = sample(r);
+    for (const n of NEVER) assert.equal(n.re.test(p), false, `${r.path} is on both lists`);
+    const d = decide(req(r.service, p), st({ hasToken: () => true }));
+    assert.ok(d.ok, `${r.service} ${r.path} is not reachable`);
+    assert.equal(d.rule, r, `${r.service} ${r.path} is shadowed by an earlier rule`);
+    for (const seg of r.path.split('/')) if (seg.startsWith(':')) assert.ok(r.params?.[seg.slice(1)], `${r.path}: parameter ${seg} has no validator`);
+    for (const re of [...Object.values(r.params ?? {}), ...Object.values(r.query ?? {}).map((q) => q.re)]) {
+      assert.ok(re.source.startsWith('^') && re.source.endsWith('$'), `${r.path}: validator ${re} is not anchored`);
+      assert.equal(re.global || re.sticky, false);
+    }
+  }
+});
+
+test('fuzz: no generated request yields a URL outside the lanes, the allow-list or its own path', () => {
+  const pieces = ['api', 'v1', 'orders', 'outstanding', 'outstanding-count', 'working-top', 'gateway', 'group', 'MM', 'health', 'ready',
+    'metrics', 'build-info', 'positions', 'summary', 'lots', 'market', 'book', 'quotes', '276', '158', '..', '.', '', 'ws', 'admin',
+    'dte', 'probe', 'quoters', 'templates', 'reports', 'eod', 'download', 'fills', 'today', '%2e%2e', 'a b', 'x?y', '#', '@h', 'trader', 'state'];
+  let seed = 20261214;
+  const rnd = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  let okCount = 0;
+  for (let i = 0; i < 60_000; i++) {
+    const n = 1 + rnd(6);
+    const path = `/${Array.from({ length: n }, () => pieces[rnd(pieces.length)]).join('/')}`;
+    const service = SERVICE_NAMES[rnd(SERVICE_NAMES.length)] as Service;
+    const site = SITES[rnd(SITES.length)] as Site;
+    const d = decide({ site, service, path }, st({ hasToken: () => true }));
+    if (!d.ok) continue;
+    okCount++;
+    const u = new URL(d.url);
+    assert.equal(u.hostname, '127.0.0.1');
+    assert.equal(Number(u.port), lanePort(site, service));
+    assert.ok(Number(u.port) >= LANE_MIN && Number(u.port) <= LANE_MAX);
+    assert.equal(u.pathname, path, 'the URL parser must not rewrite the path');
+    assert.equal(u.search, '');
+    for (const nv of NEVER) assert.equal(nv.re.test(path), false, `never-route allowed: ${path}`);
+    assert.ok(!/\/orders\/outstanding(\/|$)/.test(path));
+  }
+  assert.ok(okCount > 50, `fuzz reached only ${okCount} allowed requests`);
+});
+
+test('Guard.get: a refusal throws, is logged, and the transport is never called', async () => {
+  const spy = new SpyTransport();
+  const log = new MemoryAccessLog();
+  const guard = new Guard({ transport: spy, log });
+  await assert.rejects(guard.get(req('meridian', OUTSTANDING)), (e) => e instanceof GuardRefusal && e.code === 'never');
+  await assert.rejects(guard.get(req('sentinel', '/api/v1/trader/state')), (e) => e instanceof GuardRefusal && e.code === 'needs-login');
+  await assert.rejects(guard.get(req('meridian', '/api/v1/market/book/276')), (e) => e instanceof GuardRefusal && e.code === 'non-display');
+  assert.deepEqual(spy.urls, []);
+  assert.deepEqual(log.entries.map((e) => `${e.decision}:${e.code}`), ['refused:never', 'refused:needs-login', 'refused:non-display']);
+  assert.equal(guard.stats.refused, 3);
+});
+
+test('Guard.get: an allowed read is sent once, scrubbed and logged without its body', async () => {
+  const body = JSON.stringify({ quotes: [{ instrument_id: 158, bid: 1 }, { instrument_id: 276, bid: 71.2 }, { symbol: 'CLF7', last: 70 }] });
+  const spy = new SpyTransport({ body });
+  const log = new MemoryAccessLog();
+  const guard = new Guard({ transport: spy, log });
+  const r = await guard.get(req('meridian', '/api/v1/market/quotes'));
+  assert.deepEqual(spy.urls, ['http://127.0.0.1:46180/api/v1/market/quotes']);
+  assert.deepEqual(r.json, { quotes: [{ instrument_id: 158, bid: 1 }] });
+  assert.equal(r.dropped, 2);
+  assert.ok(!r.text.includes('71.2') && !r.text.includes('CLF7'));
+  assert.equal(log.entries.length, 1);
+  assert.ok(!JSON.stringify(log.entries).includes('bid'));
+  guard.pause();
+  await assert.rejects(guard.get(req('meridian', '/health')), (e) => e instanceof GuardRefusal && e.code === 'paused');
+  guard.resume();
+  await guard.get(req('meridian', '/health'));
+  assert.equal(spy.urls.length, 2);
+});

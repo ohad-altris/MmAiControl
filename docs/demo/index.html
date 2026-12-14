@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MM AI Control Center demo</title>
+<meta name="claude:search" content="Interactive visual demo of the MM AI Control Center, a read-only trading control room application. It shows a rotating 3D scene of three sites with servers, seats, venues and moving data links, plus pages for seats, trading ladders and fills, incidents, an AI question panel, a Claude Code style workbench and a five-account usage launcher. Dark instrument-panel look; all figures are example data. Also called the control center mockup or prototype.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* one dark world, by choice: an instrument panel. frame = top bar / left rail / page / Ask dock */
+  color-scheme:dark;
+  --bg:#05070b; --panel:#0a0e15; --raise:#111824; --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.18);
+  --ink:#e8ecf4; --mut:#8b97ad; --dim:#5f6b82;
+  --accent:#38bdf8; --aur:#f5a623; --ny51:#ff5d73; --ny5:#a78bfa;
+  --ok:#00c87a; --warn:#f5a623; --bad:#ff4d5a; --bid:#4ade80; --ask:#f87171;
+  --disp:"Chakra Petch","IBM Plex Sans",sans-serif; --body:"IBM Plex Sans",system-ui,"Segoe UI",sans-serif; --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--body);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+#app{height:100%;height:100dvh;display:grid;grid-template-columns:176px minmax(0,1fr) 344px;grid-template-rows:48px minmax(0,1fr)}
+/* top bar */
+.top{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:0 14px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#0c111b,#080b12);min-width:0;overflow-x:auto}
+.brand{font:600 15px var(--disp);letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;display:flex;align-items:center;gap:9px}
+.brand i{width:9px;height:9px;border:2px solid var(--accent);transform:rotate(45deg);display:block}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:3px 10px;border:1px solid var(--line2);border-radius:999px;font:500 12px var(--mono);white-space:nowrap}
+.chip b{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.chip.down b{background:var(--dim);box-shadow:none}
+.chip.aur{border-color:var(--aur);color:var(--aur)} .chip.ny51{border-color:var(--ny51);color:var(--ny51)} .chip.ny5{border-color:var(--ny5);color:var(--ny5)}
+.clk{font:12px var(--mono);color:var(--mut);white-space:nowrap}
+.clk span{color:var(--ink)}
+.sp{flex:1}
+.status{display:contents}
+.tag{font:600 10px var(--body);letter-spacing:.12em;text-transform:uppercase;color:#05070b;background:var(--warn);padding:3px 8px;border-radius:3px;white-space:nowrap}
+.tbtn{border:1px solid var(--line2);border-radius:5px;padding:4px 10px;font-size:12px;white-space:nowrap}
+.tbtn:hover{background:var(--raise)} .tbtn[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}
+/* rail */
+.rail{border-right:1px solid var(--line);background:var(--panel);padding:12px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.rail a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:5px;color:var(--mut);text-decoration:none;font-weight:500}
+.rail a:hover{background:var(--raise);color:var(--ink)}
+.rail a[aria-current="page"]{background:var(--raise);color:var(--ink);box-shadow:inset 2px 0 0 var(--accent)}
+.rail a svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6}
+.rail .sep{height:1px;background:var(--line);margin:8px 4px}
+.rail .cnt{margin-left:auto;font:11px var(--mono);background:var(--bad);color:#fff;border-radius:999px;padding:0 6px}
+/* pages */
+main{min-width:0;min-height:0;position:relative;overflow:hidden}
+.page{position:absolute;inset:0;display:none;overflow:auto;padding:18px 20px}
+.page.on{display:block}
+.page h1{font:600 20px var(--disp);letter-spacing:.06em;text-transform:uppercase;margin:0 0 4px}
+.page .sub{color:var(--mut);margin:0 0 16px;max-width:70ch}
+.cardx{background:var(--panel);border:1px solid var(--line);border-radius:7px}
+.hd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:9px 12px;border-bottom:1px solid var(--line);font:600 11px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
+.pill{display:inline-block;font:500 11px var(--mono);padding:1px 7px;border-radius:999px;border:1px solid var(--line2);white-space:nowrap}
+.pill.ok{color:var(--ok);border-color:rgba(0,200,122,.5)} .pill.warn{color:var(--warn);border-color:rgba(245,166,35,.5)} .pill.bad{color:var(--bad);border-color:rgba(255,77,90,.5)} .pill.off{color:var(--dim)}
+.pill.aur{color:var(--aur);border-color:var(--aur)} .pill.ny51{color:var(--ny51);border-color:var(--ny51)} .pill.ny5{color:var(--ny5);border-color:var(--ny5)} .pill.acc{color:var(--accent);border-color:var(--accent)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:5px 7px;font-size:12.5px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font:600 10px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+td.r,th.r{text-align:right}
+.pos{color:var(--bid)} .neg{color:var(--ask)}
+.flash{animation:fl .7s}
+@keyframes fl{from{background:rgba(56,189,248,.22)}to{background:transparent}}
+/* estate */
+#p-estate{padding:0;overflow:hidden;background:radial-gradient(120% 90% at 50% 8%,#101a2c 0%,#070b13 55%,#04060a 100%)}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;left:0;top:0;will-change:transform;font:500 10.5px var(--mono);color:var(--ink);white-space:nowrap;text-shadow:0 1px 6px #000,0 0 2px #000;padding:1px 5px;border-left:2px solid var(--accent)}
+.lb.site{font:600 13px var(--disp);letter-spacing:.16em;text-transform:uppercase;border:0}
+.lb small{display:block;color:var(--mut);font-size:9.5px}
+.lb.hot{background:rgba(56,189,248,.18)}
+.lb.pick{pointer-events:auto;cursor:pointer}
+.hud{position:absolute;left:16px;top:14px;max-width:330px;pointer-events:none}
+.hud h1{font:600 22px var(--disp);letter-spacing:.1em;text-transform:uppercase;margin:0}
+.hud p{margin:4px 0 0;color:var(--mut);font-size:13px}
+.legend{position:absolute;left:16px;right:16px;bottom:60px;display:flex;flex-wrap:wrap;gap:4px 18px;font:11px var(--mono);color:var(--mut);pointer-events:none}
+.legend span{display:flex;align-items:center;gap:8px}
+.legend i{width:22px;height:3px;border-radius:2px;display:block}
+.scrub{position:absolute;left:16px;right:16px;bottom:12px;display:flex;align-items:center;gap:12px;background:rgba(8,11,18,.78);border:1px solid var(--line);border-radius:7px;padding:8px 12px;backdrop-filter:blur(6px)}
+.scrub input{flex:1;accent-color:var(--accent);min-width:60px}
+.scrub .now{font:500 12px var(--mono);min-width:150px;text-align:right}
+#insp{position:absolute;right:14px;top:14px;width:250px;max-height:calc(100% - 96px);overflow:auto;background:rgba(9,13,21,.9);border:1px solid var(--line2);border-radius:8px;backdrop-filter:blur(8px)}
+#insp .bd{padding:10px 12px}
+#insp.closed{display:none}
+#insp .x{margin-left:auto;font-size:18px;line-height:1;padding:2px 8px;border-radius:4px;color:var(--mut)}
+#insp .x:hover{background:var(--raise);color:var(--ink)}
+#insp h2{margin:0;font:600 16px var(--disp);letter-spacing:.06em}
+#insp dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:10px 0;font-size:13px}
+#insp dt{color:var(--mut)} #insp dd{margin:0;text-align:right;font-family:var(--mono)}
+.btn{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:5px;padding:5px 11px;font-weight:500;font-size:13px}
+.btn:hover{background:rgba(56,189,248,.14)}
+.btn.q{border-color:var(--line2);color:var(--ink)}
+.btn.solid{background:var(--accent);color:#04121c}
+#nogl{position:absolute;inset:auto 16px 120px 16px;color:var(--mut);display:none}
+/* seats */
+.seats{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+.seat{padding:0}
+.seat .bd{padding:12px;display:grid;gap:9px}
+.seat h3{margin:0;font:600 16px var(--disp);letter-spacing:.05em}
+.kv{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.kv span:first-child{color:var(--mut)}
+.cols{display:flex;align-items:flex-end;gap:3px;height:34px}
+.cols i{flex:1;background:var(--bid);border-radius:1px;opacity:.85}
+.cols i.h{background:var(--dim)} .cols i.o{background:var(--warn)}
+/* trading */
+.tgrid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;align-items:start}
+.tgrid>*,.tgrid>*>*{min-width:0}
+.tape,.tgrid .cardx{overflow-x:auto}
+.lads{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:10px}
+.lad{border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#070a12}
+.lad .t{display:flex;justify-content:space-between;padding:6px 8px;font:500 12px var(--mono);border-bottom:1px solid var(--line)}
+.lad .row{display:grid;grid-template-columns:1fr 1fr 1.5fr 1fr 1fr;font:11.5px var(--mono);font-variant-numeric:tabular-nums}
+.lad .row>*{padding:2px 5px;text-align:right}
+.lad .px{text-align:center;color:var(--ink)}
+.lad .a{background:#1a0a0c;color:#ff8a8a} .lad .b{background:#07170f;color:#55e391}
+.lad .me{color:#04121c;background:var(--accent);font-weight:500;border-radius:2px}
+.lad .last .px{outline:1px solid var(--warn);color:var(--warn)}
+.tape{max-height:290px;overflow:auto}
+.bars{padding:10px 12px;display:grid;gap:8px}
+.barrow{display:grid;grid-template-columns:104px 1fr 84px;gap:10px;align-items:center;font-size:12.5px}
+.barrow .tr{height:8px;background:var(--raise);border-radius:4px;position:relative}
+.barrow .tr i{position:absolute;top:0;bottom:0;left:50%;border-radius:4px}
+select{background:var(--raise);color:var(--ink);border:1px solid var(--line2);border-radius:4px;padding:3px 6px;font:12px var(--body)}
+/* incidents */
+.inc{margin-bottom:14px}
+.inc .bd{padding:12px 14px;display:grid;gap:10px}
+.inc h3{margin:0;font-size:15px;font-weight:600}
+.ev{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:5px;padding:7px 10px;background:#070a12;font-size:12.5px}
+.ev b{display:block;font:600 10px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--mut);margin-bottom:3px}
+.ev code,.msg code{font:12px var(--mono);color:#b9d8ff;overflow-wrap:anywhere}
+.act{border:1px dashed var(--warn);border-radius:5px;padding:8px 10px;font-size:13px;background:rgba(245,166,35,.06)}
+.act b{color:var(--warn);font:600 10px var(--body);letter-spacing:.1em;text-transform:uppercase;display:block;margin-bottom:3px}
+/* ask dock */
+.ask{border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+.ask .log{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.msg{font-size:13.5px}
+.msg.u{align-self:flex-end;background:var(--raise);border:1px solid var(--line);border-radius:9px 9px 2px 9px;padding:7px 10px;max-width:92%}
+.msg.a p{margin:0 0 8px}
+.saved{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
+.saved button{border:1px solid var(--line2);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--mut);text-align:left}
+.saved button:hover{color:var(--ink);border-color:var(--accent)}
+.askin{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+.askin input{flex:1;min-width:0;background:#070a12;border:1px solid var(--line2);border-radius:6px;color:var(--ink);padding:8px 10px;font:13px var(--body)}
+#app.askwide{grid-template-columns:176px minmax(0,1fr)}
+#app.askwide .ask{border-left:0}
+#app.askwide main{display:none}
+#app.askwide .ask .log,#app.askwide .saved,#app.askwide .askin{width:min(820px,100%);margin-inline:auto}
+/* workbench */
+.wb{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;height:calc(100% - 62px);min-height:420px}
+.wb .list{overflow:auto}
+.sess{display:block;width:100%;text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
+.sess:hover{background:var(--raise)} .sess.on{background:var(--raise);box-shadow:inset 2px 0 0 var(--accent)}
+.sess small{display:block;color:var(--mut);font:11px var(--mono)}
+.term{display:flex;flex-direction:column;min-height:0}
+.term .tr2>*,.ask .log>*{flex:none}
+.tool .th{flex-wrap:wrap;overflow-wrap:anywhere}
+.term .tr2{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:12px;background:#06090f}
+.tool{border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:12.5px}
+.tool .th{display:flex;gap:8px;align-items:center;padding:5px 9px;background:var(--raise);font:500 12px var(--mono)}
+.tool pre{margin:0;padding:8px 10px;font:12px/1.5 var(--mono);overflow-x:auto;color:#c9d5ea}
+.add{color:#6ee7a0} .del{color:#ff8a8a}
+.perm{border:1px solid var(--warn);border-radius:6px;padding:10px 12px;background:rgba(245,166,35,.07);display:grid;gap:8px}
+.perm .row2{display:flex;gap:8px;flex-wrap:wrap}
+.acct{display:flex;align-items:center;gap:8px;margin-left:auto;white-space:nowrap;text-transform:none;letter-spacing:0;font-weight:400}
+.mini{width:70px;height:6px;border-radius:3px;background:var(--raise);overflow:hidden;border:1px solid var(--line)}
+.mini i{display:block;height:100%;background:var(--ok)}
+.pop{display:none;gap:8px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--line);background:#0d1420}
+.pop.on{display:flex}
+/* accounts */
+.acc{display:grid;gap:10px;max-width:1000px}
+.arow{display:grid;grid-template-columns:170px minmax(0,1.3fr) minmax(0,.8fr) 100px 130px;gap:16px;align-items:center;padding:12px 14px}
+.arow h3{margin:0;font:600 15px var(--disp);letter-spacing:.05em}
+.g small{font:11px var(--mono);color:var(--mut);display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gb{height:10px;border-radius:5px;background:var(--raise);overflow:hidden;border:1px solid var(--line)}
+.gb i{display:block;height:100%;background:var(--ok);transition:width .6s}
+.gb i.w{background:var(--warn)} .gb i.x{background:var(--bad)}
+.arow svg{width:100%;height:30px;display:block}
+.note{border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:6px;padding:10px 14px;color:var(--mut);max-width:1000px;margin-top:14px}
+@media (max-width:1240px){
+  #app{grid-template-columns:56px minmax(0,1fr) 320px}
+  #app.askwide{grid-template-columns:56px minmax(0,1fr)}
+  .rail{padding:12px 6px}
+  .rail a{justify-content:center;padding:10px 0;position:relative}
+  .rail a span:not(.cnt){display:none}
+  .rail .cnt{position:absolute;top:2px;right:3px;margin:0;font-size:9px;padding:0 4px}
+  .tgrid{grid-template-columns:minmax(0,1fr)}
+  .acct{margin-left:0;flex-wrap:wrap;white-space:normal}
+}
+@media (max-width:1180px){
+  #app{grid-template-columns:56px minmax(0,1fr)}
+  .ask{display:none;border-left:0}
+  #app.askwide .ask{display:flex}
+}
+@media (max-width:760px){
+  #app,#app.askwide{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+  .top{grid-row:1;flex-wrap:wrap;gap:8px;padding:8px 12px;overflow:visible}
+  .brand{flex:1;min-width:0;font-size:13px;letter-spacing:.08em}
+  .top .sp,.lg{display:none}
+  .tag{order:2} .tbtn{order:3}
+  .status{order:4;flex:0 0 100%;display:flex;align-items:center;gap:8px;overflow-x:auto;scrollbar-width:none}
+  .status::-webkit-scrollbar{display:none}
+  main,.ask{grid-row:2;grid-column:1}
+  .rail{grid-row:3;grid-column:1;flex-direction:row;gap:0;border-right:0;border-top:1px solid var(--line);padding:3px 2px calc(3px + env(safe-area-inset-bottom));overflow:visible}
+  .rail .sep{display:none}
+  .rail a{flex:1;min-width:0;flex-direction:column;gap:3px;padding:6px 0 4px;font-size:9.5px;border-radius:4px}
+  .rail a span:not(.cnt){display:block}
+  .rail a[aria-current="page"]{box-shadow:inset 0 2px 0 var(--accent)}
+  .rail .cnt{right:calc(50% - 20px)}
+  .page{padding:14px 12px}
+  .page h1{font-size:17px}
+  .hud{left:12px;top:10px;right:12px} .hud h1{font-size:17px} .hud p{font-size:12px}
+  .legend{display:none}
+  .lb small{display:none}
+  .scrub{left:10px;right:10px;bottom:10px;gap:8px} .scrub .now{min-width:0}
+  #insp{left:10px;right:10px;top:auto;bottom:62px;width:auto;max-height:48%}
+  .hm{display:none}
+  th,td{padding:5px 6px;font-size:12px}
+  .lads{grid-template-columns:minmax(0,1fr)}
+  .barrow{grid-template-columns:116px 1fr 64px;gap:8px}
+  .wb{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}
+  .wb .list{display:flex;overflow-x:auto}
+  .wb .list .hd{display:none}
+  .sess{flex:0 0 210px;border-bottom:0;border-right:1px solid var(--line)}
+  .term .tr2{max-height:56vh;min-height:300px}
+  .acct{margin-left:0;flex-wrap:wrap;white-space:normal}
+  .arow{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px}
+  .arow>:first-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .askin input{font-size:16px}
+  .g small{white-space:normal}
+  .msg.u{max-width:100%}
+}
+@media (prefers-reduced-motion:reduce){.flash{animation:none}.gb i{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><i></i>MM AI Control Center</div>
+    <div class="status"><span class="chip aur"><b></b>AUR · up</span>
+    <span class="chip ny51"><b></b>NY51 · up</span>
+    <span class="chip ny5 down"><b></b>NY5 · not launched</span>
+    <span class="clk">Israel <span id="c-il">--:--:--</span> · UTC <span id="c-utc">--:--:--</span> · Chicago <span id="c-chi">--:--:--</span></span>
+    <span class="clk">Curfew in <span id="c-cur">--</span></span></div>
+    <span class="sp"></span>
+    <span class="tag">Example<span class="lg"> data</span></span>
+    <button class="tbtn" id="pause" aria-pressed="false">Pause<span class="lg"> all collection</span></button>
+  </header>
+
+  <nav class="rail" aria-label="Pages">
+    <a href="#estate"><svg viewBox="0 0 16 16"><path d="M8 1.5 14 5v6l-6 3.5L2 11V5z M2 5l6 3.5L14 5 M8 8.5v6"/></svg><span>Estate</span></a>
+    <a href="#seats"><svg viewBox="0 0 16 16"><circle cx="8" cy="5" r="2.5"/><path d="M3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5"/></svg><span>Seats</span></a>
+    <a href="#trading"><svg viewBox="0 0 16 16"><path d="M2 12l3.5-4 3 2.5L14 4 M10.5 4H14v3.5"/></svg><span>Trading</span></a>
+    <a href="#incidents"><svg viewBox="0 0 16 16"><path d="M8 2 14.5 13.5h-13z M8 6.5v3.2 M8 11.6v.2"/></svg><span>Incidents</span><span class="cnt">2</span></a>
+    <a href="#ask"><svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg><span>Ask</span></a>
+    <div class="sep"></div>
+    <a href="#workbench"><svg viewBox="0 0 16 16"><path d="M2 3h12v10H2z M4.5 6.5l2 1.8-2 1.8 M8.5 10.5h3"/></svg><span>Workbench</span></a>
+    <a href="#accounts"><svg viewBox="0 0 16 16"><path d="M2 12.5h12 M4 12.5V8 M8 12.5V4 M12 12.5V6.5"/></svg><span>Accounts</span></a>
+  </nav>
+
+  <main>
+    <section class="page" id="p-estate" data-page="estate">
+      <canvas id="gl" aria-label="3D view of the trading estate"></canvas>
+      <div id="labels"></div>
+      <div class="hud"><h1>Estate</h1><p>Drag to orbit, scroll or pinch to zoom, tap any object.<span class="lg"> Every shape stands for one live fact.</span></p></div>
+      <div class="legend">
+        <span><i style="background:var(--accent)"></i>read-only links from this PC</span>
+        <span><i style="background:#ffe2a8"></i>NYSE relay, New York to Chicago</span>
+        <span><i style="background:var(--ok)"></i>seat tunnels and order sessions</span>
+        <span><i style="background:var(--dim)"></i>operators' Remote Desktop</span>
+      </div>
+      <div id="insp" class="cardx"></div>
+      <p id="nogl">This browser could not start the 3D view. The other pages work, and the real application falls back to a flat map.</p>
+      <div class="scrub"><span class="pill acc" id="live">LIVE</span><input type="range" id="scrub" min="0" max="600" value="600" aria-label="Time scrubber"><span class="now mono" id="scrubt"></span></div>
+    </section>
+
+    <section class="page" data-page="seats">
+      <h1>Seats</h1><p class="sub">One card per seat. Presence, gateway and TRADER decide whether a seat can quote; the columns show each card of the seat.</p>
+      <div class="seats" id="seats"></div>
+    </section>
+
+    <section class="page" data-page="trading">
+      <h1>Trading</h1><p class="sub">The desk's book, our quotes against the market, and the tape. Read-only: there is no order control anywhere in this application.</p>
+      <div class="tgrid">
+        <div class="cardx"><div class="hd">Positions and P&amp;L <span class="sp"></span><label for="book" style="text-transform:none;letter-spacing:0">Book</label>
+          <select id="book"><option value="">Physical (desk)</option><option>MM</option><option>SP_SECTORS</option><option>CREDIT_FUTURES</option><option>ROLL</option><option>IBOXX</option><option>CRYPTO_CFE</option></select></div>
+          <div style="overflow:auto"><table id="postab"></table></div></div>
+        <div style="display:grid;gap:14px">
+          <div class="cardx"><div class="hd">P&amp;L by seat, today</div><div class="bars" id="bars"></div></div>
+          <div class="cardx"><div class="hd">Fills tape</div><div class="tape"><table id="tape"></table></div></div>
+        </div>
+      </div>
+      <div class="cardx" style="margin-top:14px"><div class="hd">Books: market depth with our orders <span class="pill acc">blue = ours</span></div><div class="lads" id="lads"></div></div>
+    </section>
+
+    <section class="page" data-page="incidents">
+      <h1>Incidents</h1><p class="sub">Fixed rules open an incident; the AI adds a first diagnosis with its evidence. Nothing is ever acted on from here.</p>
+      <div id="incs"></div>
+    </section>
+
+    <section class="page" data-page="workbench">
+      <h1>Workbench</h1><p class="sub">Claude Code sessions inside the application. Each session shows which account it runs on, and can continue on another with one click.</p>
+      <div class="wb">
+        <div class="cardx list"><div class="hd">Sessions</div>
+          <button class="sess on">Read-only login for the control center<small>MarketMaking · ctrllogin-1215</small></button>
+          <button class="sess">Guard allow-list and refusal tests<small>MmAiControl · guard-1214</small></button>
+          <button class="sess">Estate scene: link particles<small>MmAiControl · scene-1216</small></button>
+          <button class="sess">Why did IQBZ6 hold at 12:01?<small>MarketMaking · read-only</small></button>
+        </div>
+        <div class="cardx term">
+          <div class="hd"><span>MarketMaking</span><span class="pill">ctrllogin-1215</span><span class="acct">runs on <span class="pill acc" id="wacc">Account 2</span><span class="mini"><i id="wbar" style="width:81%;background:var(--warn)"></i></span><span class="mono" id="wpct">81 %</span><button class="btn q" id="cont">Continue on another account</button></span></div>
+          <div class="pop" id="pop"></div>
+          <div class="tr2" id="tr"></div>
+          <div class="askin"><input id="win" aria-label="Message to the session" placeholder="Reply to the session…"><button class="btn solid" id="wsend">Send</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" data-page="accounts">
+      <h1>Accounts</h1><p class="sub">The five company accounts, connected once. The gauges show each account's 7-day and 5-hour usage; you choose where work runs.</p>
+      <div class="acc" id="acc"></div>
+      <div class="note">A person makes every switch. The application recommends the account with the most room and never moves work by itself.</div>
+    </section>
+  </main>
+
+  <aside class="ask" aria-label="Ask">
+    <div class="hd">Ask <span class="pill" id="ctx">context: Estate</span><span class="sp"></span><span class="pill off">read-only</span></div>
+    <div class="log" id="log" aria-live="polite"></div>
+    <div class="saved" id="saved"></div>
+    <form class="askin" id="askf"><input id="askin" aria-label="Ask a question" placeholder="Ask about what is on screen…"><button class="btn solid">Ask</button></form>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)}, $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+var paused=false, rnd=Math.random;
+var MOB=window.matchMedia?matchMedia('(max-width:760px)'):{matches:false};
+function fmt(n,d){return n.toLocaleString('en-US',{minimumFractionDigits:d||0,maximumFractionDigits:d||0})}
+function sgn(n){return (n>0?'+':'')+fmt(n)}
+function esc(s){return String(s).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+var SITEC={AUR:'#f5a623',NY51:'#ff5d73',NY5:'#a78bfa',IL:'#38bdf8'};
+
+/* ---------- example data ---------- */
+var SEATS=[
+ {id:'mm',name:'MM',site:'AUR',book:'MM',present:true,gw:true,trader:true,cards:[9,8,7,9,6,8,9,7,8,9],held:[],pnl:18420,last:'ESZ6 BUY 2 @ 6,912.25'},
+ {id:'sp',name:'SP_SECTORS',site:'AUR',book:'SP_SECTORS',present:true,gw:true,trader:true,cards:[6,7,5,8,6,7,6,5,7,6,8,6],held:[],pnl:7310,last:'XAEZ6 SELL 4 @ 912.4'},
+ {id:'cr',name:'CREDIT_FUTURES',site:'AUR',book:'CREDIT_FUTURES',present:true,gw:true,trader:true,cards:[7,6,8,0,7,6],held:[3],pnl:-2140,last:'IQYZ6 BUY 6 @ 104.62'},
+ {id:'ro',name:'ROLL',site:'AUR',book:'ROLL',present:false,gw:false,trader:false,cards:[5,5,4,6,5,4,5,6],held:[0,1,2,3,4,5,6,7],pnl:960,last:'ESZ6-ESH7 SELL 10 @ 71.35'},
+ {id:'ib',name:'iBoxx (Dev)',site:'NY51',book:'IBOXX',present:true,gw:true,trader:true,cards:[8,7,6],held:[],pnl:5230,last:'IBHYM7 SELL 3 @ 183.05'},
+ {id:'cy',name:'CRYPTO_CFE',site:'NY51',book:'CRYPTO_CFE',present:true,gw:true,trader:true,cards:[6,5,7,6,0],held:[4],one:[1],pnl:-880,last:'PETZ35 BUY 5 @ 41.26'}
+];
+var POS=[
+ ['ESZ6','AUR','MM',12,-6200,9120,6912.25],['NQZ6','AUR','MM',-4,3100,4410,25104.5],['RTYZ6','AUR','MM',7,-2900,2630,2488.1],['YMZ6','AUR','MM',-3,1400,2260,48120],
+ ['XAEZ6','AUR','SP_SECTORS',18,-5200,3120,912.4],['XAFZ6','AUR','SP_SECTORS',-9,7400,1980,548.3],['XAKZ6','AUR','SP_SECTORS',6,-1700,2210,2644.0],
+ ['IQBZ6','AUR','CREDIT_FUTURES',22,-9100,-1260,131.84],['IQYZ6','AUR','CREDIT_FUTURES',-14,4800,-880,104.62],
+ ['ESZ6-ESH7','AUR','ROLL',40,0,960,71.35],
+ ['IBHYM7','NY51','IBOXX',-11,5200,3480,183.05],['IBIGM7','NY51','IBOXX',9,-4100,1750,121.44],
+ ['PETZ35','NY51','CRYPTO_CFE',15,-3900,-1420,41.26],['FBTZ6','NY51','CRYPTO_CFE',-6,2200,540,97.81]
+].map(function(a){return {sym:a[0],site:a[1],book:a[2],fut:a[3],etf:a[4],pnl:a[5],px:a[6]}});
+var LADS=[{sym:'ESZ6',site:'AUR',mid:6912.25,tick:.25,d:2},{sym:'XAEZ6',site:'AUR',mid:912.4,tick:.1,d:1},{sym:'IBHYM7',site:'NY51',mid:183.05,tick:.005,d:3}];
+var ACC=[
+ {n:1,w:100,h:12,reset:'Mon 00:00',st:'limit',hist:[30,48,61,77,88,96,100]},
+ {n:2,w:81,h:64,reset:'Wed 09:00',st:'use',hist:[8,15,29,41,56,70,81]},
+ {n:3,w:23,h:0,reset:'Fri 14:00',st:'next',hist:[2,5,9,12,16,20,23]},
+ {n:4,w:40,h:5,reset:'Thu 20:00',st:'exp',hist:[6,10,18,25,31,36,40]},
+ {n:5,w:null,h:null,reset:'',st:'none',hist:[]}
+];
+var ENT={
+ 'aur-01':{t:'aur-01',k:'AUR box',s:'AUR',p:['ok:stack up','ok:clock locked'],r:[['Build','704fc7978'],['Matches master','yes'],['Services healthy','6 of 6'],['Clock offset','-3.5 ns'],['CME sessions active','8 of 8'],['Market-data lines','5 · A and B'],['Link round trip','145 ms']]},
+ 'ny51':{t:'ny51',k:'NY main box',s:'NY51',p:['ok:stack up','ok:relay healthy'],r:[['Build','704fc7978'],['Services healthy','6 of 6'],['Clock offset','-5.0 ns'],['CFE sessions','2 of 2'],['Relay books imaged','45 of 45'],['Link round trip','130 ms']]},
+ 'ny5':{t:'ny5',k:'NY second box',s:'NY5',p:['off:not launched'],r:[['Stack','no engine running'],['Clock','locked, -34 ns'],['Health checks','every 30 s only'],['Link round trip','130 ms']]},
+ 'cme':{t:'CME Globex',k:'Venue',s:'AUR',p:['ok:8 sessions'],r:[['Segments','64 · 68 · 84'],['Manual session NL9','ready'],['Message budget used','41 %'],['Weekly registration','current']]},
+ 'nyse-a':{t:'NYSE Arca',k:'Venue (through Instinet)',s:'AUR',p:['ok:session up'],r:[['Session','ETF hedges'],['Reference prices','from the relay']]},
+ 'cfe':{t:'Cboe CFE',k:'Venue',s:'NY51',p:['ok:2 sessions'],r:[['Units','2 and 3'],['Fee budget left today','63 %'],['Market-data units','4 · A and B']]},
+ 'nyse-n':{t:'NYSE Arca',k:'Venue (through Instinet)',s:'NY51',p:['ok:session up'],r:[['Feed channels','14'],['Request session','shared by the broker']]},
+ 'ctl':{t:'Control PC',k:'This application',s:'IL',p:['acc:read-only'],r:[['Requests last minute','402'],['Refused by the Guard','0'],['Non-GET sent','0'],['Collection','running']]},
+ 'relay':{t:'NYSE relay',k:'ny51 to aur-01',s:'NY51',p:['ok:healthy'],r:[['Books flowing','45 of 45'],['Lag, 99th percentile','3.1 ms'],['Circuit round trip','16.4 ms'],['Silent periods today','0']]}
+};
+SEATS.forEach(function(s){var q=s.cards.length-s.held.length;ENT[s.id]={t:s.name,k:'Seat',s:s.site,seat:s,
+ p:[(s.present?'ok:operator present':'bad:operator absent'),(s.gw?'ok:gateway open':'off:gateway closed'),(s.trader?'ok:TRADER on':'off:TRADER off')],
+ r:[['Cards quoting',q+' of '+s.cards.length],['P&L today',sgn(s.pnl)+' $'],['Last fill',s.last]]}});
+
+/* ---------- clocks ---------- */
+function tz(z){try{return new Date().toLocaleTimeString('en-GB',{timeZone:z,hour12:false})}catch(e){return '--'}}
+function curfew(){var n=new Date(),il=new Date(n.toLocaleString('en-US',{timeZone:'Asia/Jerusalem'}));var t=new Date(il);t.setHours(22,49,0,0);if(t<il)t.setDate(t.getDate()+1);var m=Math.floor((t-il)/60000);return Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' m'}
+function tick(){ $('#c-il').textContent=tz('Asia/Jerusalem');$('#c-utc').textContent=tz('UTC');$('#c-chi').textContent=tz('America/Chicago');$('#c-cur').textContent=curfew();
+ if(+$('#scrub').value>=600){$('#scrubt').textContent=tz('UTC')+' UTC'} }
+setInterval(tick,1000);tick();
+
+/* ---------- routing ---------- */
+var NAMES={estate:'Estate',seats:'Seats',trading:'Trading',incidents:'Incidents',ask:'Ask',workbench:'Workbench',accounts:'Accounts'};
+var route='estate';
+function go(){var h=(location.hash||'#estate').slice(1);if(!NAMES[h])h='estate';route=h;
+ $('#app').classList.toggle('askwide',h==='ask');
+ $$('.page').forEach(function(p){p.classList.toggle('on',p.dataset.page===h)});
+ $$('.rail a').forEach(function(a){if(a.getAttribute('href')==='#'+h)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+ if(h!=='ask')$('#ctx').textContent='context: '+NAMES[h];
+ if(h==='estate'&&window.__resize)window.__resize();
+ if(h==='ask'&&!MOB.matches)$('#askin').focus();}
+window.addEventListener('hashchange',go);
+
+/* ---------- seats page ---------- */
+function drawSeats(){ $('#seats').innerHTML=SEATS.map(function(s){
+ var cols=s.cards.map(function(c,i){var held=s.held.indexOf(i)>=0,one=(s.one||[]).indexOf(i)>=0;return '<i class="'+(held?'h':one?'o':'')+'" style="height:'+(held?18:30+c*7)+'%"></i>'}).join('');
+ var q=s.cards.length-s.held.length;
+ return '<div class="cardx seat"><div class="hd"><span class="pill '+s.site.toLowerCase()+'">'+s.site+'</span><span class="sp"></span><span class="pill '+(s.present?'ok">present':'bad">absent')+'</span></div><div class="bd">'+
+ '<h3>'+esc(s.name)+'</h3>'+
+ '<div class="kv"><span>Gateway</span><span class="pill '+(s.gw?'ok">open':'off">closed')+'</span></div>'+
+ '<div class="kv"><span>TRADER</span><span class="pill '+(s.trader?'ok">on':'off">off')+'</span></div>'+
+ '<div class="kv"><span>Cards quoting</span><span class="mono">'+q+' / '+s.cards.length+'</span></div>'+
+ '<div class="cols" aria-hidden="true">'+cols+'</div>'+
+ '<div class="kv"><span>P&amp;L today</span><span class="mono '+(s.pnl>=0?'pos':'neg')+'" data-pnl="'+s.id+'">'+sgn(s.pnl)+' $</span></div>'+
+ '<div class="kv"><span>Last fill</span><span class="mono" data-last="'+s.id+'">'+esc(s.last)+'</span></div>'+
+ '<div><button class="btn q" data-ask="Why is the '+esc(s.name)+' seat '+(q<s.cards.length?'not quoting every card':'in this state')+'?">Ask about this seat</button></div></div></div>'}).join('')}
+
+/* ---------- trading page ---------- */
+function drawPos(){var b=$('#book').value;var rows=POS.filter(function(p){return !b||p.book===b});
+ $('#postab').innerHTML='<tr><th>Instrument</th><th class="hm">Site</th><th>Book</th><th class="r">Futures</th><th class="r hm">ETF</th><th class="r hm">Last</th><th class="r">P&amp;L $</th></tr>'+rows.map(function(p){
+ return '<tr data-sym="'+p.sym+'"><td class="mono">'+p.sym+'</td><td class="hm"><span class="pill '+p.site.toLowerCase()+'">'+p.site+'</span></td><td>'+p.book+'</td><td class="r mono '+(p.fut>=0?'pos':'neg')+'">'+sgn(p.fut)+'</td><td class="r mono hm">'+sgn(p.etf)+'</td><td class="r mono hm">'+fmt(p.px,2)+'</td><td class="r mono '+(p.pnl>=0?'pos':'neg')+'">'+sgn(p.pnl)+'</td></tr>'}).join('')}
+function drawBars(){var mx=Math.max.apply(null,SEATS.map(function(s){return Math.abs(s.pnl)}));
+ $('#bars').innerHTML=SEATS.map(function(s){var w=Math.abs(s.pnl)/mx*48;return '<div class="barrow"><span>'+esc(s.name)+'</span><div class="tr"><i style="width:'+w+'%;'+(s.pnl>=0?'':'transform:translateX(-100%);')+'background:'+(s.pnl>=0?'var(--bid)':'var(--ask)')+'"></i></div><span class="mono r '+(s.pnl>=0?'pos':'neg')+'" style="text-align:right">'+sgn(s.pnl)+'</span></div>'}).join('')}
+function drawLads(){ $('#lads').innerHTML=LADS.map(function(L){var rows='',N=6;
+ for(var i=N;i>=1;i--){var px=L.mid+i*L.tick,me=i===2;rows+='<div class="row a"><span></span><span></span><span class="px">'+fmt(px,L.d)+'</span><span>'+Math.round(4+rnd()*40)+'</span><span>'+(me?'<span class="me">'+L.q+'</span>':'')+'</span></div>'}
+ rows+='<div class="row last"><span></span><span></span><span class="px">'+fmt(L.mid,L.d)+'</span><span></span><span></span></div>';
+ for(var j=1;j<=N;j++){var p2=L.mid-j*L.tick,me2=j===2;rows+='<div class="row b"><span>'+(me2?'<span class="me">'+L.q+'</span>':'')+'</span><span>'+Math.round(4+rnd()*40)+'</span><span class="px">'+fmt(p2,L.d)+'</span><span></span><span></span></div>'}
+ return '<div class="lad"><div class="t"><span>'+L.sym+'</span><span class="pill '+L.site.toLowerCase()+'">'+L.site+'</span></div>'+rows+'</div>'}).join('')}
+LADS.forEach(function(L){L.q=Math.round(2+rnd()*6)});
+var TAGS=['quoter','quoter','quoter','hunter','cover'];
+var tapeRows=[];
+function addFill(){var p=POS[Math.floor(rnd()*POS.length)],side=rnd()<.5?'BUY':'SELL',q=1+Math.floor(rnd()*8),tag=TAGS[Math.floor(rnd()*TAGS.length)];
+ var s=SEATS.filter(function(x){return x.book===p.book})[0];if(!s||!s.gw)return;
+ p.fut+=side==='BUY'?q:-q;var txt=p.sym+' '+side+' '+q+' @ '+fmt(p.px,2);s.last=txt;
+ tapeRows.unshift('<tr class="flash"><td class="mono">'+tz('UTC')+'</td><td class="hm"><span class="pill '+p.site.toLowerCase()+'">'+p.site+'</span></td><td class="mono">'+p.sym+'</td><td class="'+(side==='BUY'?'pos':'neg')+'">'+side+'</td><td class="r mono">'+q+'</td><td class="r mono">'+fmt(p.px,2)+'</td><td class="hm">'+tag+'</td></tr>');
+ tapeRows.length=Math.min(tapeRows.length,30);
+ $('#tape').innerHTML='<tr><th>UTC</th><th class="hm">Site</th><th>Instrument</th><th>Side</th><th class="r">Qty</th><th class="r">Price</th><th class="hm">By</th></tr>'+tapeRows.join('');
+ var el=$('[data-last="'+s.id+'"]');if(el)el.textContent=txt;
+ if(window.__pulse)window.__pulse(s.id,side==='BUY');}
+function sim(){if(paused)return;
+ POS.forEach(function(p){var d=Math.round((rnd()-.47)*180);p.pnl+=d;p.px=Math.max(.01,p.px*(1+(rnd()-.5)*.0002))});
+ SEATS.forEach(function(s){s.pnl=POS.filter(function(p){return p.book===s.book}).reduce(function(a,p){return a+p.pnl},0);
+  var el=$('[data-pnl="'+s.id+'"]');if(el){el.textContent=sgn(s.pnl)+' $';el.className='mono '+(s.pnl>=0?'pos':'neg')}
+  ENT[s.id].r[1][1]=sgn(s.pnl)+' $';ENT[s.id].r[2][1]=s.last});
+ LADS.forEach(function(L){if(rnd()<.45)L.mid=+(L.mid+(rnd()<.5?-1:1)*L.tick).toFixed(4)});
+ if(route==='trading'){drawPos();drawBars();drawLads()}
+ if(rnd()<.55)addFill();
+ if(curSel&&ENT[curSel].seat)showEnt(curSel,true);}
+$('#book').addEventListener('change',drawPos);
+
+/* ---------- incidents ---------- */
+var INC=[
+ {sev:'warn',title:'Card IQBZ6 is enabled but dark on both sides',where:'AUR · CREDIT_FUTURES',open:'12:01:58 UTC',
+  ev:[['Engine metric','apex_tps_held_now{inst="IQBZ6"} = 1'],['Engine log','[RISK] TPS HOLD | inst=IQBZ6 side=both reason=5:governor'],['Meridian','working-top: IQBZ6 bid null, ask null · feed_alive true']],
+  dx:'The CME message governor is holding this card. Demand on segment 84 exceeded the 3-second window; the engine resumes the card by itself when the window clears. This is the designed behaviour, not a fault. The other five cards of the seat are quoting.',
+  act:'None needed. If it repeats, the Credit seat can widen the card\'s amend spacing in its settings.'},
+ {sev:'bad',title:'ROLL seat: operator absent, gateway closed',where:'AUR · ROLL',open:'11:47:20 UTC',
+  ev:[['Guardian','guardian-roll-aur: no active session for user Roll since 11:46:50'],['Meridian','gateway/group/ROLL: closed · reason guardian'],['Sentinel','trader state ROLL: off']],
+  dx:'The Roll seat\'s Remote Desktop session ended, so its dead-man stopped its quotes and closed its gateway. All eight roll cards are dark. No other seat is affected: each seat\'s gateway is its own.',
+  act:'At the Roll seat: log on, re-arm the Guardian, open the gateway, turn TRADER on, re-enable the cards.'},
+ {sev:'off',title:'NY5 has no stack running',where:'NY5',open:'since yesterday 22:58 UTC',
+  ev:[['Health','no answer on 8080 / 8081 / 8082'],['Processes','no engine process']],
+  dx:'NY5 launches independently of NY51 and has not been launched today. Informational only.',act:''}
+];
+function drawInc(){ $('#incs').innerHTML=INC.map(function(i){return '<div class="cardx inc"><div class="hd"><span class="pill '+i.sev+'">'+(i.sev==='bad'?'high':i.sev==='warn'?'medium':'info')+'</span><span>'+i.where+'</span><span class="sp"></span><span class="mono" style="text-transform:none;letter-spacing:0">opened '+i.open+'</span></div><div class="bd"><h3>'+i.title+'</h3>'+
+ i.ev.map(function(e){return '<div class="ev"><b>'+e[0]+'</b><code>'+esc(e[1])+'</code></div>'}).join('')+
+ '<div><b style="font:600 10px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--mut)">AI first diagnosis</b><p style="margin:4px 0 0;max-width:80ch">'+i.dx+'</p></div>'+
+ (i.act?'<div class="act"><b>Prepared action for the operator</b>'+i.act+'</div>':'')+
+ '<div><button class="btn q" data-ask="Tell me more about: '+esc(i.title)+'">Ask about this</button></div></div></div>'}).join('')}
+
+/* ---------- ask ---------- */
+var QA=[
+ {q:'Which cards are dark right now, and why?',k:/dark|quot|why|card|seat/i,
+  a:['<b>Ten cards are not quoting, for three different reasons.</b>','IQBZ6 on the Credit seat is held by the CME message governor and will resume by itself. All eight roll cards are dark because the Roll seat\'s operator is absent, so its gateway is closed. XBTFF7 on the Crypto seat cannot quote because both of its Mid Guards are 0, which the engine treats as "not set".'],
+  ev:[['Engine metric · AUR · read 2 s ago','apex_tps_held_now{inst="IQBZ6"} = 1'],['Guardian · AUR · read 3 s ago','guardian-roll-aur: operator absent since 11:46:50 UTC'],['Sentinel config · NY51 · read 21 s ago','XBTFF7: mid_min_spread = 0, mid_min_quantity = 0'],['Program record','MIDGUARDZERO-1116: a card on a book reference cannot quote while either Mid Guard is 0']],
+  act:'Crypto seat → card XBTFF7 → SET → Mid Guard: enter Min Spread and Min Quantity, then enable the card.'},
+ {q:'Is the NYSE relay healthy?',k:/relay|nyse|etf/i,
+  a:['<b>Yes. The relay is healthy and has been since the AUR launch at 07:19 UTC.</b>','All 45 ETF books are flowing from ny51 to aur-01. Lag at the 99th percentile is 3.1 ms on a 16.4 ms circuit, and the AUR engine has logged no silent period today.'],
+  ev:[['Engine metric · AUR · read 4 s ago','apex_relay_src_lag_p99_ms = 3.1'],['Engine log · AUR','[NYSEDIST][CONSUMER] stats books=45 gaps=0 held=0'],['Units on ny51 · read 28 s ago','apex-md-distributor active · apex-pillar-request-broker active']],act:''},
+ {q:'What changed since the open?',k:/chang|open|since|today|happen/i,
+  a:['<b>Four things changed since 07:19 UTC.</b>','Both sites run build 704fc7978, which matches master. The Credit seat saved two card changes at 09:12 and 10:40. The Warden pulled the AUR fleet once at 11:31:07 for 250 ms after an ES book trigger, and every row returned. The Roll seat went absent at 11:46.'],
+  ev:[['Build identity · AUR and NY51','git_sha 704fc7978 · git_dirty false'],['Config history · AUR','IQYZ6 v212 → v213 (09:12) · v213 → v214 (10:40) by credit.futures'],['Engine log · AUR','[WARDEN][TRIP] FLEET src=ES level=H1 hold_ms=250'],['Audit messages','GUARDIAN_PRESENCE_LOST seat=ROLL 11:46:50']],act:''}
+];
+function addMsg(cls,html){var d=document.createElement('div');d.className='msg '+cls;d.innerHTML=html;$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
+function answer(q){addMsg('u',esc(q));
+ var m=QA.filter(function(x){return x.q===q})[0]||QA.filter(function(x){return x.k.test(q)})[0];
+ var d=addMsg('a','<p class="mono" style="color:var(--mut)">reading live state…</p>');
+ var html;
+ if(m){html=m.a.map(function(p){return '<p>'+p+'</p>'}).join('')+m.ev.map(function(e){return '<div class="ev" style="margin-bottom:6px"><b>'+e[0]+'</b><code>'+esc(e[1])+'</code></div>'}).join('')+(m.act?'<div class="act"><b>Prepared action for the operator</b>'+m.act+'</div>':'')}
+ else{html='<p>In the application this question runs against live data through read-only tools, and the answer comes back with its evidence. This demo holds three prepared answers; try one of the saved questions below.</p>'}
+ setTimeout(function(){d.innerHTML=html;$('#log').scrollTop=1e9},RM?0:900)}
+$('#saved').innerHTML=QA.map(function(x){return '<button type="button">'+x.q+'</button>'}).join('');
+$('#saved').addEventListener('click',function(e){if(e.target.tagName==='BUTTON')answer(e.target.textContent)});
+$('#askf').addEventListener('submit',function(e){e.preventDefault();var v=$('#askin').value.trim();if(v){answer(v);$('#askin').value=''}});
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-ask]');if(b){answer(b.getAttribute('data-ask'));if(getComputedStyle($('.ask')).display==='none')location.hash='ask'}});
+addMsg('a','<p>Ask about anything on screen. Answers come with the evidence they rest on, and nothing here can act on production.</p>');
+
+/* ---------- workbench ---------- */
+function wb(html){var d=document.createElement('div');d.innerHTML=html;var n=d.firstElementChild;$('#tr').appendChild(n);$('#tr').scrollTop=1e9;return n}
+wb('<div class="msg u" style="align-self:flex-start">Add a read-only login for the control center, the same way scribe.hub was added. Follow the shipflow steps.</div>');
+wb('<div class="msg a"><p>I read the record READONLYROLE-1204 first. The hub login is declared in three places; I\'ll add <code>control.center</code> beside it and extend the fence tests.</p></div>');
+wb('<div class="tool"><div class="th"><span class="pill acc">Read</span>docs/program_records/2026-12/READONLYROLE-1204.md</div></div>');
+wb('<div class="tool"><div class="th"><span class="pill acc">Edit</span>sentinel/config/sentinel.toml</div><pre><span class="add">+ [[auth.users]]</span>\n<span class="add">+ username = "control.center"</span>\n<span class="add">+ user_id  = "ALTRIS-SVC-CONTROL"</span>\n<span class="add">+ role     = "readonly"</span></pre></div>');
+wb('<div class="tool"><div class="th"><span class="pill acc">Bash</span>go test ./internal/handler/ -run ReadOnlyFence</div><pre>ok  sentinel/internal/handler  2.41s</pre></div>');
+var perm=wb('<div class="perm"><div><b>Permission needed</b> · the session wants to run:</div><code class="mono">git push -u origin ctrllogin-1215</code><div class="row2"><button class="btn solid" data-p="y">Allow once</button><button class="btn q" data-p="n">Deny</button></div></div>');
+perm.addEventListener('click',function(e){var p=e.target.getAttribute&&e.target.getAttribute('data-p');if(!p)return;perm.remove();
+ if(p==='y'){wb('<div class="tool"><div class="th"><span class="pill acc">Bash</span>git push -u origin ctrllogin-1215</div><pre>branch \'ctrllogin-1215\' set up to track \'origin/ctrllogin-1215\'</pre></div>');
+  wb('<div class="msg a"><p>Pushed. Next I\'ll open the pull request and run the review. Merging will not deploy anything: the login becomes active at each site\'s next launch.</p></div>')}
+ else wb('<div class="msg a"><p>Understood, I did not push. The branch is committed locally.</p></div>')});
+function setAcc(n){var a=ACC[n-1];$('#wacc').textContent='Account '+n;$('#wbar').style.width=a.w+'%';$('#wbar').style.background=a.w>=95?'var(--bad)':a.w>=75?'var(--warn)':'var(--ok)';$('#wpct').textContent=a.w+' %';
+ ACC.forEach(function(x){if(x.st==='use'&&x.n!==n)x.st='idle';if(x.st==='next'&&x.n===n)x.st='use'});a.st='use';drawAcc();
+ wb('<div class="msg a"><p class="mono" style="color:var(--ok)">Session continued on Account '+n+'. Same conversation, no login needed.</p></div>')}
+$('#cont').addEventListener('click',function(){var p=$('#pop');p.classList.toggle('on');
+ p.innerHTML='<span style="color:var(--mut);align-self:center">Continue on:</span>'+ACC.filter(function(a){return a.w!==null}).map(function(a){var full=a.w>=100;return '<button class="btn '+(a.st==='next'?'solid':'q')+'" data-n="'+a.n+'"'+(full?' disabled style="opacity:.4;cursor:not-allowed"':'')+'>Account '+a.n+' · '+a.w+' %'+(a.st==='next'?' · recommended':'')+(full?' · limit reached':'')+'</button>'}).join('')});
+$('#pop').addEventListener('click',function(e){var n=e.target.getAttribute&&e.target.getAttribute('data-n');if(n&&!e.target.disabled){$('#pop').classList.remove('on');setAcc(+n)}});
+function wsend(){var v=$('#win').value.trim();if(!v)return;$('#win').value='';wb('<div class="msg u" style="align-self:flex-start">'+esc(v)+'</div>');setTimeout(function(){wb('<div class="msg a"><p>This is a demo transcript. In the application this panel is a real Claude Code session with its tool calls, permission prompts, plan mode and skills.</p></div>')},RM?0:600)}
+$('#wsend').addEventListener('click',wsend);$('#win').addEventListener('keydown',function(e){if(e.key==='Enter')wsend()});
+
+/* ---------- accounts ---------- */
+function spark(h){if(!h.length)return '';var w=120,H=30,pts=h.map(function(v,i){return (i/(h.length-1)*w).toFixed(1)+','+(H-2-v/100*(H-4)).toFixed(1)}).join(' ');
+ return '<svg viewBox="0 0 '+w+' '+H+'" preserveAspectRatio="none" role="img" aria-label="7-day usage trend"><polyline points="0,'+H+' '+pts+' '+w+','+H+'" fill="rgba(56,189,248,.12)" stroke="none"/><polyline points="'+pts+'" fill="none" stroke="#38bdf8" stroke-width="1.5"/></svg>'}
+function drawAcc(){var ST={limit:['bad','weekly limit reached'],use:['acc','in use now'],next:['ok','recommended next'],exp:['warn','login ends in 3 days'],none:['off','not connected'],idle:['off','idle']};
+ $('#acc').innerHTML=ACC.map(function(a){var c=a.w===null?'':a.w>=95?'x':a.w>=75?'w':'',st=ST[a.st];
+ return '<div class="cardx arow"><div><h3>Account '+a.n+'</h3><span class="pill '+st[0]+'">'+st[1]+'</span></div>'+
+ '<div class="g"><div class="gb"><i class="'+c+'" style="width:'+(a.w||0)+'%"></i></div><small>'+(a.w===null?'7-day —':'7-day '+a.w+' % · resets '+a.reset)+'</small></div>'+
+ '<div class="g"><div class="gb"><i style="width:'+(a.h||0)+'%"></i></div><small>'+(a.h===null?'5-hour —':'5-hour '+a.h+' %')+'</small></div>'+
+ '<div>'+spark(a.hist)+'</div>'+
+ '<div style="text-align:right">'+(a.st==='none'?'<button class="btn q">Connect</button>':a.st==='limit'?'<span style="color:var(--dim)">resets '+a.reset+'</span>':a.st==='exp'?'<button class="btn q">Renew login</button>':'<a class="btn '+(a.st==='next'?'solid':'q')+'" href="#workbench" style="text-decoration:none">Start session</a>')+'</div></div>'}).join('')}
+
+/* ---------- pause ---------- */
+$('#pause').addEventListener('click',function(){paused=!paused;this.setAttribute('aria-pressed',paused);this.innerHTML=paused?'Resume<span class="lg"> collection</span>':'Pause<span class="lg"> all collection</span>';ENT.ctl.r[3][1]=paused?'paused':'running';ENT.ctl.r[0][1]=paused?'0':'402';if(curSel==='ctl')showEnt('ctl',true)});
+
+/* ---------- inspector ---------- */
+var curSel=null;
+function showEnt(id,quiet){var e=ENT[id];if(!e)return;curSel=id;var reopen=!quiet&&$('#insp').classList.contains('closed');if(reopen)$('#insp').classList.remove('closed');
+ $('#insp').innerHTML='<div class="hd"><span class="pill '+(e.s==='IL'?'acc':e.s.toLowerCase())+'">'+(e.s==='IL'?'Israel':e.s)+'</span><span>'+e.k+'</span><button class="x" data-close aria-label="Close details">×</button></div><div class="bd"><h2>'+esc(e.t)+'</h2><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px">'+
+ e.p.map(function(p){var a=p.split(':');return '<span class="pill '+a[0]+'">'+a[1]+'</span>'}).join('')+'</div><dl>'+e.r.map(function(r){return '<dt>'+r[0]+'</dt><dd>'+esc(r[1])+'</dd>'}).join('')+'</dl>'+
+ '<button class="btn" data-ask="What is the state of '+esc(e.t)+', and is anything wrong?">Ask about this</button></div>';
+ if(!quiet)$('#ctx').textContent='context: '+e.t;
+ if(reopen&&window.__resize)window.__resize();}
+
+/* ---------- 3D estate ---------- */
+function scene3d(){
+ var cv=$('#gl'),stage=$('#p-estate'),T=window.THREE;if(!T)throw new Error('no three');
+ var R=new T.WebGLRenderer({canvas:cv,antialias:true,alpha:true});R.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+ var S=new T.Scene(),C=new T.PerspectiveCamera(38,1,.1,300);
+ var tgt=new T.Vector3(0,1.2,1),orb={th:-.42,ph:.92,r:56},auto=!RM,zoomed=false,th0=-.42,osc=0,SW=.16,vdx=0,vdy=0;
+ function cam(){C.position.set(tgt.x+orb.r*Math.sin(orb.ph)*Math.sin(orb.th),tgt.y+orb.r*Math.cos(orb.ph),tgt.z+orb.r*Math.sin(orb.ph)*Math.cos(orb.th));C.lookAt(tgt)}
+ var picks=[],labels=[],spin=[],beat=[];
+ function col(h){return new T.Color(h)}
+ function label(text,sub,pos,cls,id){var d=document.createElement('div');d.className='lb '+(cls||'');if(cls==='site'){d.textContent=text;d.style.color=sub}else d.innerHTML=esc(text)+(sub?'<small>'+esc(sub)+'</small>':'');$('#labels').appendChild(d);if(id){d.classList.add('pick');d.addEventListener('click',function(){showEnt(id)})}labels.push({el:d,p:pos.clone(),id:id,site:cls==='site',w:0,h:0});return d}
+ function edges(geo,color,op){var l=new T.LineSegments(new T.EdgesGeometry(geo),new T.LineBasicMaterial({color:col(color),transparent:true,opacity:op==null?1:op}));return l}
+ function slab(x,z,w,d,color,name){var g=new T.BoxGeometry(w,.18,d),m=new T.Mesh(g,new T.MeshBasicMaterial({color:col('#0b1220'),transparent:true,opacity:.82}));m.position.set(x,-.1,z);S.add(m);
+  var e=edges(g,color,.9);e.position.copy(m.position);S.add(e);
+  var gh=new T.GridHelper(1,1);var gr=new T.GridHelper(Math.max(w,d),Math.round(Math.max(w,d)),col(color),col(color));gr.material.transparent=true;gr.material.opacity=.07;gr.position.set(x,.005,z);gr.scale.set(w/Math.max(w,d),1,d/Math.max(w,d));S.add(gr);
+  label(name,color,new T.Vector3(x-w/2+.2,.1,z+d/2+.1),'site')}
+ function tower(id,x,z,color,rings,sub){var g=new T.Group();g.position.set(x,0,z);
+  var core=new T.Mesh(new T.CylinderGeometry(.5,.5,2.5,6),new T.MeshBasicMaterial({color:col(color),transparent:true,opacity:rings.some(function(r){return r})?.22:.07}));core.position.y=1.25;core.userData.id=id;g.add(core);picks.push(core);
+  var ce=edges(new T.CylinderGeometry(.5,.5,2.5,6),color,rings.some(function(r){return r})?.95:.35);ce.position.y=1.25;g.add(ce);
+  var inner=new T.Mesh(new T.CylinderGeometry(.14,.14,2.3,12),new T.MeshBasicMaterial({color:col(rings.some(function(r){return r})?'#ffffff':'#39425a'),transparent:true,opacity:.85}));inner.position.y=1.25;g.add(inner);beat.push(inner);
+  rings.forEach(function(st,i){var r=new T.Mesh(new T.TorusGeometry(.95,.04,8,56),new T.MeshBasicMaterial({color:col(st===1?'#00c87a':st===2?'#f5a623':'#2c3448')}));r.rotation.x=Math.PI/2;r.position.y=.35+i*.33;g.add(r);if(st)spin.push({m:r,s:(i%2?1:-1)*(.25+i*.04)})});
+  S.add(g);label(id,sub,new T.Vector3(x,4.1,z),'',id)}
+ function pod(s,x,z){var color=SITEC[s.site],g=new T.Group();g.position.set(x,0,z);
+  var hx=new T.CylinderGeometry(.8,.8,.36,6),m=new T.Mesh(hx,new T.MeshBasicMaterial({color:col('#0e1626')}));m.position.y=.18;m.userData.id=s.id;g.add(m);picks.push(m);
+  var e=edges(hx,color,s.gw?1:.4);e.position.y=.18;g.add(e);
+  var ring=new T.Mesh(new T.TorusGeometry(1.08,.03,6,64,s.gw?Math.PI*2:Math.PI*1.2),new T.MeshBasicMaterial({color:col(s.gw?'#00c87a':'#4a546b')}));ring.rotation.x=Math.PI/2;ring.position.y=.03;g.add(ring);
+  var stem=new T.Mesh(new T.CylinderGeometry(.015,.015,.7,6),new T.MeshBasicMaterial({color:col('#7f8ba3')}));stem.position.y=.72;g.add(stem);
+  var bc=new T.Mesh(new T.SphereGeometry(.15,16,12),new T.MeshBasicMaterial({color:col(s.present?'#00c87a':'#ff4d5a')}));bc.position.y=1.12;g.add(bc);if(s.present)beat.push(bc);
+  var n=s.cards.length,w=Math.min(2.2,n*.2);s.cards.forEach(function(c,i){var held=s.held.indexOf(i)>=0,one=(s.one||[]).indexOf(i)>=0,h=held?.12:.25+c*.09;
+   var b=new T.Mesh(new T.BoxGeometry(.13,h,.13),new T.MeshBasicMaterial({color:col(held?'#394258':one?'#f5a623':'#4ade80'),transparent:true,opacity:held?.9:.85}));b.position.set(-w/2+i*(w/(n-1||1)),h/2,1.45);g.add(b)});
+  S.add(g);label(s.name,(s.cards.length-s.held.length)+'/'+s.cards.length+' quoting',new T.Vector3(x,1.5,z),'',s.id);return new T.Vector3(x,.4,z)}
+ function gate(id,x,z,color,name,sub){var m=new T.Mesh(new T.TorusGeometry(.95,.06,8,40,Math.PI),new T.MeshBasicMaterial({color:col(color)}));m.position.set(x,0,z);S.add(m);
+  var hit=new T.Mesh(new T.BoxGeometry(2,1.1,.3),new T.MeshBasicMaterial({visible:false}));hit.position.set(x,.55,z);hit.userData.id=id;S.add(hit);picks.push(hit);
+  label(name,sub,new T.Vector3(x,1.3,z),'',id);return new T.Vector3(x,.45,z)}
+ function pc(x,z,color,big,id,name){var g=new T.BoxGeometry(big?1.5:.9,big?.8:.45,big?.9:.6),m=new T.Mesh(g,new T.MeshBasicMaterial({color:col('#0e1626')}));m.position.set(x,(big?.4:.225),z);S.add(m);
+  var e=edges(g,color,big?1:.6);e.position.copy(m.position);S.add(e);if(id){m.userData.id=id;picks.push(m);label(name,'this application',new T.Vector3(x,1.15,z),'',id)}return new T.Vector3(x,big?.8:.45,z)}
+ /* links + particles */
+ var links=[],PN=0;
+ function link(a,b,color,n,speed,lift,op,id){var mid=a.clone().add(b).multiplyScalar(.5);mid.y+=lift;var cu=new T.QuadraticBezierCurve3(a,mid,b);
+  var ln=new T.Line(new T.BufferGeometry().setFromPoints(cu.getPoints(40)),new T.LineBasicMaterial({color:col(color),transparent:true,opacity:op}));S.add(ln);
+  var L={cu:cu,color:col(color),n:n,speed:speed,ln:ln,op:op,ts:[]};for(var i=0;i<n;i++)L.ts.push(i/n);PN+=n;links.push(L);return L}
+ slab(-8.5,-3,14,9,SITEC.AUR,'Chicago · AUR');slab(8.5,-3,11,9,SITEC.NY51,'New York · NY');slab(0,8,30,4.4,'#5b6b8c','Israel office');
+ tower('aur-01',-8.5,-4.6,SITEC.AUR,[1,1,1,1,1,1,1],'engine + 6 services');
+ tower('ny51',6.2,-4.6,SITEC.NY51,[1,1,1,1,1,1,1],'NY main + relay');
+ tower('ny5',11.6,-4.6,SITEC.NY5,[0,0,0,0,0,0,0],'not launched');
+ var P={};[['mm',-13.6],['sp',-10.4],['cr',-7.2],['ro',-4]].forEach(function(a){P[a[0]]=pod(SEATS.filter(function(s){return s.id===a[0]})[0],a[1],-.2)});
+ [['ib',6.2],['cy',10.2]].forEach(function(a){P[a[0]]=pod(SEATS.filter(function(s){return s.id===a[0]})[0],a[1],-.2)});
+ var gCME=gate('cme',-12.2,-7.3,'#e6edf7','CME','8 sessions'),gNA=gate('nyse-a',-5,-7.3,'#e6edf7','NYSE Arca','hedges'),gCFE=gate('cfe',3.9,-7.3,'#e6edf7','Cboe CFE','2 sessions'),gNN=gate('nyse-n',8.6,-7.3,'#e6edf7','NYSE Arca','feed + hedges');
+ var tA=new T.Vector3(-8.5,1.3,-4.6),tN=new T.Vector3(6.2,1.3,-4.6),tN5=new T.Vector3(11.6,1.3,-4.6);
+ var ctl=pc(-12.5,8,SITEC.IL,true,'ctl','Control PC');
+ var ops={mm:-7.5,sp:-4.6,cr:-1.7,ro:1.2,ib:6.2,cy:10.2};
+ Object.keys(ops).forEach(function(k){var o=pc(ops[k],8,'#7f8ba3',false);var s=SEATS.filter(function(x){return x.id===k})[0];link(o,P[k],'#7f8ba3',s.present?3:0,.10,2.2,s.present?.32:.1)});
+ var LK={};
+ ['mm','sp','cr','ro'].forEach(function(k){var s=SEATS.filter(function(x){return x.id===k})[0];LK[k]=link(P[k],tA,'#00c87a',s.gw?5:0,.22,1.2,s.gw?.5:.12)});
+ ['ib','cy'].forEach(function(k){LK[k]=link(P[k],tN,'#00c87a',5,.22,1.2,.5)});
+ LK.cme=link(tA,gCME,'#00c87a',9,.34,1.4,.55);link(tA,gNA,'#00c87a',4,.3,1.4,.45);LK.cfe=link(tN,gCFE,'#00c87a',6,.34,1.4,.55);link(tN,gNN,'#00c87a',5,.3,1.4,.45);
+ var relay=link(tN,tA,'#ffe2a8',26,.16,3.4,.75);
+ link(ctl,tA,SITEC.IL,5,.12,3,.5);link(ctl,tN,SITEC.IL,5,.1,5,.5);link(ctl,tN5,SITEC.IL,1,.05,6,.22);
+ var rhit=new T.Mesh(new T.SphereGeometry(.7,8,8),new T.MeshBasicMaterial({visible:false}));rhit.position.copy(relay.cu.getPoint(.5));rhit.userData.id='relay';S.add(rhit);picks.push(rhit);label('NYSE relay','45 books · 3.1 ms lag',relay.cu.getPoint(.5).add(new T.Vector3(0,.5,0)),'','relay');
+ /* incident markers */
+ var marks=[];function mark(p,color){var m=new T.Mesh(new T.OctahedronGeometry(.24),new T.MeshBasicMaterial({color:col(color),wireframe:true}));m.position.copy(p);S.add(m);marks.push(m)}
+ mark(new T.Vector3(-4,2.4,-.2),'#ff4d5a');mark(new T.Vector3(-7.2,2.4,-.2),'#f5a623');
+ /* particle buffers */
+ var pg=new T.BufferGeometry(),pp=new Float32Array(PN*3),pc2=new Float32Array(PN*3);pg.setAttribute('position',new T.BufferAttribute(pp,3));pg.setAttribute('color',new T.BufferAttribute(pc2,3));
+ var k=0;links.forEach(function(L){for(var i=0;i<L.n;i++){pc2[k*3]=L.color.r;pc2[k*3+1]=L.color.g;pc2[k*3+2]=L.color.b;k++}});
+ var pts=new T.Points(pg,new T.PointsMaterial({size:.2,vertexColors:true,transparent:true,opacity:.95,blending:T.AdditiveBlending,depthWrite:false}));S.add(pts);
+ /* fill pulses */
+ var pulses=[],pulseM=[];for(var q=0;q<8;q++){var pm=new T.Mesh(new T.SphereGeometry(.17,12,10),new T.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0}));S.add(pm);pulseM.push(pm)}
+ window.__pulse=function(seat,buy){var venue=(seat==='ib'||seat==='cy')?LK.cfe:LK.cme,leg=LK[seat];if(!leg)return;var m=pulseM.filter(function(x){return !x.userData.on})[0];if(!m)return;m.userData.on=true;m.material.color.set(buy?'#4ade80':'#f87171');pulses.push({m:m,a:venue,b:leg,t:0})};
+ function place(){var v=new T.Vector3();k=0;links.forEach(function(L){for(var i=0;i<L.n;i++){L.cu.getPoint(L.ts[i],v);pp[k*3]=v.x;pp[k*3+1]=v.y;pp[k*3+2]=v.z;k++}});pg.attributes.position.needsUpdate=true}
+ var BB=[];function bp(x,y,z){BB.push(new T.Vector3(x,y,z))}
+ [[-15.5,-1.5,-7.5,1.5],[3,14,-7.5,1.5],[-15,15,5.8,10.2]].forEach(function(r){bp(r[0],0,r[2]);bp(r[1],0,r[2]);bp(r[0],0,r[3]);bp(r[1],0,r[3])});
+ [-8.5,6.2,11.6].forEach(function(x){bp(x,4.2,-4.6)});[-12.2,-5,3.9,8.6].forEach(function(x){bp(x,1.5,-7.3)});bp(-1.2,3.6,-4.6);bp(-13.6,1.8,-.2);bp(10.2,1.8,-.2);bp(-12.5,1.3,8);
+ function ext(a){cam();C.updateMatrixWorld();BB.forEach(function(p){v3.copy(p).project(C);a[0]=Math.min(a[0],v3.x);a[1]=Math.max(a[1],v3.x);a[2]=Math.min(a[2],v3.y);a[3]=Math.max(a[3],v3.y)});return a}
+ function fit(w,h){var mob=MOB.matches,open=!$('#insp').classList.contains('closed');
+  var fl=14,fr=w-(open&&!mob?272:14),ft=mob?84:128,fb=h-(mob?(open?$('#insp').offsetHeight+74:64):96),fw=Math.max(80,fr-fl),fh=Math.max(80,fb-ft),sw=auto?SW:0,best=null;
+  [[-.3,.92],[-.5,.9],[-.7,.88],[-.9,.84],[-1.1,.8],[-1.3,.78]].forEach(function(c){orb.ph=c[1];var a;
+   for(var r=14;r<=240;r+=1){orb.r=r;a=[9,-9,9,-9];[-sw,0,sw].forEach(function(d){orb.th=c[0]+d;ext(a)});if((a[1]-a[0])/2*w<=fw&&(a[3]-a[2])/2*h<=fh)break}
+   if(!best||orb.r<best.r-1.5)best={r:orb.r,th:c[0],ph:c[1],a:a}});
+  th0=best.th;orb.th=th0;orb.ph=best.ph;orb.r=best.r;osc=0;var a=best.a;
+  vdx=(fl+fr)/2-((a[0]+a[1])/2+1)/2*w;vdy=(ft+fb)/2-(1-(a[2]+a[3])/2)/2*h}
+ function size(){var w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;R.setSize(w,h,false);C.fov=40;C.clearViewOffset();C.aspect=w/h;C.updateProjectionMatrix();
+  if(!zoomed)fit(w,h);
+  C.setViewOffset(w,h,-vdx,-vdy,w,h);
+  labels.forEach(function(l){l.w=l.el.offsetWidth;l.h=l.el.offsetHeight});draw(0)}
+ if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){size()});
+ window.__resize=size;
+ var v3=new T.Vector3();
+ function draw(dt){cam();
+  var sp=paused?0:1,replay=+$('#scrub').value<600?.25:1;
+  links.forEach(function(L){for(var i=0;i<L.n;i++){L.ts[i]+=dt*L.speed*sp*replay;if(L.ts[i]>1)L.ts[i]-=1}L.ln.material.opacity=paused?L.op*.25:L.op});
+  place();pts.material.opacity=paused?.15:.95;
+  spin.forEach(function(s){s.m.rotation.z+=dt*s.s*sp});
+  var tt=performance.now()/1000;beat.forEach(function(b,i){b.material.opacity=.6+.4*Math.sin(tt*2+i)});marks.forEach(function(m,i){m.rotation.y+=dt*1.4;m.position.y=2.4+.12*Math.sin(tt*2.4+i)});
+  for(var i=pulses.length-1;i>=0;i--){var p=pulses[i];p.t+=dt*1.6;var L=p.t<1?p.a:p.b,u=p.t<1?1-p.t:1-(p.t-1);if(p.t>=2){p.m.material.opacity=0;p.m.userData.on=false;pulses.splice(i,1);continue}L.cu.getPoint(Math.max(0,Math.min(1,u)),p.m.position);p.m.material.opacity=1}
+  R.render(S,C);
+  var w=stage.clientWidth,h=stage.clientHeight,placed=[];
+  labels.forEach(function(l){v3.copy(l.p).project(C);
+   if(!(v3.z<1&&Math.abs(v3.x)<1.1&&Math.abs(v3.y)<1.1)){l.el.style.visibility='hidden';return}
+   var x=(v3.x+1)/2*w,y=(1-v3.y)/2*h,L=l.site?x:x-l.w/2,Y=l.site?y:y-l.h;
+   L=Math.max(4,Math.min(w-l.w-4,L));
+   if(!l.site){for(var t=0;t<10;t++){var q=null;for(var i=0;i<placed.length;i++){var c=placed[i];if(L<c.r+4&&L+l.w+4>c.l&&Y<c.b+2&&Y+l.h+2>c.t){q=c;break}}if(!q)break;Y=q.t-l.h-3}
+    Y=Math.max(4,Y);placed.push({l:L,t:Y,r:L+l.w,b:Y+l.h})}
+   l.el.style.visibility='';l.el.style.transform='translate('+L.toFixed(1)+'px,'+Y.toFixed(1)+'px)';l.el.classList.toggle('hot',!!l.id&&l.id===curSel)})}
+ var last=performance.now();
+ function loop(now){var dt=Math.min(.05,(now-last)/1000);last=now;if(route==='estate'&&!document.hidden){if(auto){osc+=dt;orb.th=th0+SW*Math.sin(osc*.2)}draw(dt)}requestAnimationFrame(loop)}
+ /* input: drag to orbit, wheel or pinch to zoom, tap to select */
+ var down={},drag=null,moved=0,pinch=0;
+ function cnt(){return Object.keys(down).length}
+ function pd(){var k=Object.keys(down);return Math.hypot(down[k[0]].x-down[k[1]].x,down[k[0]].y-down[k[1]].y)}
+ function zoom(f){auto=false;zoomed=true;orb.r=Math.max(12,Math.min(220,orb.r*f));if(RM)draw(0)}
+ cv.addEventListener('pointerdown',function(e){down[e.pointerId]={x:e.clientX,y:e.clientY};if(cnt()===1){drag={x:e.clientX,y:e.clientY};moved=0}else{pinch=pd();moved=99}try{cv.setPointerCapture(e.pointerId)}catch(x){}});
+ cv.addEventListener('pointermove',function(e){if(down[e.pointerId]){down[e.pointerId]={x:e.clientX,y:e.clientY}}
+  if(cnt()>=2){var d=pd();if(pinch&&d)zoom(pinch/d);pinch=d;return}
+  if(drag&&down[e.pointerId]){var dx=e.clientX-drag.x,dy=e.clientY-drag.y;moved+=Math.abs(dx)+Math.abs(dy);if(moved>=6){auto=false;orb.th-=dx*.006;orb.ph=Math.max(.3,Math.min(1.45,orb.ph-dy*.005))}drag={x:e.clientX,y:e.clientY};if(RM)draw(0)}
+  else if(!cnt()){cv.style.cursor=hit(e)?'pointer':'grab'}});
+ function up(e){var was=cnt();delete down[e.pointerId];pinch=0;if(was===1&&moved<6&&e.type==='pointerup'){var id=hit(e);if(id)showEnt(id)}if(!cnt())drag=null;else{var k=Object.keys(down)[0];drag={x:down[k].x,y:down[k].y}}if(RM)draw(0)}
+ cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+ cv.addEventListener('wheel',function(e){e.preventDefault();zoom(1+e.deltaY*.001)},{passive:false});
+ var ray=new T.Raycaster(),m2=new T.Vector2();
+ function hit(e){var r=cv.getBoundingClientRect();m2.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(m2,C);var h=ray.intersectObjects(picks,false);return h.length?h[0].object.userData.id:null}
+ if(window.ResizeObserver)new ResizeObserver(size).observe(stage);else window.addEventListener('resize',size);
+ size();if(RM){draw(0)}else requestAnimationFrame(loop);
+}
+$('#scrub').addEventListener('input',function(){var v=+this.value,live=v>=600;$('#live').textContent=live?'LIVE':'REPLAY';$('#live').className='pill '+(live?'acc':'warn');
+ if(!live){var d=new Date(Date.now()-(600-v)*60000);$('#scrubt').textContent=d.toLocaleTimeString('en-GB',{timeZone:'UTC',hour12:false})+' UTC'}else tick()});
+
+/* ---------- start ---------- */
+drawSeats();drawPos();drawBars();drawLads();drawInc();drawAcc();
+for(var i=0;i<6;i++)addFill();
+if(MOB.matches)$('#insp').classList.add('closed');
+showEnt('aur-01',true);
+$('#insp').addEventListener('click',function(e){if(e.target.hasAttribute&&e.target.hasAttribute('data-close')){this.classList.add('closed');curSel=null;if(window.__resize)window.__resize()}});
+go();
+try{scene3d()}catch(err){$('#nogl').style.display='block';$('#gl').style.display='none'}
+setInterval(sim,1100);
+})();
+</script>
+</body>
+</html>
