@@ -1,11 +1,38 @@
 # MM AI Control Center
 
-A read-only control room for the market-making estate, run only from the Israel control PC. It shows
-the state of the three boxes and the seats, answers operators' questions with evidence, and hosts
-Claude Code sessions for development. It never acts on production.
+A read-only control room for the market-making estate, run only from its own dedicated seat on
+AUR-TRADER-01 (Windows user `mm_control`, WSL distro `Ubuntu-24.04`, Linux user `mm_control`). It
+shows the state of the three boxes and the seats, answers operators' questions with evidence, and
+hosts Claude Code sessions for development. It never acts on production.
 
-The full design is `docs/design/index.html`. The estate reference is
-`docs/CONTROL_PC_CONNECTIVITY_REFERENCE_2026-12-14.md` (kept local: do not push it without asking).
+The project moved here from the Israel control PC on 2026-12-14; `docs/HANDOVER_2026-12-14.md` is the
+record of that move. The full design is `docs/design/index.html` (its desktop shell, 3D scene and
+hardware sections are superseded: see the handover, section 5). The estate reference
+`docs/CONTROL_PC_CONNECTIVITY_REFERENCE_2026-12-14.md` is kept local and is not on this PC; until the
+owner copies it in, use `docs/operations/infrastructure_connectivity_reference_2026-09-30.md` in the
+MarketMaking clone. Do not push either into this repository.
+
+## This PC is a live seat PC
+
+AUR-TRADER-01 carries the four live AUR seats (`MM`, `SP_SECTORS`, `Credit_Futures`, `Roll`), the
+simulator seat, the AUR launch clone, the seat tunnel, the Scribe hub and four Guardian watchdogs. A
+wrong command here stops quotes. On this PC, never:
+
+| # | Never | Why |
+|---|---|---|
+| S1 | Run `wsl --shutdown`, `wsl --terminate` or `wsl --update`, for any distro and any reason | It took every AUR seat dark for 8 minutes on 2026-10-20 |
+| S2 | Listen on a seat port. Check a port is free machine-wide (from Windows) before listening on it | Windows loopback is shared by every user, and WSL relays each distro's `127.0.0.1` listeners onto it |
+| S3 | Touch the MM distro, its tunnel, its bridge sshd (`127.0.0.1:2223`), `/home/MM/projects/MarketMaking`, `/opt/scribe`, or the boot tasks `AURSeatBoot` / `AURSeatBootStartup` | The seats' lifeline and the launch source of truth |
+| S4 | Log on, log off, disconnect or lock a seat's Windows user | A seat is judged present by its Remote Desktop session; losing it trips the dead-man |
+| S5 | Run `op_scripts/deploy.sh`, `full_cycle.sh`, a tunnel script or a launch icon; or build from `~/Dev/MarketMaking` for a launch | That clone is for reading and pull requests only |
+| S6 | Start, stop or restart a process that is not this seat's own | Includes the Guardians, the notify sender, Scribe, anything in another user's session |
+| S7 | Copy or commit `AUR-TRADER-01_BUILD_GUIDE.md`, a root `.env`, `~/.dxoeg` or any key | They hold credentials |
+| S8 | Reboot the PC or change its Windows settings | It reboots by itself every Sunday at 23:59 Israel time |
+
+The application's own ports (46100 for the interface, 46180–46394 for the lanes) are visible to every
+Windows user of this PC. The interface must have a login before it is left running. Before the first
+listen of a run, confirm the range is free from Windows:
+`netstat -ano | findstr "LISTENING" | findstr ":46"`.
 
 ## Hard limits
 
@@ -19,31 +46,147 @@ one of them relaxed is a design decision for the owner, not a code change.
 | L3 | Calls a GET that changes state: Meridian `/orders/outstanding` and `/orders/outstanding/:id`, Pulse `/dte/probe`, Pulse report downloads, Sentinel `/quoters/:id/templates` | `guard/routes.ts`: only the allow-list is sent; the never-list names these |
 | L4 | Sends a malformed or unauthenticated GET to Sentinel (a failed one writes an audit row) | Parameters validated before sending; Sentinel API routes are refused until the read-only login exists |
 | L5 | Stores, shows, logs or forwards a NYMEX crude price | `guard/redact.ts` scrubs every answer before anything else sees it |
-| L6 | Runs `deploy.sh`, `full_cycle.sh`, a seat tunnel script, or binds a seat port | `.claude/settings.json` deny rules; the application's ports are 46100–46399 only |
+| L6 | Runs `deploy.sh`, `full_cycle.sh`, a seat tunnel script, or binds a seat port | `.claude/settings.json` deny rules; `config/workbench-settings.json` for the application's sessions and chats (pinned by `deny-rules.test.ts`; it also refuses ssh, scp, sftp and rsync to a box); the application's ports are 46100–46399 only |
 | L7 | Runs a free command on a box | `guard/boxread.ts`: a fixed list of read commands chosen by name |
 | L8 | Opens Remote Desktop as a seat user | There is no such feature |
-| L9 | Acts on an AI answer | The AI produces a prepared action for the operator; no tool executes it |
+| L9 | Acts on the estate for an AI | A Claude Code chat or session works on this PC only, inside this seat's deny rules and a person's approval. Towards the estate the application gives it the Core's own read-only readings and nothing else; what should be done there is described for a person |
 
 Also binding on every session in this repository:
 
 - Never start, stop or restart a process on a box or a seat PC. Never send a power command to a BMC.
-- Never `wsl --shutdown` or `--terminate` a seat's distro.
+- Never `wsl --shutdown` or `--terminate` any distro on a seat PC, this one included.
 - A seat PC (`aur-trader-01`, `ny-trader-01`) is never a target of the application's reads.
 - Do not copy a root `.env`, `~/.dxoeg` or any credential file into this repository or onto this PC.
 - No estate address is written in source. Use the ssh aliases (`aur`, `ny51`, `ny5`) and the lanes.
 
-## This PC's limits
+## The interface server (since iteration 1)
 
-The application must run on this PC as it is: 4 GB of memory (about 1.9 GB on the Linux side), an
-i7-4790S, and no graphics acceleration (Windows uses the Basic Display Adapter). No upgrade is planned.
+The Core serves the interface on `127.0.0.1:46100` (`core/src/local/`). These are as binding as the
+hard limits above, and `architecture.test.ts` and `local-server.test.ts` pin them:
 
-- No WebGL, no three.js, no 3D. Visuals are 2D canvas and SVG, capped at 30 frames a second and
-  stopped when hidden.
-- No compiled desktop shell. The Core serves the interface on this PC's loopback.
-- No runtime dependency without a reason written beside it. Today there are none.
-- At most two Claude Code sessions at once.
-- Do not build Apex or Nexus on this PC.
+| # | The interface server never | Enforced by |
+|---|---|---|
+| I1 | Listens on anything but `127.0.0.1`, or on a port outside 46100–46179 | `local/server.ts` is the only listener; the port range is checked at start |
+| I2 | Starts when the port is taken anywhere on this PC, or when Windows could not be asked | `local/portcheck.ts`, called by `cli/serve.ts` |
+| I3 | Answers anything but its own page, the login call and the hello call (name, version, whether a user exists) without a valid session. One route is not for a person: `/mcp` answers the Claude Code process of a running chat, by the token made for that process, and a page or a login token gets nothing from it | `local/server.ts`; the tests try every route without one |
+| I4 | Opens the terminal channel without the right Host, the right Origin and a valid session in the first message. Host and Origin are `127.0.0.1:<port>` only: `localhost` is refused, because it can also mean `::1`, where this server does not listen | `local/server.ts`, `local/ws.ts` |
+| I5 | Keeps a login alive by polling or by what a terminal sends: only a person's key press or click extends it; idle 30 minutes, 12 hours at most | `local/auth.ts`; terminal input does not count, the page reports activity itself |
+| I6 | Puts the session token in a cookie or a URL | Header only: cookies on 127.0.0.1 are shared by every port of the machine |
+| I7 | Starts any program but Claude Code, anywhere but the two repositories, an account's connect folder, the empty Ask folder or the desk folder of the trading chats, without the deny rules, or beyond the cap (a terminal session, a connect terminal and a running chat each count) | `local/sessions.ts`, `local/pty.ts`, `local/chat.ts`, `local/proc.ts` |
+| I8 | Passes the Core's environment to a session | A fixed list of variables in `local/sessions.ts` |
+| I9 | Moves a terminal session to another account by itself, or a chat whose account a person chose. A chat set to "automatic" is moved by the application, between turns or after a turn the account's limit refused, to the account with the most room, and every move is written into the chat (owner's decision of 2026-12-15) | `continueOn` is called only from a person's click; `local/chat.ts` (`send`, `rollOver`, `move`) |
+| I10 | Reads a login file beyond its plan name, or sends any part of one to the page | `local/accounts.ts` |
+| I11 | Reaches the estate except through the live estate (`collect/live.ts`), whose every read goes through the Guard | `architecture.test.ts` limits what `local/` may import |
+| I12 | Loads anything from outside this PC into the page | Fonts and scripts are built in; the security policy allows `'self'` only, plus inline styles and `data:` images, which load nothing |
+
+## Collection (since iteration 2)
+
+Nothing is read unless the Core is started with `--replay <fixture>` or `--live`. With `--live` the
+collectors (`core/src/collect/`) read the two reachable boxes again and again, at fixed rates, until a
+person presses "Pause all collection". These bind every change to them:
+
+| # | Collection never | Enforced by |
+|---|---|---|
+| C1 | Reaches a box except by `Guard.get` and the four named box reads | `collector.ts` is handed a Guard and a BoxReader and nothing else; `architecture.test.ts` |
+| C2 | Asks for anything outside the plan in `collect/live.ts` (`plan()`) | `collect.test.ts` pins the list of reads; a new read is a new line there, after the route was checked for side effects |
+| C3 | Asks more often than a tier's lower bound (`RATE_BOUNDS`), whatever a person sets | `cleanRates`; the engine's metrics port serves one caller at a time, so `metrics` is never under 10 s |
+| C4 | Keeps hammering a box that is slow or down | Three slow or failed answers halve a read's rate, down to once a minute; a site where nothing answers gets health only, every 30 s; a failed link is retried after 5 s, then up to 5 min |
+| C5 | Reads while paused, or starts reading again by itself | Pause stops the schedule, makes the Guard and the box reader refuse, and closes every link in the same call; it is kept in the database, so a restart of the Core stays paused |
+| C9 | Makes a read it cannot log | A failed write to the database pauses collection in the name of the Core; a database file that cannot be opened is put aside and collection starts paused |
+| C6 | Keeps or shows a market price (bid, ask, mid, mark, last) | `collect/model.ts` copies named fields only. The desk has not ruled whether showing them is a display use (READONLYROLE-1204, section 8). The desk's own fill and order prices are kept |
+| C7 | Asks for the whole desk without naming it | Meridian answers an unlabeled caller for the MM book only: positions, P&L and fills are asked with `book=physical` |
+| C8 | Lets its history grow without bound | `store/db.ts`: a time per table and a size cap (1 GiB unless `--db-cap-mb`); the boxes remain the record |
+
+The database is `var/app/control.db`. It can be deleted when the Core is stopped; only history and the
+pause and rate settings are lost. A real recording (`npm run collect -- --live --record <file>`) holds
+the desk's positions and fills, and market prices as the boxes sent them: keep it under `var/`, which git ignores, and never commit it. The
+fixture in the repository, `fixtures/live-sample.json`, is invented data in the real shapes
+(`npm run sample` writes it).
+
+## Chats: Claude Code in the page (since 2026-12-15)
+
+The owner decided on 2026-12-15 that the AI of this application is Claude Code itself, with everything
+it has (tools, agents, skills, commands), on the five subscription accounts, default model Fable, shown
+step by step as its own editor window shows it. The Ask page is a trading chat; the Workbench page is a
+development chat; the Terminal page is Claude Code in a terminal, as before. These bind every change:
+
+| # | A chat never | Enforced by |
+|---|---|---|
+| K1 | Is anything but Claude Code, started with the fixed arguments and the short environment, in a repository (development) or the desk folder (trading) | `launch` in `local/chat.ts`; `architecture.test.ts` pins the two lines |
+| K2 | Runs without this seat's deny rules, or in a mode that skips approval. A trading chat asks a person before it runs or writes anything (`manual` or `plan`); a development chat may also accept edits or use Claude Code's auto mode | `PERMISSIONS` in `local/chat.ts`; the deny rules are given to every chat and session as a private copy outside both repositories (`~/.claude-accounts/seat-rules.json`, written at each start from `config/workbench-settings.json`), and no chat starts when the copy no longer says what the Core read; a trading chat does not start when the desk folder holds a `CLAUDE.md`, a `.claude` folder or an `.mcp.json` |
+| K3 | Puts a shell command that matches a deny rule to a person: the Core refuses it itself | `asked` in `local/chat.ts`, with the rules of `config/workbench-settings.json` as patterns (`denyPatterns`: the fixed parts of a rule, in order) |
+| K4 | Reaches the estate through the application except by the readings of the fixed menu (`TOOLS` in `ask/engine.ts`), made from the views the Core already holds, cleaned like an evidence card, marked old when they are, and logged with the chat (`var/app/estate-tools.jsonl`) | `local/mcp.ts`, `reading` in `ask/engine.ts` |
+| K5 | Gets those readings without the token of its own running process; the token is in a private file, never an argument, and ends with the process | `local/chat.ts`, `tools()` in `local/server.ts` |
+| K6 | Keeps, shows or forwards a line that names crude oil with a number | `scrubChat` over every text, tool input (also while it is being written), tool result, agent description and title the Core stores or sends to the page, over what a person writes before it goes to Claude Code, and over the query in the tools log. It is a pattern match on a line, the line under a name and the rows of a table; what Claude Code reads by its own tools and sends to Anthropic does not pass through it |
+| K7 | Keeps "always allow" anywhere but in the chat itself, accepts a suggestion that widens the mode beyond accepting edits, or one that adds a folder | `asked` in `local/chat.ts` |
+| K8 | Is rendered as HTML | `ui/src/Markdown.tsx` and `ui/src/Chat.tsx` build elements from text |
+
+What the application does not control: Claude Code in a chat or a terminal runs as this seat's user. It
+can read the clones and, once a person approves a command (or in a development chat's auto mode), run
+it. The deny rules and the approval are the restraint there, not the Guard. What a chat sends to
+Anthropic, through the account's own login, is what the person writes and whatever Claude Code reads.
+
+Remote Control: a terminal session is started with `--remote-control` unless the person unticks it, so
+the Claude app of the same account (a phone) can follow and drive it. Claude Code connects outwards for
+it; nothing listens on this PC. The application's own pages are not reachable from a phone (I1).
+
+## Ask and Knowledge (since iteration 3)
+
+The one-shot answer of iteration 3 (one headless run with no tool, from evidence the Core gathers,
+checked before it is shown) is still in the Core and tested, but no page uses it since the chats: it
+is the form for an answer nobody is there to approve (the Watcher of iteration 6). Its readings are
+the same menu the chats use as tools. These bind every change to it:
+
+| # | Ask and Knowledge never | Enforced by |
+|---|---|---|
+| A1 | Give the AI a tool, an MCP server, a slash command, a repository to stand in, or a session that is kept | `SessionHost.ask` in `local/sessions.ts`: fixed arguments (`--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, `--safe-mode`, the deny rules), an empty folder, a prompt file that is a plain private file with one name; `architecture.test.ts` pins the two lines |
+| A2 | Make a reading that is not on the menu (`TOOLS` in `ask/engine.ts`), whoever asks for it | `parseRequest` and `gather`; a request from the AI outside the menu is refused and logged with the question |
+| A3 | Reach a box for a question | The engine sees only the views of `collect/live.ts` and the index; `architecture.test.ts` lists the calls it may make |
+| A4 | Execute, send or schedule anything an answer says (hard limit L9) | A prepared action is text on the page; the engine can start one thing, the run it is handed, in one place |
+| A5 | Show the AI's account of a reading as evidence | The cards are built by the Core before the AI runs; a mark like `[E2]` is checked against them and a mark with no card is flagged |
+| A6 | Send or show a crude price, a market price, an address, an internal host name or a secret | `safeLine` over every card line and `safeLines` over the answer; the views hold no market price (C6); the index is cleaned when it is built (`cleanLines`: a line, and what only its neighbours show: a key, a table, a value on the next line). It is a pattern match: it prefers withholding a line to showing it |
+| A7 | Present an old reading as fresh | Each card carries the time of its oldest reading and is old if any figure on it is; an old figure says so beside it; a card that leaves rows out says so; while collection is paused every live card is marked old and the answer is flagged |
+| A8 | Make a reading for a question that is not kept with it | `calls` on the item, shown on the page; the last 100 questions of 30 days are kept in `var/app/ask-history.json` |
+| A9 | Run two questions at once, more than 30 an hour, on an account a session is using, or beyond the session cap | `ask/engine.ts`, `local/ask.ts`, `SessionHost.ask` |
+| A10 | Index a file whose name says credentials or connectivity, a file with a second name, or one whose name cleaning would change; follow a link, run a program (git included), or write into a clone | `store/knowledge.ts`: a file is opened once, for reading, without following a link; a line that looks like a secret, or names crude with a number, is replaced before it is stored |
+
+What a question sends to Anthropic, through the account's own login: the question and the evidence
+cards shown under the answer (positions, P&L, the desk's own fills, service states, passages of
+records). Nothing else, and never a market or crude price. Whether that is acceptable for live data is
+the owner's decision D2 of the design; the Ask page says it beside the Ask button.
+
+The index is `var/app/knowledge.db` and can be deleted at any time: the next start builds it again
+from the files (about 400 documents in a few seconds, then only what changed, every ten minutes).
+Indexed: program records, operations runbooks, playbooks, support notes, the skills, four code
+registries of Nexus, the architecture and spec documents, both `CLAUDE.md` files and this repository's
+`docs/`. Left out on purpose: audits, plans, source code other than the four registries, and any file
+named for credentials, secrets, tokens or connectivity.
+
+## This PC's resources
+
+AUR-TRADER-01 has 2 x Xeon Gold 5218 (64 logical processors) and 256 GB, shared with the live seats.
+This seat's WSL is capped by `C:\Users\mm_control\.wslconfig` (48 GB, 16 processors, 8 GB swap; it
+applies from this user's next WSL start, which is never forced). Windows are software-rendered under
+Remote Desktop, which is how the owner views the application.
+
+- Visuals are 2D canvas and SVG, capped at 30 frames a second and stopped when hidden. No WebGL,
+  three.js or 3D unless the owner decides otherwise after a measurement on this PC.
+- No compiled desktop shell. The Core serves the interface on this PC's loopback, behind a login.
+- Node 24 (`.nvmrc`). The local database is the SQLite built into Node (`node:sqlite`), so it adds
+  no dependency.
+- No runtime dependency without a reason written beside it. There is one: `node-pty`, the
+  pseudo-terminal behind a Workbench session (`core/src/local/pty.ts`). The interface's libraries
+  (React, xterm.js, fonts) are build-time: they are bundled into `ui/dist/` and the Core serves files.
+- At most six Claude Code processes at once (`--cap`, 1 to 8): terminal sessions and running chats
+  together. A chat nobody has used for 20 minutes gives its place back and reopens at the next message.
+  Measured here on 2026-12-15: a chat process holds about 150 MB after its first turns, and a session that has
+  run for 15 hours about 250 MB, so six is under 2 GB of this seat's 48 GB.
+- Apex or Nexus may be built here for reading and testing, never as a launch source.
+- `ny5` is not reachable from this PC (no route on 2026-12-14); the status shows it as "not read".
 - Measured budgets are in `docs/ITERATION_0_RESULTS.md`. Run `npm run budget` to measure again.
+- What iteration 1 built, proved and left unproven is in `docs/ITERATION_1_RESULTS.md`; iteration 2
+  (collectors, database, estate pages) is in `docs/ITERATION_2_RESULTS.md`; iteration 3 (Ask and
+  Knowledge) is in `docs/ITERATION_3_RESULTS.md`; the chats are in `docs/ITERATION_3B_RESULTS.md`.
 
 ## Layout
 
@@ -58,9 +201,33 @@ core/src/guard/access-log.ts every read tried, sent or refused (var/access-log/)
 core/src/link/manager.ts     ssh forwards for the lanes
 core/src/fixtures/fixture.ts record and replay
 core/src/estate.ts           estate status collector
-core/src/cli/                commands
+core/src/estate-run.ts       one status run, live or replay (the status command uses it)
+core/src/collect/collector.ts the schedule: tiers, rates, back-off, pause; owns no way to reach a box
+core/src/collect/model.ts    readers from an answer to the live model; no market price is kept
+core/src/collect/live.ts     the plan (every read and its tier), the model, the views the interface reads
+core/src/store/db.ts         the local database (node:sqlite): access log, samples, fills, settings; retention and cap
+core/src/store/knowledge.ts  the knowledge index (FTS5): which files, how a line is cleaned, search
+core/src/ask/engine.ts       Ask: the menu of readings, evidence cards, the prompt, checking the answer; starts nothing itself
+core/src/local/server.ts     the interface server: the only listener; API, static files, terminal channel
+core/src/local/auth.ts       application users, login throttle, sessions
+core/src/local/ws.ts         server side of the browser's terminal channel
+core/src/local/accounts.ts   the five Claude account folders, usage readings, the recommendation
+core/src/local/sessions.ts   session host: Claude Code in a pseudo-terminal; stop, resume, continue; the headless run of a question
+core/src/local/chat.ts       chat host: Claude Code in its streaming form; the transcript, approvals, accounts, roll-over
+core/src/local/proc.ts       the pipe behind a chat (node:child_process spawn, one program, no shell)
+core/src/local/mcp.ts        the estate tools of a chat: the menu of readings, served to Claude Code
+core/src/local/ask.ts        which account a question runs under
+core/src/local/pty.ts        node-pty adapter (the one runtime dependency)
+core/src/local/portcheck.ts  asks Windows which ports are listening, machine-wide
+core/src/cli/                commands: estate-status, serve, user, collect
 core/test/                   tests (node:test)
-fixtures/                    recorded answers; baseline.json is the real estate on 2026-12-14
+config/workbench-settings.json  deny rules given to every Workbench session
+ui/                          the interface (React, Vite); built to ui/dist/ and served by the Core
+tools/e2e/                   browser end-to-end proof and a stand-in for Claude Code
+tools/ask/                   the acceptance questions and the evidence the Core gathers for each (no AI)
+tools/chat/                  a check of the chats against the real Claude Code, on this seat's own login
+tools/fixtures/              writes fixtures/live-sample.json (invented data in the real shapes)
+fixtures/                    baseline.json: health and builds of the real estate on 2026-12-14; live-sample.json: invented
 tools/bench/                 resource and canvas measurements
 tools/probes/                account and seat probes that need a person
 ```
@@ -69,14 +236,35 @@ tools/probes/                account and seat probes that need a person
 
 ```bash
 npm test                  # build and run every test; offline
+npm run lint              # ESLint over the Core, the interface and the tools; no warning is allowed
+npm run check             # lint, every test, and the interface build: run it before a commit
 npm run status:replay     # estate status from the recorded baseline; offline
 npm run status            # LIVE: health and build of the three boxes, through the Guard (after npm run build)
-npm run status -- --record fixtures/<name>.json
+npm run status -- --record var/fixtures/<name>.json   # a real recording: under var/, never committed
 npm run budget            # measure memory and canvas frame time on this PC
+npm run build:ui          # type-check and build the interface into ui/dist/
+npm run user -- set <name>   # create an application user or change its password (typed, never an argument)
+npm run serve             # the interface on http://127.0.0.1:46100/ ; nothing is read
+npm run serve -- --replay fixtures/live-sample.json   # the estate pages from the invented sample
+npm run serve -- --live   # LIVE: the collectors read the estate until a person pauses them
+npm run collect -- --replay fixtures/live-sample.json   # the collectors without the interface; offline
+npm run collect -- --live --seconds 25   # LIVE: about 200 reads, then a summary and every link closed
+npm run e2e               # browser end-to-end proof with a stand-in for Claude Code; offline
+npm run ask:evidence      # the acceptance questions and the cards the Core gathers for each; no AI, offline
+npm run serve -- --model <name>   # the model a new chat starts with: fable (default), opus, sonnet, haiku
+node tools/chat/real-check.mjs    # the chats against the real Claude Code: this seat's own login, a few short messages, invented estate data
 ```
 
+`npm run serve`, `npm run e2e`, `npm run budget`, `tools/chat/real-check.mjs` and the server tests listen in 46100–46179 for as
+long as they run. `serve` checks the port machine-wide by itself. Before the others, check from
+Linux with PowerShell (`Get-NetTCPConnection -State Listen`, see `docs/ITERATION_0_RESULTS.md`).
+
 `npm run status` makes about 38 read-only requests and takes about 5 seconds. It opens its own ssh
-forwards and closes them when it ends.
+forwards and closes them when it ends. Do not run it, or `collect --live`, while `serve --live` is
+collecting: the lanes are already held by the Core, so the second program refuses to open its own.
+
+`serve --live` makes about 440 reads a minute at the default rates (about 220 per box). It refuses
+to start when a lane port is already in use on this PC.
 
 ## Working rules
 
@@ -86,6 +274,17 @@ forwards and closes them when it ends.
   effects first. Never widen a validator to "anything".
 - A new way to reach the estate (a client, a socket, a process) belongs in the Guard, or it does not
   get written. `architecture.test.ts` fails otherwise.
-- Tests run offline against fixtures. Only `npm run status` and the recorder touch the estate.
+- Tests run offline against fixtures. Only `npm run status`, `npm run collect -- --live` and
+  `npm run serve -- --live` touch the estate.
+- To let collection read something new: first the route into `ALLOW` as above, then one line in
+  `plan()` with its tier, a narrow reader in `model.ts`, and the line in `collect.test.ts`.
+- The account folders are `~/.claude-accounts/a1..a5`. They hold the company's logins: never copy,
+  commit, print or open a `.credentials.json`, and never make one of them this working session's folder.
+- Interface code lives in `core/src/local/` and `ui/`. It gets estate data only from the views of `collect/live.ts`.
+- To let Ask and the chats use a new reading: a name in `TOOLS`, a case in `gather` that reads a view of
+  the live estate or the index and nothing else, its line in `READINGS` and in the prompt's menu, and tests. Never hand the AI a
+  tool, a file path or a way to choose what is run; never render its text as anything but text.
+- To index more files: a line in `RULES` of `store/knowledge.ts`, after reading what those files hold.
+  Source code is not indexed beyond the four registries.
 - Changes to the MarketMaking repository follow that repository's own rule: program branch, pull
   request, review, merge. Merging never deploys.

@@ -121,7 +121,8 @@ export async function collectSite(site: Site, guard: Guard, box: BoxReader): Pro
     }
   }
   const allUp = healthList.every((h) => h.state === 200);
-  const verdict: SiteStatus['verdict'] = !reachable ? 'unreachable' : allUp ? 'up' : anyUp ? 'degraded' : 'no stack';
+  // A box whose services answer is not unreachable, even when its ssh read failed.
+  const verdict: SiteStatus['verdict'] = !reachable && !anyUp ? 'unreachable' : allUp ? 'up' : anyUp ? 'degraded' : 'no stack';
   return {
     site, reachable,
     host: hostLines[0] ?? null,

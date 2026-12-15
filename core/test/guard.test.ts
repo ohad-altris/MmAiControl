@@ -85,7 +85,7 @@ test('malformed paths never reach a rule', () => {
   ];
   for (const path of bad) assert.equal(codeOf(req('meridian', path)), 'bad-path', JSON.stringify(path));
   for (const path of [null, undefined, 7, {}, ['/health']]) {
-    assert.equal(codeOf({ site: 'aur', service: 'meridian', path: path as unknown as string }), 'bad-path');
+    assert.equal(codeOf({ site: 'aur', service: 'meridian', path: path as string }), 'bad-path');
   }
 });
 
@@ -114,7 +114,9 @@ test('parameters and query are validated before anything is sent', () => {
   assert.equal(codeOf(req('meridian', '/api/v1/positions', { toString: 'x' })), 'bad-query');
   assert.equal(codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: { book: ['a', 'b'] as unknown as string } }), 'bad-query');
   assert.equal(codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: [] as unknown as Record<string, string> }), 'bad-query');
-  assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '2026-12-14T07:19:00Z' })), 'ok');
+  // The cursor is Meridian's own sequence number: a whole number, not a time.
+  assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '1061' })), 'ok');
+  assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '2026-12-14T07:19:00Z' })), 'bad-query');
 });
 
 test('a non-display instrument cannot be asked for', () => {
@@ -122,6 +124,21 @@ test('a non-display instrument cannot be asked for', () => {
   assert.equal(codeOf(req('meridian', '/api/v1/market/book/277')), 'non-display');
   assert.equal(codeOf(req('meridian', '/api/v1/market/book/0276')), 'non-display');
   assert.equal(codeOf(req('meridian', '/api/v1/market/book/275')), 'ok');
+  // The lots of a position are asked by instrument id as well, and hold prices.
+  assert.equal(codeOf(req('meridian', '/api/v1/positions/276/lots')), 'non-display');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions/275/lots')), 'ok');
+  // Every route with an instrument id in its path says so, so the check cannot be forgotten on a new one.
+  for (const r of ALLOW.filter((x) => /:(?:instrument_id|id)\b/.test(x.path) && x.service === 'meridian')) assert.ok(r.instrumentParam, `${r.path} names an id and has no non-display check`);
+});
+
+test('the end-of-day report is asked as JSON only; a book is one Meridian knows', () => {
+  assert.equal(codeOf(req('meridian', '/api/v1/reports/eod')), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/reports/eod', { format: 'csv' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/reports/eod', { format: 'json' })), 'ok');
+  assert.equal(codeOf(req('meridian', '/api/v1/reports/eod', { format: 'json', session: 'previous' })), 'ok');
+  assert.equal(codeOf(req('meridian', '/api/v1/reports/eod', { format: 'json', session_date: '2026-12-14' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { book: 'Zzz_9' })), 'bad-query');
+  assert.equal(codeOf(req('meridian', '/api/v1/positions', { book: 'physical' })), 'ok');
 });
 
 test('routes that need the read-only login are refused until a token exists', () => {
@@ -152,7 +169,11 @@ test('the tables are consistent: every allow rule is reachable and none is also 
   for (const r of ALLOW) {
     const p = sample(r);
     for (const n of NEVER) assert.equal(n.re.test(p), false, `${r.path} is on both lists`);
-    const d = decide(req(r.service, p), st({ hasToken: () => true }));
+    // A required query key is given its one valid value; without it the route is refused before anything is sent.
+    const required = Object.entries(r.query ?? {}).filter(([, q]) => q.required).map(([k]) => k);
+    const query = required.length ? Object.fromEntries(required.map((k) => [k, ({ format: 'json' } as Record<string, string>)[k] ?? ''])) : undefined;
+    if (required.length) assert.equal(codeOf(req(r.service, p), st({ hasToken: () => true })), 'bad-query', `${r.path} is sent without ${required.join()}`);
+    const d = decide(req(r.service, p, query), st({ hasToken: () => true }));
     assert.ok(d.ok, `${r.service} ${r.path} is not reachable`);
     assert.equal(d.rule, r, `${r.service} ${r.path} is shadowed by an earlier rule`);
     for (const seg of r.path.split('/')) if (seg.startsWith(':')) assert.ok(r.params?.[seg.slice(1)], `${r.path}: parameter ${seg} has no validator`);

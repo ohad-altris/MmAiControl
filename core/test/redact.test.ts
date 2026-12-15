@@ -89,3 +89,17 @@ test('body: a JSON route fails closed; a text route reads JSON when it is JSON',
   }
   assert.deepEqual(scrubBody('ok', 'text', ids), { text: 'ok', json: undefined, isJson: false, dropped: 0 });
 });
+
+test('audit: the JSON scrub knows the keys and shapes the text scrub knows, and a bare root under a symbol-like key', () => {
+  const gone = (v: unknown): void => { const r = scrubJson([v, { symbol: 'SX5', last: 1 }], ids); assert.deepEqual(r.value, [{ symbol: 'SX5', last: 1 }], JSON.stringify(v)); assert.equal(r.dropped, 1); };
+  gone({ instr: 276, px: 71.2 });
+  gone({ instrument_no: 276, px: 71.2 });
+  gone({ instrument: { id: 276 }, bid: 71.2 });
+  gone({ instrument: 'CL', last: 71.2 });
+  gone({ symbol: 'CL.F27', last: 71.2 });
+  gone({ symbol: 'NYMEX:CL', last: 71.2 });
+  for (const line of ['symbol=CL last=71.2', 'x{symbol="CL"} 71.2', 'root: MCL 70']) assert.equal(lineIsNonDisplay(line, ids), true, line);
+  // Ordinary rows and lines stay.
+  assert.equal(scrubJson([{ instrument: { id: 275 }, bid: 1 }, { symbol: 'CLX', last: 2 }, { instrument: 'SPCL', last: 3 }], ids).dropped, 0);
+  for (const line of ['symbol=CLX last=1', 'symbol=SX5 last=2', 'class=CL 3']) assert.equal(lineIsNonDisplay(line, ids), false, line);
+});

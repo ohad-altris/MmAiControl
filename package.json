@@ -4,16 +4,47 @@
   "private": true,
   "type": "module",
   "description": "MM AI Control Center: read-only control room for the market-making estate",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test core/dist/test/",
+    "test": "npm run build && node --test \"core/dist/test/*.test.js\"",
     "status": "node core/dist/src/cli/estate-status.js",
     "status:replay": "node core/dist/src/cli/estate-status.js --replay fixtures/baseline.json",
-    "budget": "node tools/bench/measure.mjs"
+    "budget": "node tools/bench/measure.mjs",
+    "build:ui": "tsc -p ui/tsconfig.json && vite build ui",
+    "serve": "node core/dist/src/cli/serve.js",
+    "collect": "node core/dist/src/cli/collect.js",
+    "sample": "node tools/fixtures/make-sample.mjs",
+    "user": "node core/dist/src/cli/user.js",
+    "e2e": "node tools/e2e/run.mjs",
+    "ask:evidence": "node tools/ask/evidence.mjs",
+    "lint": "eslint . --max-warnings 0",
+    "check": "npm run lint && npm test && npm run build:ui"
   },
   "devDependencies": {
-    "@types/node": "^20.17.0",
-    "typescript": "~5.9.0"
+    "@eslint/js": "9.39.5",
+    "@fontsource/chakra-petch": "5.3.1",
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "eslint": "9.39.5",
+    "eslint-plugin-react-hooks": "5.2.0",
+    "globals": "17.15.0",
+    "playwright": "1.66.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "~5.9.0",
+    "typescript-eslint": "8.76.0",
+    "vite": "5.4.21"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0"
   }
 }

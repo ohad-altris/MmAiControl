@@ -1,0 +1,91 @@
+// Small parts every estate page uses: how old a value is, a state pill, a line chart, numbers.
+import type { ReactNode } from 'react';
+import type { Point, Stamp } from './api';
+
+export const SITE_NAME: Record<string, string> = { aur: 'AUR · Chicago', ny51: 'NY51 · New York main', ny5: 'NY5 · New York standby' };
+
+export function age(at: number | null, now: number): string {
+  if (at === null) return 'not read';
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 90) return `${s} s ago`;
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129_600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86_400)} d ago`;
+}
+
+/**
+ * A value with its age. A value read on time shows plain. One older than its rate allows is marked
+ * "stale" with its age, so an old number is never shown as if it were live; one never read says so.
+ */
+export function V({ stamp, now, children }: { stamp: Stamp; now: number; children: ReactNode }): JSX.Element {
+  if (stamp.at === null) return <span className="pill off">not read</span>;
+  if (!stamp.stale) return <>{children}</>;
+  return <span className="stale" title={`read ${age(stamp.at, now)}`}>{children} <span className="pill warn">stale · {age(stamp.at, now)}</span></span>;
+}
+
+const VERDICT: Record<string, [string, string]> = {
+  up: ['ok', '●'], degraded: ['warn', '▲'], 'no stack': ['off', '○'], unreachable: ['bad', '✕'], 'link failed': ['bad', '✕'], paused: ['warn', '‖'], 'not read': ['off', '○'],
+};
+/** A state as a pill. The mark in front means the same as the colour, for those who cannot tell the colours apart. */
+export function Verdict({ v }: { v: string }): JSX.Element {
+  const [cls, mark] = VERDICT[v] ?? ['off', '○'];
+  return <span className={`pill ${cls}`}><span aria-hidden="true">{mark} </span>{v}</span>;
+}
+export const verdictClass = (v: string): string => (VERDICT[v] ?? ['off'])[0];
+
+export function OnOff({ on, yes = 'on', no = 'off' }: { on: boolean | null | undefined; yes?: string; no?: string }): JSX.Element {
+  if (on === null || on === undefined) return <span className="pill off">not read</span>;
+  return on ? <span className="pill ok"><span aria-hidden="true">● </span>{yes}</span> : <span className="pill warn"><span aria-hidden="true">○ </span>{no}</span>;
+}
+
+const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+export const n0 = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : NUM.format(v));
+export const price = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(v));
+/** Money with its sign, and a class so that a loss is red and also carries a minus. */
+export function Money({ v }: { v: number | null | undefined }): JSX.Element {
+  if (v === null || v === undefined) return <span className="dim">—</span>;
+  const r = Math.round(v);
+  return <span className={`mono ${r > 0 ? 'pos' : r < 0 ? 'neg' : ''}`}>{r > 0 ? '+' : r < 0 ? '−' : ''}{NUM.format(Math.abs(r))}</span>;
+}
+
+export function time(ts: number | null, zone = 'Asia/Jerusalem'): string {
+  if (ts === null) return '—';
+  return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(ts);
+}
+
+/** A small line chart in SVG. It draws once per data change and never animates. */
+export function Spark({ points, width = 240, height = 44, unit = '', label, zero = false }: { points: Point[]; width?: number; height?: number; unit?: string; label: string; zero?: boolean }): JSX.Element {
+  if (points.length < 2) return <div className="spark none" style={{ width, height }} role="img" aria-label={`${label}: not enough readings yet`}>not enough readings yet</div>;
+  const xs = points.map((p) => p.ts); const ys = points.map((p) => p.value);
+  const x0 = Math.min(...xs); const x1 = Math.max(...xs);
+  let y0 = Math.min(...ys); let y1 = Math.max(...ys);
+  if (zero) { y0 = Math.min(0, y0); y1 = Math.max(0, y1); }
+  if (y1 === y0) { y1 += 1; y0 -= 1; }
+  const px = (t: number): number => 2 + ((t - x0) / Math.max(1, x1 - x0)) * (width - 4);
+  const py = (v: number): number => height - 3 - ((v - y0) / (y1 - y0)) * (height - 6);
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${px(p.ts).toFixed(1)} ${py(p.value).toFixed(1)}`).join(' ');
+  const last = points[points.length - 1] as Point;
+  return (
+    <svg className="spark" width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${label}: from ${NUM.format(y0)} to ${NUM.format(y1)}${unit}, now ${NUM.format(last.value)}${unit}`}>
+      {zero && <line x1="0" x2={width} y1={py(0)} y2={py(0)} className="axis" />}
+      <path d={d} />
+      <circle cx={px(last.ts)} cy={py(last.value)} r="2.2" />
+    </svg>
+  );
+}
+
+export function Tabs<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }): JSX.Element {
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {options.map(([v, text]) => <button key={v} role="tab" aria-selected={v === value} className={v === value ? 'on' : ''} onClick={() => { onChange(v); }}>{text}</button>)}
+    </div>
+  );
+}
+
+/** What to say instead of a page of empty tables when nothing is being read. */
+export function NoSource({ source, paused }: { source: string; paused: boolean }): JSX.Element | null {
+  if (source === 'off') return <p className="banner2">The Core was started without a source, so nothing is read. Start it with <span className="mono">--live</span>, or with <span className="mono">--replay fixtures/live-sample.json</span> to see made-up data.</p>;
+  if (paused) return <p className="banner2 warn">Collection is paused: nothing is being read and every link is closed. What is shown is what was last read. Press Resume in the top bar to read again.</p>;
+  if (source === 'replay') return <p className="banner2">This is a recorded fixture, not the estate. The numbers do not change.</p>;
+  return null;
+}

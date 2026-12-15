@@ -24,7 +24,7 @@ export function parseStatusArgs(argv: readonly string[]): StatusArgs | { readonl
       else {
         const parts = v.split(',');
         if (!parts.every(isSite)) return { error: `--sites takes ${SITES.join(',')}` };
-        sites = [...new Set(parts as Site[])];
+        sites = [...new Set(parts)];
       }
       continue;
     }

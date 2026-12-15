@@ -61,6 +61,8 @@ export function boxSshArgs(alias: string, command: string): string[] {
     '-o', 'ConnectTimeout=10',
     '-o', 'StrictHostKeyChecking=yes',
     '-o', 'ClearAllForwardings=yes',
+    '-o', 'ControlMaster=no',
+    '-o', 'ControlPath=none',
     '-o', 'ForwardAgent=no',
     '-o', 'ForwardX11=no',
     '-o', 'PermitLocalCommand=no',

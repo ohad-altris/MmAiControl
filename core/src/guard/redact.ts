@@ -20,6 +20,10 @@
 const CRUDE_SYMBOL = /(?<![A-Za-z0-9])(?:M?CL|QM|BZ)(?:[FGHJKMNQUVXZ]\d{1,4}(?:[CP]\d+)?|=F|1!)(?![A-Za-z0-9])/i;
 const CRUDE_WORD = /(?<![A-Za-z])(?:WTI|crude)(?![A-Za-z])/i;
 const BARE_ROOT = /^\s*(?:M?CL|QM|BZ)\s*$/i;
+/** The root as a whole token inside a value that is known to be a symbol: `CL.F27`, `NYMEX:CL`. */
+const ROOT_TOKEN = /(?<![A-Za-z0-9])(?:M?CL|QM|BZ)(?![A-Za-z0-9])/i;
+/** Text: a symbol-like key whose value is the bare root, `symbol=CL` or `symbol="CL"`. */
+const TEXT_ROOT = /(?<![A-Za-z0-9])["']?(?:[A-Za-z_]*symbol|sym|ticker|root|contract|underlying|inst(?:r|rument)?)["']?\s*[:=]{1,2}\s*["']?(?:M?CL|QM|BZ)(?![A-Za-z0-9])/i;
 
 /**
  * Text: a listed id as the value of an id-like key. Keys: inst, instrument and their _id/_ids/_no
@@ -61,14 +65,15 @@ export interface ScrubResult<T> {
 }
 
 const norm = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]/g, '');
-const isIdKey = (n: string): boolean => ID_KEYS.has(n) || n.endsWith('instrumentid') || n.endsWith('instid');
+// The same family of keys the text pattern knows: inst, instr, instrument with their id/no/num/uid/idx forms and any prefix.
+const isIdKey = (n: string): boolean => ID_KEYS.has(n) || /inst(?:r|rument)?(?:ids?|no|num|uid|idx)?$/.test(n);
 
 export function namesCrude(s: string): boolean {
   return CRUDE_SYMBOL.test(s) || CRUDE_WORD.test(s);
 }
 
 export function lineIsNonDisplay(line: string, ids: ReadonlySet<number>): boolean {
-  if (namesCrude(line)) return true;
+  if (namesCrude(line) || TEXT_ROOT.test(line)) return true;
   if (ids.size === 0) return false;
   TEXT_ID.lastIndex = 0;
   for (let m = TEXT_ID.exec(line); m !== null; m = TEXT_ID.exec(line)) {
@@ -98,6 +103,8 @@ function asId(v: unknown): number | null {
 
 function valueHasId(v: unknown, ids: ReadonlySet<number>): boolean {
   if (Array.isArray(v)) return v.some((el) => valueHasId(el, ids));
+  // An instrument given as an object: {"instrument": {"id": 276}}.
+  if (v !== null && typeof v === 'object') return Object.entries(v).some(([k, x]) => (norm(k) === 'id' || isIdKey(norm(k))) && valueHasId(x, ids));
   const id = asId(v);
   return id !== null && ids.has(id);
 }
@@ -107,7 +114,7 @@ function objectIsNonDisplay(o: Record<string, unknown>, ids: ReadonlySet<number>
   let looksLikeInstrument = false;
   for (const [k, v] of Object.entries(o)) {
     const n = norm(k);
-    if (SYMBOL_KEYS.has(n) && typeof v === 'string' && (namesCrude(v) || BARE_ROOT.test(v))) return true;
+    if ((SYMBOL_KEYS.has(n) || isIdKey(n)) && typeof v === 'string' && v.length <= 40 && (namesCrude(v) || BARE_ROOT.test(v) || ROOT_TOKEN.test(v))) return true;
     if (ids.size > 0 && isIdKey(n) && valueHasId(v, ids)) return true;
     if (n === 'id') bareId = v;
     if (INSTRUMENT_ROW_HINTS.has(n)) looksLikeInstrument = true;

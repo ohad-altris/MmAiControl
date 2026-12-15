@@ -44,6 +44,18 @@ export const SERVICE_NAMES = Object.keys(SERVICES) as Service[];
  */
 export const FORBIDDEN_REMOTE_PORTS: readonly number[] = [9090, 9200, 9201, 50051, 50052];
 
+/**
+ * Seat groups, as Meridian and Conduit label them (meridian/internal/seatbook). A seat here is a
+ * label inside a box's own data: the seat PCs are never read.
+ */
+export const SEAT_GROUPS = ['MM', 'SP_SECTORS', 'CREDIT_FUTURES', 'ROLL', 'CRYPTO_CFE'] as const;
+export type SeatGroup = (typeof SEAT_GROUPS)[number];
+export const SEAT_LABEL: Readonly<Record<SeatGroup, string>> = { MM: 'MM', SP_SECTORS: 'SP Sectors', CREDIT_FUTURES: 'Credit Futures', ROLL: 'Roll', CRYPTO_CFE: 'Crypto CFE' };
+
+export function isSeatGroup(x: unknown): x is SeatGroup {
+  return typeof x === 'string' && (SEAT_GROUPS as readonly string[]).includes(x);
+}
+
 export const LANE_MIN = 46100;
 export const LANE_MAX = 46399;
 

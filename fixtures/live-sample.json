@@ -1,0 +1,527 @@
+{
+ "version": 1,
+ "recordedAt": "2026-12-14T18:00:00.000Z",
+ "note": "made up by tools/fixtures/make-sample.mjs; nothing here was read from the estate",
+ "http": [
+  {
+   "url": "http://127.0.0.1:46180/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"aeron\":\"ok\",\"analytics\":\"ok\",\"db\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\",\"replay\":\"ok\"}",
+   "ms": 12
+  },
+  {
+   "url": "http://127.0.0.1:46181/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"checks\":{\"aeron\":\"ok\",\"db\":\"ok\",\"meridian\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\"},\"seats_independent\":true,\"service\":\"sentinel\",\"status\":\"ok\"}",
+   "ms": 20
+  },
+  {
+   "url": "http://127.0.0.1:46182/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"last_dividend_poll_ok\":true,\"service\":\"pulse\",\"session\":\"connected\",\"status\":\"ok\"}",
+   "ms": 6
+  },
+  {
+   "url": "http://127.0.0.1:46183/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"db\":\"ok\",\"mcp\":\"ok\",\"status\":\"ok\"}",
+   "ms": 18
+  },
+  {
+   "url": "http://127.0.0.1:46190/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"status\":\"ok\",\"db\":\"ok\",\"pms_grpc\":\"ok\"}",
+   "ms": 18
+  },
+  {
+   "url": "http://127.0.0.1:46191/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"checks\":{\"gui_loss_deadman\":{\"enabled\":true,\"meridian_url\":\"http://localhost:8080\",\"disable_all_armed\":true,\"grace_window_sec\":60,\"guardian_down_sent\":0,\"disable_all_sent\":0,\"seat_aware\":true},\"nats\":\"ok\",\"redis\":\"ok\",\"websocket_sessions\":12},\"service\":\"conduit\",\"status\":\"ok\"}",
+   "ms": 7
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"build_time\":\"2026-12-14T07:17:19Z\",\"git_dirty\":false,\"git_sha\":\"0123456789abcdef0123456789abcdef01234567\",\"service\":\"meridian\"}",
+   "ms": 5
+  },
+  {
+   "url": "http://127.0.0.1:46181/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"build_time\":\"2026-12-14T07:17:19Z\",\"git_dirty\":false,\"git_sha\":\"0123456789abcdef0123456789abcdef01234567\",\"service\":\"sentinel\"}",
+   "ms": 5
+  },
+  {
+   "url": "http://127.0.0.1:46182/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"build_time\":\"2026-12-14T07:17:19Z\",\"git_dirty\":false,\"git_sha\":\"0123456789abcdef0123456789abcdef01234567\",\"service\":\"pulse\"}",
+   "ms": 5
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"open\":true}",
+   "ms": 2
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway/group/MM",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"MM\",\"open\":true,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway/group/SP_SECTORS",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"SP_SECTORS\",\"open\":true,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway/group/CREDIT_FUTURES",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"CREDIT_FUTURES\",\"open\":true,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway/group/ROLL",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"ROLL\",\"open\":false,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/gateway/group/CRYPTO_CFE",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"CRYPTO_CFE\",\"open\":false,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/positions?book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "[{\"instrument_id\":101,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":1068.57,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":1068.57,\"credit_utilisation\":0,\"last_price\":707.63,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":102,\"instrument_type\":\"FUTURE\",\"net_futures\":9,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":558.97,\"realised_pnl\":-1988.36,\"unrealised_pnl\":1425.96,\"basis_pnl\":0,\"total_pnl\":-562.4,\"credit_utilisation\":0,\"last_price\":906.98,\"notional\":450000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":103,\"instrument_type\":\"FUTURE\",\"net_futures\":21,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":329.63,\"realised_pnl\":2618.54,\"unrealised_pnl\":1214.33,\"basis_pnl\":0,\"total_pnl\":3832.87,\"credit_utilisation\":0,\"last_price\":692.9,\"notional\":1050000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":104,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-1792.65,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-1792.65,\"credit_utilisation\":0,\"last_price\":483.78,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":105,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":1300,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":169.19,\"realised_pnl\":1779.96,\"unrealised_pnl\":1911.2,\"basis_pnl\":0,\"total_pnl\":3691.16,\"credit_utilisation\":0,\"last_price\":114.59,\"notional\":650000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":106,\"instrument_type\":\"FUTURE\",\"net_futures\":15,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":463.09,\"realised_pnl\":3688.78,\"unrealised_pnl\":-1770.03,\"basis_pnl\":0,\"total_pnl\":1918.75,\"credit_utilisation\":0,\"last_price\":182.46,\"notional\":750000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":107,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-324.73,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-324.73,\"credit_utilisation\":0,\"last_price\":319.18,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":108,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":4841.6,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":4841.6,\"credit_utilisation\":0,\"last_price\":130.18,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":109,\"instrument_type\":\"FUTURE\",\"net_futures\":12,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":520.57,\"realised_pnl\":4957.95,\"unrealised_pnl\":-622.41,\"basis_pnl\":0,\"total_pnl\":4335.54,\"credit_utilisation\":0,\"last_price\":666.57,\"notional\":600000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":110,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-1601.36,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-1601.36,\"credit_utilisation\":0,\"last_price\":571.69,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":111,\"instrument_type\":\"FUTURE\",\"net_futures\":3,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":301.25,\"realised_pnl\":2398.51,\"unrealised_pnl\":790.79,\"basis_pnl\":0,\"total_pnl\":3189.3,\"credit_utilisation\":0,\"last_price\":826.21,\"notional\":150000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":112,\"instrument_type\":\"FUTURE\",\"net_futures\":7,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":669.11,\"realised_pnl\":4771.5,\"unrealised_pnl\":-279.4,\"basis_pnl\":0,\"total_pnl\":4492.1,\"credit_utilisation\":0,\"last_price\":279.83,\"notional\":350000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":113,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":3676.94,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":3676.94,\"credit_utilisation\":0,\"last_price\":984.1,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":114,\"instrument_type\":\"FUTURE\",\"net_futures\":8,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":921.02,\"realised_pnl\":308.05,\"unrealised_pnl\":1310.79,\"basis_pnl\":0,\"total_pnl\":1618.84,\"credit_utilisation\":0,\"last_price\":166.87,\"notional\":400000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":115,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":800,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":386.3,\"realised_pnl\":3984.31,\"unrealised_pnl\":388.41,\"basis_pnl\":0,\"total_pnl\":4372.72,\"credit_utilisation\":0,\"last_price\":335.16,\"notional\":400000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":116,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":4943.76,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":4943.76,\"credit_utilisation\":0,\"last_price\":143.77,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":117,\"instrument_type\":\"FUTURE\",\"net_futures\":3,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":926.45,\"realised_pnl\":4965.3,\"unrealised_pnl\":-476.13,\"basis_pnl\":0,\"total_pnl\":4489.17,\"credit_utilisation\":0,\"last_price\":383.96,\"notional\":150000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":118,\"instrument_type\":\"FUTURE\",\"net_futures\":9,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":667.69,\"realised_pnl\":1467.81,\"unrealised_pnl\":-1814.84,\"basis_pnl\":0,\"total_pnl\":-347.03,\"credit_utilisation\":0,\"last_price\":584.23,\"notional\":450000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":119,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":2836.42,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":2836.42,\"credit_utilisation\":0,\"last_price\":669.67,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":120,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":1000,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":424.03,\"realised_pnl\":-1592.54,\"unrealised_pnl\":565.24,\"basis_pnl\":0,\"total_pnl\":-1027.3,\"credit_utilisation\":0,\"last_price\":397.89,\"notional\":500000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":121,\"instrument_type\":\"FUTURE\",\"net_futures\":-7,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":204.75,\"realised_pnl\":1800.33,\"unrealised_pnl\":-1838.52,\"basis_pnl\":0,\"total_pnl\":-38.19,\"credit_utilisation\":0,\"last_price\":798.16,\"notional\":350000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":122,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-57.65,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-57.65,\"credit_utilisation\":0,\"last_price\":661.77,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":123,\"instrument_type\":\"FUTURE\",\"net_futures\":-17,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":675.76,\"realised_pnl\":763.1,\"unrealised_pnl\":-1728.91,\"basis_pnl\":0,\"total_pnl\":-965.81,\"credit_utilisation\":0,\"last_price\":719.55,\"notional\":850000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":124,\"instrument_type\":\"FUTURE\",\"net_futures\":4,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":169.82,\"realised_pnl\":4163.74,\"unrealised_pnl\":-413.02,\"basis_pnl\":0,\"total_pnl\":3750.72,\"credit_utilisation\":0,\"last_price\":674.77,\"notional\":200000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":276,\"instrument_type\":\"FUTURE\",\"net_futures\":3,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":71.23,\"realised_pnl\":71.23,\"unrealised_pnl\":71.23,\"basis_pnl\":0,\"total_pnl\":142.46,\"last_price\":71.23,\"notional\":71230,\"multiplier\":1000,\"timestamp\":\"2026-12-14T18:00:00Z\",\"seat_group\":\"MM\"}]",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/pnl/summary?book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"credit_utilisation\":0,\"positions\":[{\"instrument_id\":101,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":1068.57,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":1068.57,\"credit_utilisation\":0,\"last_price\":707.63,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":102,\"instrument_type\":\"FUTURE\",\"net_futures\":9,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":558.97,\"realised_pnl\":-1988.36,\"unrealised_pnl\":1425.96,\"basis_pnl\":0,\"total_pnl\":-562.4,\"credit_utilisation\":0,\"last_price\":906.98,\"notional\":450000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":103,\"instrument_type\":\"FUTURE\",\"net_futures\":21,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":329.63,\"realised_pnl\":2618.54,\"unrealised_pnl\":1214.33,\"basis_pnl\":0,\"total_pnl\":3832.87,\"credit_utilisation\":0,\"last_price\":692.9,\"notional\":1050000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":104,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-1792.65,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-1792.65,\"credit_utilisation\":0,\"last_price\":483.78,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":105,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":1300,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":169.19,\"realised_pnl\":1779.96,\"unrealised_pnl\":1911.2,\"basis_pnl\":0,\"total_pnl\":3691.16,\"credit_utilisation\":0,\"last_price\":114.59,\"notional\":650000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":106,\"instrument_type\":\"FUTURE\",\"net_futures\":15,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":463.09,\"realised_pnl\":3688.78,\"unrealised_pnl\":-1770.03,\"basis_pnl\":0,\"total_pnl\":1918.75,\"credit_utilisation\":0,\"last_price\":182.46,\"notional\":750000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":107,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-324.73,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-324.73,\"credit_utilisation\":0,\"last_price\":319.18,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":108,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":4841.6,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":4841.6,\"credit_utilisation\":0,\"last_price\":130.18,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":109,\"instrument_type\":\"FUTURE\",\"net_futures\":12,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":520.57,\"realised_pnl\":4957.95,\"unrealised_pnl\":-622.41,\"basis_pnl\":0,\"total_pnl\":4335.54,\"credit_utilisation\":0,\"last_price\":666.57,\"notional\":600000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":110,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-1601.36,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-1601.36,\"credit_utilisation\":0,\"last_price\":571.69,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":111,\"instrument_type\":\"FUTURE\",\"net_futures\":3,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":301.25,\"realised_pnl\":2398.51,\"unrealised_pnl\":790.79,\"basis_pnl\":0,\"total_pnl\":3189.3,\"credit_utilisation\":0,\"last_price\":826.21,\"notional\":150000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":112,\"instrument_type\":\"FUTURE\",\"net_futures\":7,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":669.11,\"realised_pnl\":4771.5,\"unrealised_pnl\":-279.4,\"basis_pnl\":0,\"total_pnl\":4492.1,\"credit_utilisation\":0,\"last_price\":279.83,\"notional\":350000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":113,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":3676.94,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":3676.94,\"credit_utilisation\":0,\"last_price\":984.1,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":114,\"instrument_type\":\"FUTURE\",\"net_futures\":8,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":921.02,\"realised_pnl\":308.05,\"unrealised_pnl\":1310.79,\"basis_pnl\":0,\"total_pnl\":1618.84,\"credit_utilisation\":0,\"last_price\":166.87,\"notional\":400000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":115,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":800,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":386.3,\"realised_pnl\":3984.31,\"unrealised_pnl\":388.41,\"basis_pnl\":0,\"total_pnl\":4372.72,\"credit_utilisation\":0,\"last_price\":335.16,\"notional\":400000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":116,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":4943.76,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":4943.76,\"credit_utilisation\":0,\"last_price\":143.77,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":117,\"instrument_type\":\"FUTURE\",\"net_futures\":3,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":926.45,\"realised_pnl\":4965.3,\"unrealised_pnl\":-476.13,\"basis_pnl\":0,\"total_pnl\":4489.17,\"credit_utilisation\":0,\"last_price\":383.96,\"notional\":150000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":118,\"instrument_type\":\"FUTURE\",\"net_futures\":9,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":667.69,\"realised_pnl\":1467.81,\"unrealised_pnl\":-1814.84,\"basis_pnl\":0,\"total_pnl\":-347.03,\"credit_utilisation\":0,\"last_price\":584.23,\"notional\":450000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":119,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":2836.42,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":2836.42,\"credit_utilisation\":0,\"last_price\":669.67,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":120,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":1000,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":424.03,\"realised_pnl\":-1592.54,\"unrealised_pnl\":565.24,\"basis_pnl\":0,\"total_pnl\":-1027.3,\"credit_utilisation\":0,\"last_price\":397.89,\"notional\":500000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":121,\"instrument_type\":\"FUTURE\",\"net_futures\":-7,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":204.75,\"realised_pnl\":1800.33,\"unrealised_pnl\":-1838.52,\"basis_pnl\":0,\"total_pnl\":-38.19,\"credit_utilisation\":0,\"last_price\":798.16,\"notional\":350000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":122,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-57.65,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-57.65,\"credit_utilisation\":0,\"last_price\":661.77,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"SP_SECTORS\"},{\"instrument_id\":123,\"instrument_type\":\"FUTURE\",\"net_futures\":-17,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":675.76,\"realised_pnl\":763.1,\"unrealised_pnl\":-1728.91,\"basis_pnl\":0,\"total_pnl\":-965.81,\"credit_utilisation\":0,\"last_price\":719.55,\"notional\":850000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CREDIT_FUTURES\"},{\"instrument_id\":124,\"instrument_type\":\"FUTURE\",\"net_futures\":4,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":169.82,\"realised_pnl\":4163.74,\"unrealised_pnl\":-413.02,\"basis_pnl\":0,\"total_pnl\":3750.72,\"credit_utilisation\":0,\"last_price\":674.77,\"notional\":200000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"ROLL\"},{\"instrument_id\":276,\"instrument_type\":\"FUTURE\",\"net_futures\":3,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":71.23,\"realised_pnl\":71.23,\"unrealised_pnl\":71.23,\"basis_pnl\":0,\"total_pnl\":142.46,\"last_price\":71.23,\"notional\":71230,\"multiplier\":1000,\"timestamp\":\"2026-12-14T18:00:00Z\",\"seat_group\":\"MM\"}],\"total_realised_pnl\":47677.88,\"total_unrealised_pnl\":-1336.54,\"total_basis_pnl\":0,\"total_pnl\":46341.34,\"timestamp\":\"2026-12-14T18:00:00Z\",\"seat_group\":\"physical\"}",
+   "ms": 9
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/market/quotes",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"generated_at\":\"2026-12-14T18:00:00Z\",\"quotes\":[{\"instrument_id\":101,\"symbol\":\"SX01Z6\",\"asset_type\":\"FUTURE\",\"bid\":500,\"ask\":500.5,\"mid\":500.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":500.25},{\"instrument_id\":102,\"symbol\":\"SX02Z6\",\"asset_type\":\"FUTURE\",\"bid\":501,\"ask\":501.5,\"mid\":501.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":501.25},{\"instrument_id\":103,\"symbol\":\"SX03Z6\",\"asset_type\":\"FUTURE\",\"bid\":502,\"ask\":502.5,\"mid\":502.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":502.25},{\"instrument_id\":104,\"symbol\":\"SX04Z6\",\"asset_type\":\"FUTURE\",\"bid\":503,\"ask\":503.5,\"mid\":503.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":503.25},{\"instrument_id\":105,\"symbol\":\"SX05Z6\",\"asset_type\":\"ETF\",\"bid\":504,\"ask\":504.5,\"mid\":504.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":504.25},{\"instrument_id\":106,\"symbol\":\"SX06Z6\",\"asset_type\":\"FUTURE\",\"bid\":505,\"ask\":505.5,\"mid\":505.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":505.25},{\"instrument_id\":107,\"symbol\":\"SX07Z6\",\"asset_type\":\"FUTURE\",\"bid\":506,\"ask\":506.5,\"mid\":506.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":506.25},{\"instrument_id\":108,\"symbol\":\"SX08Z6\",\"asset_type\":\"FUTURE\",\"bid\":507,\"ask\":507.5,\"mid\":507.25,\"is_stale\":true,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":95000,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":507.25},{\"instrument_id\":109,\"symbol\":\"SX09Z6\",\"asset_type\":\"FUTURE\",\"bid\":508,\"ask\":508.5,\"mid\":508.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":508.25},{\"instrument_id\":110,\"symbol\":\"SX10Z6\",\"asset_type\":\"ETF\",\"bid\":509,\"ask\":509.5,\"mid\":509.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":509.25},{\"instrument_id\":111,\"symbol\":\"SX11Z6\",\"asset_type\":\"FUTURE\",\"bid\":510,\"ask\":510.5,\"mid\":510.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":510.25},{\"instrument_id\":112,\"symbol\":\"SX12Z6\",\"asset_type\":\"FUTURE\",\"bid\":511,\"ask\":511.5,\"mid\":511.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":511.25},{\"instrument_id\":113,\"symbol\":\"SX13Z6\",\"asset_type\":\"FUTURE\",\"bid\":512,\"ask\":512.5,\"mid\":512.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":512.25},{\"instrument_id\":114,\"symbol\":\"SX14Z6\",\"asset_type\":\"FUTURE\",\"bid\":513,\"ask\":513.5,\"mid\":513.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":513.25},{\"instrument_id\":115,\"symbol\":\"SX15Z6\",\"asset_type\":\"ETF\",\"bid\":514,\"ask\":514.5,\"mid\":514.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":514.25},{\"instrument_id\":116,\"symbol\":\"SX16Z6\",\"asset_type\":\"FUTURE\",\"bid\":515,\"ask\":515.5,\"mid\":515.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":515.25},{\"instrument_id\":117,\"symbol\":\"SX17Z6\",\"asset_type\":\"FUTURE\",\"bid\":516,\"ask\":516.5,\"mid\":516.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":516.25},{\"instrument_id\":118,\"symbol\":\"SX18Z6\",\"asset_type\":\"FUTURE\",\"bid\":517,\"ask\":517.5,\"mid\":517.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":517.25},{\"instrument_id\":119,\"symbol\":\"SX19Z6\",\"asset_type\":\"FUTURE\",\"bid\":518,\"ask\":518.5,\"mid\":518.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":518.25},{\"instrument_id\":120,\"symbol\":\"SX20Z6\",\"asset_type\":\"ETF\",\"bid\":519,\"ask\":519.5,\"mid\":519.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":519.25},{\"instrument_id\":121,\"symbol\":\"SX21Z6\",\"asset_type\":\"FUTURE\",\"bid\":520,\"ask\":520.5,\"mid\":520.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":520.25},{\"instrument_id\":122,\"symbol\":\"SX22Z6\",\"asset_type\":\"FUTURE\",\"bid\":521,\"ask\":521.5,\"mid\":521.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":521.25},{\"instrument_id\":123,\"symbol\":\"SX23Z6\",\"asset_type\":\"FUTURE\",\"bid\":522,\"ask\":522.5,\"mid\":522.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":522.25},{\"instrument_id\":124,\"symbol\":\"SX24Z6\",\"asset_type\":\"FUTURE\",\"bid\":523,\"ask\":523.5,\"mid\":523.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":523.25},{\"instrument_id\":300,\"symbol\":\"CLF7\",\"asset_type\":\"FUTURE\",\"bid\":71.23,\"ask\":71.23,\"mid\":71.23,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":1,\"real_tick_age_ms\":1,\"has_position\":false,\"net_etf\":0,\"net_futures\":0,\"mark\":71.23}]}",
+   "ms": 4
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/orders/working-top",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"generated_at\":\"2026-12-14T18:00:00Z\",\"feed_alive\":true,\"snapshot_fresh\":true,\"snapshot_age_ms\":120,\"rows\":[{\"instrument_id\":101,\"bid_price\":400,\"bid_qty\":1,\"ask_price\":400.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":300},{\"instrument_id\":102,\"bid_price\":401,\"bid_qty\":2,\"ask_price\":401.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":301},{\"instrument_id\":103,\"bid_price\":402,\"bid_qty\":3,\"ask_price\":402.6,\"ask_qty\":3,\"orders\":2,\"age_ms\":302},{\"instrument_id\":105,\"bid_price\":403,\"bid_qty\":1,\"ask_price\":403.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":303},{\"instrument_id\":106,\"bid_price\":404,\"bid_qty\":2,\"ask_price\":404.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":304},{\"instrument_id\":107,\"bid_price\":405,\"bid_qty\":3,\"ask_price\":405.6,\"ask_qty\":3,\"orders\":2,\"age_ms\":305},{\"instrument_id\":109,\"bid_price\":406,\"bid_qty\":1,\"ask_price\":406.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":306},{\"instrument_id\":110,\"bid_price\":407,\"bid_qty\":2,\"ask_price\":407.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":307},{\"instrument_id\":111,\"bid_price\":408,\"bid_qty\":3,\"ask_price\":null,\"ask_qty\":null,\"orders\":1,\"age_ms\":308},{\"instrument_id\":113,\"bid_price\":409,\"bid_qty\":1,\"ask_price\":409.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":309},{\"instrument_id\":114,\"bid_price\":410,\"bid_qty\":2,\"ask_price\":410.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":310},{\"instrument_id\":115,\"bid_price\":411,\"bid_qty\":3,\"ask_price\":411.6,\"ask_qty\":3,\"orders\":2,\"age_ms\":311},{\"instrument_id\":117,\"bid_price\":412,\"bid_qty\":1,\"ask_price\":412.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":312},{\"instrument_id\":118,\"bid_price\":413,\"bid_qty\":2,\"ask_price\":413.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":313},{\"instrument_id\":119,\"bid_price\":414,\"bid_qty\":3,\"ask_price\":414.6,\"ask_qty\":3,\"orders\":2,\"age_ms\":314},{\"instrument_id\":121,\"bid_price\":415,\"bid_qty\":1,\"ask_price\":415.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":315},{\"instrument_id\":122,\"bid_price\":416,\"bid_qty\":2,\"ask_price\":416.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":316},{\"instrument_id\":123,\"bid_price\":417,\"bid_qty\":3,\"ask_price\":null,\"ask_qty\":null,\"orders\":1,\"age_ms\":317}]}",
+   "ms": 2
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/orders/outstanding-count",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"by_instrument\":{\"SX01Z6\":2,\"SX02Z6\":2,\"SX03Z6\":2,\"SX04Z6\":2,\"SX05Z6\":2,\"SX06Z6\":2},\"count\":34,\"snapshot_age_ms\":120,\"snapshot_fresh\":true}",
+   "ms": 2
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/fills/today?since=0&book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"session_date\":\"2026-12-14\",\"cursor\":1060,\"snapshot\":true,\"total\":60,\"fills\":[{\"fill_id\":\"00046100-0000-4000-8000-000000000001\",\"instrument_id\":108,\"side\":\"SELL\",\"qty\":1,\"price\":624.17,\"timestamp\":\"2026-12-14T13:18:01.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1001,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000002\",\"instrument_id\":105,\"side\":\"SELL\",\"qty\":4,\"price\":803.45,\"timestamp\":\"2026-12-14T12:51:02.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1002,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000003\",\"instrument_id\":108,\"side\":\"BUY\",\"qty\":5,\"price\":373.93,\"timestamp\":\"2026-12-14T12:41:03.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1003,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000004\",\"instrument_id\":116,\"side\":\"SELL\",\"qty\":3,\"price\":758.92,\"timestamp\":\"2026-12-14T13:42:04.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1004,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000005\",\"instrument_id\":124,\"side\":\"SELL\",\"qty\":4,\"price\":574.4,\"timestamp\":\"2026-12-14T09:08:05.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1005,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000006\",\"instrument_id\":101,\"side\":\"BUY\",\"qty\":4,\"price\":483.56,\"timestamp\":\"2026-12-14T15:24:06.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1006,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000007\",\"instrument_id\":123,\"side\":\"SELL\",\"qty\":5,\"price\":987.14,\"timestamp\":\"2026-12-14T12:33:07.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1007,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000008\",\"instrument_id\":107,\"side\":\"BUY\",\"qty\":2,\"price\":341.55,\"timestamp\":\"2026-12-14T12:25:08.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1008,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000009\",\"instrument_id\":116,\"side\":\"SELL\",\"qty\":1,\"price\":739.88,\"timestamp\":\"2026-12-14T13:02:09.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1009,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000010\",\"instrument_id\":113,\"side\":\"BUY\",\"qty\":1,\"price\":607.97,\"timestamp\":\"2026-12-14T14:23:10.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1010,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000011\",\"instrument_id\":113,\"side\":\"SELL\",\"qty\":5,\"price\":115.78,\"timestamp\":\"2026-12-14T10:29:11.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1011,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000012\",\"instrument_id\":122,\"side\":\"BUY\",\"qty\":1,\"price\":788.63,\"timestamp\":\"2026-12-14T10:24:12.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1012,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000013\",\"instrument_id\":114,\"side\":\"SELL\",\"qty\":1,\"price\":480.13,\"timestamp\":\"2026-12-14T13:30:13.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1013,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000014\",\"instrument_id\":115,\"side\":\"SELL\",\"qty\":5,\"price\":445.62,\"timestamp\":\"2026-12-14T14:59:14.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1014,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000015\",\"instrument_id\":121,\"side\":\"SELL\",\"qty\":3,\"price\":586.92,\"timestamp\":\"2026-12-14T15:32:15.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1015,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000016\",\"instrument_id\":103,\"side\":\"SELL\",\"qty\":1,\"price\":332.91,\"timestamp\":\"2026-12-14T15:34:16.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1016,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000017\",\"instrument_id\":119,\"side\":\"SELL\",\"qty\":5,\"price\":332.43,\"timestamp\":\"2026-12-14T09:53:17.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1017,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000018\",\"instrument_id\":122,\"side\":\"BUY\",\"qty\":3,\"price\":172.1,\"timestamp\":\"2026-12-14T13:50:18.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1018,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000019\",\"instrument_id\":101,\"side\":\"BUY\",\"qty\":4,\"price\":747.87,\"timestamp\":\"2026-12-14T16:50:19.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1019,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000020\",\"instrument_id\":118,\"side\":\"BUY\",\"qty\":1,\"price\":422.66,\"timestamp\":\"2026-12-14T15:55:20.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1020,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000021\",\"instrument_id\":102,\"side\":\"BUY\",\"qty\":2,\"price\":948.43,\"timestamp\":\"2026-12-14T09:07:21.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1021,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000022\",\"instrument_id\":120,\"side\":\"BUY\",\"qty\":1,\"price\":326.51,\"timestamp\":\"2026-12-14T08:24:22.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1022,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000023\",\"instrument_id\":109,\"side\":\"SELL\",\"qty\":1,\"price\":180.87,\"timestamp\":\"2026-12-14T14:21:23.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1023,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000024\",\"instrument_id\":122,\"side\":\"SELL\",\"qty\":5,\"price\":931.65,\"timestamp\":\"2026-12-14T10:32:24.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1024,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000025\",\"instrument_id\":112,\"side\":\"BUY\",\"qty\":4,\"price\":736.81,\"timestamp\":\"2026-12-14T15:28:25.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1025,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000026\",\"instrument_id\":104,\"side\":\"BUY\",\"qty\":2,\"price\":424.47,\"timestamp\":\"2026-12-14T14:26:26.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1026,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000027\",\"instrument_id\":121,\"side\":\"BUY\",\"qty\":1,\"price\":523.96,\"timestamp\":\"2026-12-14T12:46:27.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1027,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000028\",\"instrument_id\":105,\"side\":\"BUY\",\"qty\":5,\"price\":825.37,\"timestamp\":\"2026-12-14T08:33:28.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1028,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000029\",\"instrument_id\":111,\"side\":\"SELL\",\"qty\":4,\"price\":312.4,\"timestamp\":\"2026-12-14T13:35:29.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1029,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000030\",\"instrument_id\":109,\"side\":\"SELL\",\"qty\":3,\"price\":327.54,\"timestamp\":\"2026-12-14T11:33:30.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1030,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000031\",\"instrument_id\":111,\"side\":\"SELL\",\"qty\":5,\"price\":498.18,\"timestamp\":\"2026-12-14T08:28:31.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1031,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000032\",\"instrument_id\":123,\"side\":\"SELL\",\"qty\":1,\"price\":683.45,\"timestamp\":\"2026-12-14T16:22:32.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1032,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000033\",\"instrument_id\":112,\"side\":\"BUY\",\"qty\":3,\"price\":251.39,\"timestamp\":\"2026-12-14T14:29:33.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1033,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000034\",\"instrument_id\":101,\"side\":\"SELL\",\"qty\":5,\"price\":768.77,\"timestamp\":\"2026-12-14T17:03:34.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1034,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000035\",\"instrument_id\":114,\"side\":\"SELL\",\"qty\":1,\"price\":440.89,\"timestamp\":\"2026-12-14T09:45:35.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1035,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000036\",\"instrument_id\":110,\"side\":\"BUY\",\"qty\":3,\"price\":778.43,\"timestamp\":\"2026-12-14T12:55:36.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1036,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000037\",\"instrument_id\":107,\"side\":\"SELL\",\"qty\":2,\"price\":252.88,\"timestamp\":\"2026-12-14T14:49:37.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1037,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000038\",\"instrument_id\":113,\"side\":\"SELL\",\"qty\":1,\"price\":334.51,\"timestamp\":\"2026-12-14T17:41:38.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1038,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000039\",\"instrument_id\":116,\"side\":\"SELL\",\"qty\":1,\"price\":145.49,\"timestamp\":\"2026-12-14T09:58:39.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1039,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000040\",\"instrument_id\":103,\"side\":\"SELL\",\"qty\":1,\"price\":110.64,\"timestamp\":\"2026-12-14T13:05:40.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1040,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000041\",\"instrument_id\":116,\"side\":\"BUY\",\"qty\":1,\"price\":606.65,\"timestamp\":\"2026-12-14T09:07:41.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1041,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000042\",\"instrument_id\":115,\"side\":\"BUY\",\"qty\":2,\"price\":602.55,\"timestamp\":\"2026-12-14T09:41:42.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1042,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000043\",\"instrument_id\":115,\"side\":\"SELL\",\"qty\":1,\"price\":807.29,\"timestamp\":\"2026-12-14T14:04:43.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1043,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000044\",\"instrument_id\":108,\"side\":\"SELL\",\"qty\":2,\"price\":899.52,\"timestamp\":\"2026-12-14T09:17:44.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1044,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000045\",\"instrument_id\":120,\"side\":\"SELL\",\"qty\":5,\"price\":567.2,\"timestamp\":\"2026-12-14T15:20:45.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1045,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000046\",\"instrument_id\":101,\"side\":\"BUY\",\"qty\":2,\"price\":536.41,\"timestamp\":\"2026-12-14T16:50:46.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"manual\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1046,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000047\",\"instrument_id\":114,\"side\":\"SELL\",\"qty\":3,\"price\":275.65,\"timestamp\":\"2026-12-14T17:56:47.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1047,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000048\",\"instrument_id\":108,\"side\":\"SELL\",\"qty\":2,\"price\":530.96,\"timestamp\":\"2026-12-14T11:05:48.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1048,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000049\",\"instrument_id\":107,\"side\":\"BUY\",\"qty\":1,\"price\":833.99,\"timestamp\":\"2026-12-14T13:21:49.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1049,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000050\",\"instrument_id\":107,\"side\":\"SELL\",\"qty\":5,\"price\":835.96,\"timestamp\":\"2026-12-14T16:46:50.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1050,\"seat_group\":\"CREDIT_FUTURES\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000051\",\"instrument_id\":112,\"side\":\"SELL\",\"qty\":3,\"price\":512.39,\"timestamp\":\"2026-12-14T11:11:51.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1051,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000052\",\"instrument_id\":106,\"side\":\"BUY\",\"qty\":4,\"price\":661.12,\"timestamp\":\"2026-12-14T13:00:52.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1052,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000053\",\"instrument_id\":110,\"side\":\"SELL\",\"qty\":3,\"price\":237.97,\"timestamp\":\"2026-12-14T16:43:53.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1053,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000054\",\"instrument_id\":112,\"side\":\"SELL\",\"qty\":3,\"price\":244.23,\"timestamp\":\"2026-12-14T15:12:54.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1054,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000055\",\"instrument_id\":122,\"side\":\"BUY\",\"qty\":4,\"price\":256.43,\"timestamp\":\"2026-12-14T12:49:55.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1055,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000056\",\"instrument_id\":108,\"side\":\"BUY\",\"qty\":1,\"price\":176.31,\"timestamp\":\"2026-12-14T10:27:56.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1056,\"seat_group\":\"ROLL\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000057\",\"instrument_id\":106,\"side\":\"SELL\",\"qty\":5,\"price\":134.4,\"timestamp\":\"2026-12-14T17:27:57.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1057,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000058\",\"instrument_id\":105,\"side\":\"BUY\",\"qty\":3,\"price\":910.5,\"timestamp\":\"2026-12-14T08:34:58.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1058,\"seat_group\":\"MM\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000059\",\"instrument_id\":122,\"side\":\"SELL\",\"qty\":2,\"price\":794.71,\"timestamp\":\"2026-12-14T10:10:59.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1059,\"seat_group\":\"SP_SECTORS\"},{\"fill_id\":\"00046100-0000-4000-8000-000000000060\",\"instrument_id\":118,\"side\":\"BUY\",\"qty\":3,\"price\":809.25,\"timestamp\":\"2026-12-14T13:47:00.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1060,\"seat_group\":\"SP_SECTORS\"}],\"seat_book\":\"physical\"}",
+   "ms": 30
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/fills/today?since=1060&book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"session_date\":\"2026-12-14\",\"cursor\":1061,\"snapshot\":false,\"total\":61,\"fills\":[{\"fill_id\":\"00046100-0000-4000-8000-000000000061\",\"instrument_id\":110,\"side\":\"SELL\",\"qty\":1,\"price\":301.79,\"timestamp\":\"2026-12-14T18:00:30.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1061,\"seat_group\":\"SP_SECTORS\"}],\"seat_book\":\"physical\"}",
+   "ms": 4
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/fills/today?since=1061&book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"session_date\":\"2026-12-14\",\"cursor\":1061,\"snapshot\":false,\"total\":61,\"fills\":[],\"seat_book\":\"physical\"}",
+   "ms": 4
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/unhedged-lots",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "[{\"id\":1,\"opened_at\":\"2026-12-14T10:00:00Z\",\"session_date\":\"2026-12-14T00:00:00Z\",\"traded_instrument_id\":101,\"traded_fill_correlation_id\":1,\"quoter_id\":\"SX01Z6\",\"cover_mode\":\"REFERENCE\",\"attempted_cover_instrument_id\":102,\"qty\":2,\"price\":512.5,\"reason_code\":3,\"reason_text\":\"cover rejected\",\"status\":\"OPEN\"}]",
+   "ms": 6
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/risk/last-prices",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"SX01Z6\":500,\"SX02Z6\":501,\"SX03Z6\":502,\"SX04Z6\":503}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46180/api/v1/positions/allocations",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "[]",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46182/health.dealerweb",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"feature\":\"dealerweb\",\"health\":{\"enabled\":true,\"site\":\"AUR\",\"state\":\"UP\",\"md_logged_on\":true,\"si_logged_on\":true,\"since\":\"2026-12-14T13:00:00Z\"},\"service\":\"pulse\"}",
+   "ms": 6
+  },
+  {
+   "url": "http://127.0.0.1:46182/api/v1/eco/status",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"running\":false,\"started_at\":\"2026-12-14T07:30:00Z\",\"finished_at\":\"2026-12-14T07:30:20Z\",\"outcome\":\"unchanged\",\"row_count\":900,\"changed\":false,\"tz_sanity_ok\":true}",
+   "ms": 12
+  },
+  {
+   "url": "http://127.0.0.1:46191/metrics",
+   "status": 200,
+   "contentType": "text/plain",
+   "body": "# HELP conduit_ws_sessions_active Active sessions\n# TYPE conduit_ws_sessions_active gauge\nconduit_ws_sessions_active 12\nconduit_ws_sessions_by_seat{seat=\"MM\"} 6\nconduit_ws_sessions_by_seat{seat=\"SP_SECTORS\"} 2\nconduit_ws_sessions_by_seat{seat=\"CREDIT_FUTURES\"} 2\nconduit_ws_sessions_by_seat{seat=\"ROLL\"} 2\nconduit_ws_sessions_by_panel{panel=\"trading\"} 12\nconduit_sessionwatchdog_enabled 1\nconduit_sessionwatchdog_fires_total{action=\"guardian_down\",outcome=\"ok\"} 0\n",
+   "ms": 20
+  },
+  {
+   "url": "http://127.0.0.1:46194/metrics",
+   "status": 200,
+   "contentType": "text/plain",
+   "body": "apex_gateway_open 1\napex_trader_enabled 1\napex_quoter_enabled 1\napex_order_submit_ready 1\napex_cover_halt_local_instruments 0\napex_tps_held_now 0\napex_outstanding_qty{inst=\"101\"} 2\napex_outstanding_qty{inst=\"102\"} 2\napex_outstanding_qty{inst=\"103\"} 2\napex_outstanding_qty{inst=\"104\"} 0\napex_outstanding_qty{inst=\"105\"} 2\napex_outstanding_qty{inst=\"106\"} 2\napex_outstanding_qty{inst=\"107\"} 2\napex_outstanding_qty{inst=\"108\"} 0\napex_outstanding_qty{inst=\"109\"} 2\napex_outstanding_qty{inst=\"110\"} 2\napex_outstanding_qty{inst=\"111\"} 2\napex_outstanding_qty{inst=\"112\"} 0\napex_outstanding_qty{inst=\"113\"} 2\napex_outstanding_qty{inst=\"114\"} 2\napex_outstanding_qty{inst=\"115\"} 2\napex_outstanding_qty{inst=\"116\"} 0\napex_outstanding_qty{inst=\"117\"} 2\napex_outstanding_qty{inst=\"118\"} 2\napex_outstanding_qty{inst=\"119\"} 2\napex_outstanding_qty{inst=\"120\"} 0\napex_outstanding_qty{inst=\"121\"} 2\napex_outstanding_qty{inst=\"122\"} 2\napex_outstanding_qty{inst=\"123\"} 2\napex_outstanding_qty{inst=\"124\"} 0\napex_md_tick_age_seconds{inst=\"101\"} 0.2\napex_md_tick_age_seconds{inst=\"102\"} 0.2\napex_md_tick_age_seconds{inst=\"103\"} 0.2\napex_md_tick_age_seconds{inst=\"104\"} 0.2\napex_md_tick_age_seconds{inst=\"105\"} 0.2\napex_md_tick_age_seconds{inst=\"106\"} 0.2\napex_md_tick_age_seconds{inst=\"107\"} 0.2\napex_md_tick_age_seconds{inst=\"108\"} 95.2\napex_md_tick_age_seconds{inst=\"109\"} 0.2\napex_md_tick_age_seconds{inst=\"110\"} 0.2\napex_md_tick_age_seconds{inst=\"111\"} 0.2\napex_md_tick_age_seconds{inst=\"112\"} 0.2\napex_md_tick_age_seconds{inst=\"113\"} 0.2\napex_md_tick_age_seconds{inst=\"114\"} 0.2\napex_md_tick_age_seconds{inst=\"115\"} 0.2\napex_md_tick_age_seconds{inst=\"116\"} 0.2\napex_md_tick_age_seconds{inst=\"117\"} 0.2\napex_md_tick_age_seconds{inst=\"118\"} 0.2\napex_md_tick_age_seconds{inst=\"119\"} 0.2\napex_md_tick_age_seconds{inst=\"120\"} 0.2\napex_md_tick_age_seconds{inst=\"121\"} 0.2\napex_md_tick_age_seconds{inst=\"122\"} 0.2\napex_md_tick_age_seconds{inst=\"123\"} 0.2\napex_md_tick_age_seconds{inst=\"124\"} 0.2\napex_last_price{inst=\"276\"} 71.23\napex_md_tick_age_seconds{inst=\"276\"} 71.23\n",
+   "ms": 8
+  },
+  {
+   "url": "http://127.0.0.1:46188/metrics",
+   "status": 200,
+   "contentType": "text/plain",
+   "body": "sentinel_active_quoters 18\nsentinel_pending_pushes 0\nactive_quoters 18\n",
+   "ms": 15
+  },
+  {
+   "url": "http://127.0.0.1:46280/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"aeron\":\"ok\",\"analytics\":\"ok\",\"db\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\",\"replay\":\"ok\"}",
+   "ms": 12
+  },
+  {
+   "url": "http://127.0.0.1:46281/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"checks\":{\"aeron\":\"ok\",\"db\":\"ok\",\"meridian\":\"ok\",\"nats\":\"ok\",\"redis\":\"ok\"},\"seats_independent\":true,\"service\":\"sentinel\",\"status\":\"ok\"}",
+   "ms": 20
+  },
+  {
+   "url": "http://127.0.0.1:46282/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"last_dividend_poll_ok\":true,\"service\":\"pulse\",\"session\":\"connected\",\"status\":\"ok\"}",
+   "ms": 6
+  },
+  {
+   "url": "http://127.0.0.1:46283/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"db\":\"ok\",\"mcp\":\"ok\",\"status\":\"ok\"}",
+   "ms": 18
+  },
+  {
+   "url": "http://127.0.0.1:46290/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"status\":\"ok\",\"db\":\"ok\",\"pms_grpc\":\"ok\"}",
+   "ms": 18
+  },
+  {
+   "url": "http://127.0.0.1:46291/health",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"checks\":{\"gui_loss_deadman\":{\"enabled\":true,\"meridian_url\":\"http://localhost:8080\",\"disable_all_armed\":true,\"grace_window_sec\":60,\"guardian_down_sent\":0,\"disable_all_sent\":0,\"seat_aware\":true},\"nats\":\"ok\",\"redis\":\"ok\",\"websocket_sessions\":5},\"service\":\"conduit\",\"status\":\"ok\"}",
+   "ms": 7
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"build_time\":\"2026-12-13T22:47:30Z\",\"git_dirty\":false,\"git_sha\":\"0123456789abcdef0123456789abcdef01234567\",\"service\":\"meridian\"}",
+   "ms": 5
+  },
+  {
+   "url": "http://127.0.0.1:46281/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"build_time\":\"2026-12-13T22:47:30Z\",\"git_dirty\":false,\"git_sha\":\"0123456789abcdef0123456789abcdef01234567\",\"service\":\"sentinel\"}",
+   "ms": 5
+  },
+  {
+   "url": "http://127.0.0.1:46282/api/v1/build-info",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"build_time\":\"2026-12-13T22:47:30Z\",\"git_dirty\":false,\"git_sha\":\"0123456789abcdef0123456789abcdef01234567\",\"service\":\"pulse\"}",
+   "ms": 5
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"open\":true}",
+   "ms": 2
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway/group/MM",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"MM\",\"open\":true,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway/group/SP_SECTORS",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"SP_SECTORS\",\"open\":false,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway/group/CREDIT_FUTURES",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"CREDIT_FUTURES\",\"open\":false,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway/group/ROLL",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"ROLL\",\"open\":false,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/gateway/group/CRYPTO_CFE",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"group\":\"CRYPTO_CFE\",\"open\":true,\"site_disabled\":false}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/positions?book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "[{\"instrument_id\":201,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-1382.66,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-1382.66,\"credit_utilisation\":0,\"last_price\":683.08,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":202,\"instrument_type\":\"FUTURE\",\"net_futures\":-15,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":494.06,\"realised_pnl\":3938.62,\"unrealised_pnl\":-1068.17,\"basis_pnl\":0,\"total_pnl\":2870.45,\"credit_utilisation\":0,\"last_price\":713.97,\"notional\":750000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"},{\"instrument_id\":203,\"instrument_type\":\"FUTURE\",\"net_futures\":-13,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":539.31,\"realised_pnl\":-579.64,\"unrealised_pnl\":-1371.02,\"basis_pnl\":0,\"total_pnl\":-1950.66,\"credit_utilisation\":0,\"last_price\":868.05,\"notional\":650000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":204,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-981.37,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-981.37,\"credit_utilisation\":0,\"last_price\":320.04,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"},{\"instrument_id\":205,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":-2200,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":212.13,\"realised_pnl\":3842.87,\"unrealised_pnl\":-1504.41,\"basis_pnl\":0,\"total_pnl\":2338.46,\"credit_utilisation\":0,\"last_price\":109.26,\"notional\":1100000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":206,\"instrument_type\":\"FUTURE\",\"net_futures\":-5,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":747.27,\"realised_pnl\":3466.85,\"unrealised_pnl\":375,\"basis_pnl\":0,\"total_pnl\":3841.85,\"credit_utilisation\":0,\"last_price\":526.98,\"notional\":250000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"},{\"instrument_id\":207,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":5270.89,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":5270.89,\"credit_utilisation\":0,\"last_price\":330.1,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":208,\"instrument_type\":\"FUTURE\",\"net_futures\":-7,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":291.51,\"realised_pnl\":4116.15,\"unrealised_pnl\":-1032.16,\"basis_pnl\":0,\"total_pnl\":3083.99,\"credit_utilisation\":0,\"last_price\":934.95,\"notional\":350000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"}]",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/pnl/summary?book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"credit_utilisation\":0,\"positions\":[{\"instrument_id\":201,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-1382.66,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-1382.66,\"credit_utilisation\":0,\"last_price\":683.08,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":202,\"instrument_type\":\"FUTURE\",\"net_futures\":-15,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":494.06,\"realised_pnl\":3938.62,\"unrealised_pnl\":-1068.17,\"basis_pnl\":0,\"total_pnl\":2870.45,\"credit_utilisation\":0,\"last_price\":713.97,\"notional\":750000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"},{\"instrument_id\":203,\"instrument_type\":\"FUTURE\",\"net_futures\":-13,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":539.31,\"realised_pnl\":-579.64,\"unrealised_pnl\":-1371.02,\"basis_pnl\":0,\"total_pnl\":-1950.66,\"credit_utilisation\":0,\"last_price\":868.05,\"notional\":650000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":204,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":-981.37,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":-981.37,\"credit_utilisation\":0,\"last_price\":320.04,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"},{\"instrument_id\":205,\"instrument_type\":\"ETF\",\"net_futures\":0,\"net_etf\":-2200,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":212.13,\"realised_pnl\":3842.87,\"unrealised_pnl\":-1504.41,\"basis_pnl\":0,\"total_pnl\":2338.46,\"credit_utilisation\":0,\"last_price\":109.26,\"notional\":1100000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":206,\"instrument_type\":\"FUTURE\",\"net_futures\":-5,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":747.27,\"realised_pnl\":3466.85,\"unrealised_pnl\":375,\"basis_pnl\":0,\"total_pnl\":3841.85,\"credit_utilisation\":0,\"last_price\":526.98,\"notional\":250000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"},{\"instrument_id\":207,\"instrument_type\":\"FUTURE\",\"net_futures\":0,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":0,\"realised_pnl\":5270.89,\"unrealised_pnl\":0,\"basis_pnl\":0,\"total_pnl\":5270.89,\"credit_utilisation\":0,\"last_price\":330.1,\"notional\":0,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"MM\"},{\"instrument_id\":208,\"instrument_type\":\"FUTURE\",\"net_futures\":-7,\"net_etf\":0,\"net_revcon\":0,\"net_revcon_stock\":0,\"avg_entry_price\":291.51,\"realised_pnl\":4116.15,\"unrealised_pnl\":-1032.16,\"basis_pnl\":0,\"total_pnl\":3083.99,\"credit_utilisation\":0,\"last_price\":934.95,\"notional\":350000,\"multiplier\":50,\"timestamp\":\"2026-12-14T18:00:00Z\",\"trigger_fill_id\":\"00000000-0000-4000-8000-000000000000\",\"seat_group\":\"CRYPTO_CFE\"}],\"total_realised_pnl\":17691.71,\"total_unrealised_pnl\":-4600.76,\"total_basis_pnl\":0,\"total_pnl\":13090.95,\"timestamp\":\"2026-12-14T18:00:00Z\",\"seat_group\":\"physical\"}",
+   "ms": 9
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/market/quotes",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"generated_at\":\"2026-12-14T18:00:00Z\",\"quotes\":[{\"instrument_id\":201,\"symbol\":\"SX01Z6\",\"asset_type\":\"FUTURE\",\"bid\":500,\"ask\":500.5,\"mid\":500.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":500.25},{\"instrument_id\":202,\"symbol\":\"SX02Z6\",\"asset_type\":\"FUTURE\",\"bid\":501,\"ask\":501.5,\"mid\":501.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":501.25},{\"instrument_id\":203,\"symbol\":\"SX03Z6\",\"asset_type\":\"FUTURE\",\"bid\":502,\"ask\":502.5,\"mid\":502.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":502.25},{\"instrument_id\":204,\"symbol\":\"SX04Z6\",\"asset_type\":\"FUTURE\",\"bid\":503,\"ask\":503.5,\"mid\":503.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":503.25},{\"instrument_id\":205,\"symbol\":\"SX05Z6\",\"asset_type\":\"ETF\",\"bid\":504,\"ask\":504.5,\"mid\":504.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":504.25},{\"instrument_id\":206,\"symbol\":\"SX06Z6\",\"asset_type\":\"FUTURE\",\"bid\":505,\"ask\":505.5,\"mid\":505.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":505.25},{\"instrument_id\":207,\"symbol\":\"SX07Z6\",\"asset_type\":\"FUTURE\",\"bid\":506,\"ask\":506.5,\"mid\":506.25,\"is_stale\":false,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":600,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":506.25},{\"instrument_id\":208,\"symbol\":\"SX08Z6\",\"asset_type\":\"FUTURE\",\"bid\":507,\"ask\":507.5,\"mid\":507.25,\"is_stale\":true,\"has_quote\":true,\"seen_age_ms\":400,\"real_tick_age_ms\":95000,\"has_position\":true,\"net_etf\":0,\"net_futures\":0,\"mark\":507.25}]}",
+   "ms": 4
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/orders/working-top",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"generated_at\":\"2026-12-14T18:00:00Z\",\"feed_alive\":true,\"snapshot_fresh\":true,\"snapshot_age_ms\":120,\"rows\":[{\"instrument_id\":201,\"bid_price\":400,\"bid_qty\":1,\"ask_price\":400.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":300},{\"instrument_id\":202,\"bid_price\":401,\"bid_qty\":2,\"ask_price\":401.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":301},{\"instrument_id\":203,\"bid_price\":402,\"bid_qty\":3,\"ask_price\":402.6,\"ask_qty\":3,\"orders\":2,\"age_ms\":302},{\"instrument_id\":205,\"bid_price\":403,\"bid_qty\":1,\"ask_price\":403.6,\"ask_qty\":1,\"orders\":2,\"age_ms\":303},{\"instrument_id\":206,\"bid_price\":404,\"bid_qty\":2,\"ask_price\":404.6,\"ask_qty\":2,\"orders\":2,\"age_ms\":304},{\"instrument_id\":207,\"bid_price\":405,\"bid_qty\":3,\"ask_price\":405.6,\"ask_qty\":3,\"orders\":2,\"age_ms\":305}]}",
+   "ms": 2
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/orders/outstanding-count",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"by_instrument\":{\"SX01Z6\":2,\"SX02Z6\":2,\"SX03Z6\":2,\"SX04Z6\":2,\"SX05Z6\":2,\"SX06Z6\":2},\"count\":12,\"snapshot_age_ms\":120,\"snapshot_fresh\":true}",
+   "ms": 2
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/fills/today?since=0&book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"session_date\":\"2026-12-14\",\"cursor\":1009,\"snapshot\":true,\"total\":9,\"fills\":[{\"fill_id\":\"00046200-0000-4000-8000-000000000001\",\"instrument_id\":208,\"side\":\"BUY\",\"qty\":5,\"price\":121.38,\"timestamp\":\"2026-12-14T12:00:01.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1001,\"seat_group\":\"CRYPTO_CFE\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000002\",\"instrument_id\":206,\"side\":\"BUY\",\"qty\":2,\"price\":618.17,\"timestamp\":\"2026-12-14T11:05:02.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"roll_leg\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1002,\"seat_group\":\"CRYPTO_CFE\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000003\",\"instrument_id\":202,\"side\":\"BUY\",\"qty\":2,\"price\":989.24,\"timestamp\":\"2026-12-14T16:40:03.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1003,\"seat_group\":\"CRYPTO_CFE\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000004\",\"instrument_id\":203,\"side\":\"SELL\",\"qty\":1,\"price\":371.38,\"timestamp\":\"2026-12-14T10:48:04.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1004,\"seat_group\":\"MM\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000005\",\"instrument_id\":201,\"side\":\"SELL\",\"qty\":1,\"price\":315.31,\"timestamp\":\"2026-12-14T16:33:05.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1005,\"seat_group\":\"MM\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000006\",\"instrument_id\":201,\"side\":\"SELL\",\"qty\":5,\"price\":564.09,\"timestamp\":\"2026-12-14T13:49:06.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"cover\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1006,\"seat_group\":\"MM\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000007\",\"instrument_id\":205,\"side\":\"SELL\",\"qty\":5,\"price\":618.76,\"timestamp\":\"2026-12-14T14:56:07.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"volbot\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1007,\"seat_group\":\"MM\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000008\",\"instrument_id\":204,\"side\":\"BUY\",\"qty\":1,\"price\":308.84,\"timestamp\":\"2026-12-14T12:31:08.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"CME\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1008,\"seat_group\":\"CRYPTO_CFE\"},{\"fill_id\":\"00046200-0000-4000-8000-000000000009\",\"instrument_id\":205,\"side\":\"BUY\",\"qty\":1,\"price\":106.33,\"timestamp\":\"2026-12-14T15:36:09.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"quoter\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1009,\"seat_group\":\"MM\"}],\"seat_book\":\"physical\"}",
+   "ms": 30
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/fills/today?since=1009&book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"session_date\":\"2026-12-14\",\"cursor\":1010,\"snapshot\":false,\"total\":10,\"fills\":[{\"fill_id\":\"00046200-0000-4000-8000-000000000010\",\"instrument_id\":205,\"side\":\"BUY\",\"qty\":5,\"price\":520.11,\"timestamp\":\"2026-12-14T18:00:30.000000Z\",\"timestamp_ns\":0,\"strategy_tag\":\"hunter\",\"venue\":\"NYSE\",\"session_date\":\"2026-12-14\",\"ingest_seq\":1010,\"seat_group\":\"MM\"}],\"seat_book\":\"physical\"}",
+   "ms": 4
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/fills/today?since=1010&book=physical",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"session_date\":\"2026-12-14\",\"cursor\":1010,\"snapshot\":false,\"total\":10,\"fills\":[],\"seat_book\":\"physical\"}",
+   "ms": 4
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/unhedged-lots",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "[{\"id\":1,\"opened_at\":\"2026-12-14T10:00:00Z\",\"session_date\":\"2026-12-14T00:00:00Z\",\"traded_instrument_id\":201,\"traded_fill_correlation_id\":1,\"quoter_id\":\"SX01Z6\",\"cover_mode\":\"REFERENCE\",\"attempted_cover_instrument_id\":202,\"qty\":2,\"price\":512.5,\"reason_code\":3,\"reason_text\":\"cover rejected\",\"status\":\"OPEN\"}]",
+   "ms": 6
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/risk/last-prices",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"SX01Z6\":500,\"SX02Z6\":501,\"SX03Z6\":502,\"SX04Z6\":503}",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46280/api/v1/positions/allocations",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "[]",
+   "ms": 3
+  },
+  {
+   "url": "http://127.0.0.1:46282/health.dealerweb",
+   "status": 503,
+   "contentType": "text/plain",
+   "body": "",
+   "ms": 6
+  },
+  {
+   "url": "http://127.0.0.1:46282/api/v1/eco/status",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"running\":false,\"started_at\":\"2026-12-14T07:30:00Z\",\"finished_at\":\"2026-12-14T07:30:20Z\",\"outcome\":\"unchanged\",\"row_count\":900,\"changed\":false,\"tz_sanity_ok\":true}",
+   "ms": 12
+  },
+  {
+   "url": "http://127.0.0.1:46291/metrics",
+   "status": 200,
+   "contentType": "text/plain",
+   "body": "# HELP conduit_ws_sessions_active Active sessions\n# TYPE conduit_ws_sessions_active gauge\nconduit_ws_sessions_active 5\nconduit_ws_sessions_by_seat{seat=\"MM\"} 3\nconduit_ws_sessions_by_seat{seat=\"CRYPTO_CFE\"} 2\nconduit_ws_sessions_by_panel{panel=\"trading\"} 5\nconduit_sessionwatchdog_enabled 1\nconduit_sessionwatchdog_fires_total{action=\"guardian_down\",outcome=\"ok\"} 0\n",
+   "ms": 20
+  },
+  {
+   "url": "http://127.0.0.1:46294/metrics",
+   "status": 200,
+   "contentType": "text/plain",
+   "body": "apex_gateway_open 1\napex_trader_enabled 1\napex_quoter_enabled 1\napex_order_submit_ready 1\napex_cover_halt_local_instruments 0\napex_tps_held_now 0\napex_outstanding_qty{inst=\"201\"} 2\napex_outstanding_qty{inst=\"202\"} 2\napex_outstanding_qty{inst=\"203\"} 2\napex_outstanding_qty{inst=\"204\"} 0\napex_outstanding_qty{inst=\"205\"} 2\napex_outstanding_qty{inst=\"206\"} 2\napex_outstanding_qty{inst=\"207\"} 2\napex_outstanding_qty{inst=\"208\"} 0\napex_md_tick_age_seconds{inst=\"201\"} 0.2\napex_md_tick_age_seconds{inst=\"202\"} 0.2\napex_md_tick_age_seconds{inst=\"203\"} 0.2\napex_md_tick_age_seconds{inst=\"204\"} 0.2\napex_md_tick_age_seconds{inst=\"205\"} 0.2\napex_md_tick_age_seconds{inst=\"206\"} 0.2\napex_md_tick_age_seconds{inst=\"207\"} 0.2\napex_md_tick_age_seconds{inst=\"208\"} 95.2\n",
+   "ms": 8
+  },
+  {
+   "url": "http://127.0.0.1:46288/metrics",
+   "status": 200,
+   "contentType": "text/plain",
+   "body": "sentinel_active_quoters 6\nsentinel_pending_pushes 0\nactive_quoters 6\n",
+   "ms": 15
+  }
+ ],
+ "box": [
+  {
+   "alias": "aur",
+   "command": "hostname; uptime",
+   "code": 0,
+   "stdout": "sample-aur\n 18:00:00 up 12 days,  3:10,  4 users,  load average: 1.10, 1.20, 1.25\n",
+   "ms": 300
+  },
+  {
+   "alias": "aur",
+   "command": "pgrep -a '^apex'",
+   "code": 0,
+   "stdout": "4101 apex\n4102 apex_md_distributor\n",
+   "ms": 300
+  },
+  {
+   "alias": "aur",
+   "command": "cat /run/apex/clock_status.json",
+   "code": 0,
+   "stdout": "{\"locked\":true,\"offset_ns\":12}",
+   "ms": 300
+  },
+  {
+   "alias": "aur",
+   "command": "ls -1 /opt/trading/logs/sessions | tail -n 1",
+   "code": 0,
+   "stdout": "20261214_072000\n",
+   "ms": 300
+  },
+  {
+   "alias": "ny51",
+   "command": "hostname; uptime",
+   "code": 0,
+   "stdout": "sample-ny51\n 18:00:00 up 12 days,  3:10,  4 users,  load average: 1.10, 1.20, 1.25\n",
+   "ms": 300
+  },
+  {
+   "alias": "ny51",
+   "command": "pgrep -a '^apex'",
+   "code": 0,
+   "stdout": "4101 apex\n4102 apex_md_distributor\n",
+   "ms": 300
+  },
+  {
+   "alias": "ny51",
+   "command": "cat /run/apex/clock_status.json",
+   "code": 0,
+   "stdout": "{\"locked\":true,\"offset_ns\":12}",
+   "ms": 300
+  },
+  {
+   "alias": "ny51",
+   "command": "ls -1 /opt/trading/logs/sessions | tail -n 1",
+   "code": 0,
+   "stdout": "20261214_072000\n",
+   "ms": 300
+  },
+  {
+   "alias": "ny5",
+   "command": "hostname; uptime",
+   "code": 0,
+   "stdout": "sample-ny5\n 18:00:00 up 4 days,  3:38,  1 user,  load average: 0.05, 0.02, 0.01\n",
+   "ms": 300
+  },
+  {
+   "alias": "ny5",
+   "command": "pgrep -a '^apex'",
+   "code": 1,
+   "stdout": "",
+   "ms": 300
+  },
+  {
+   "alias": "ny5",
+   "command": "cat /run/apex/clock_status.json",
+   "code": 0,
+   "stdout": "{\"locked\":true,\"offset_ns\":25}",
+   "ms": 300
+  },
+  {
+   "alias": "ny5",
+   "command": "ls -1 /opt/trading/logs/sessions | tail -n 1",
+   "code": 0,
+   "stdout": "20260904_050843\n",
+   "ms": 300
+  }
+ ]
+}

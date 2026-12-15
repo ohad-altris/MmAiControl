@@ -1,0 +1,208 @@
+// The interface's only way to talk to the Core. The session token is kept for this tab only and is
+// sent in a header; nothing is stored in a cookie.
+
+const KEY = 'mmctl.token';
+let token: string | null = sessionStorage.getItem(KEY);
+const lockListeners = new Set<() => void>();
+
+export function onLocked(fn: () => void): () => void {
+  lockListeners.add(fn);
+  return () => { lockListeners.delete(fn); };
+}
+
+export function getToken(): string | null {
+  return token;
+}
+
+function setToken(t: string | null): void {
+  token = t;
+  if (t) sessionStorage.setItem(KEY, t); else sessionStorage.removeItem(KEY);
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (body !== undefined) { headers['Content-Type'] = 'application/json'; headers['X-MMCTL'] = '1'; }
+  let res: Response;
+  try {
+    res = await fetch(path, body === undefined ? { headers, cache: 'no-store', ...(signal ? { signal } : {}) } : { method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store' });
+  } catch {
+    throw new ApiError(0, 'The Core does not answer.');
+  }
+  let json: unknown = null;
+  try { json = await res.json(); } catch { /* no body */ }
+  if (!res.ok) {
+    const message = json && typeof json === 'object' && 'error' in json ? String((json).error) : `request failed (${res.status})`;
+    if (res.status === 401 && path !== '/api/login') { setToken(null); for (const fn of lockListeners) fn(); }
+    throw new ApiError(res.status, message);
+  }
+  return json as T;
+}
+
+export interface Me { user: string; mode: string; idleLeftMs: number }
+export type SiteId = 'aur' | 'ny51' | 'ny5';
+/** When a value was read, and whether that is longer ago than its rate allows. */
+export interface Stamp { at: number | null; stale: boolean }
+export interface Link { phase: 'off' | 'opening' | 'up' | 'failed'; detail: string; rttMs: number | null; retryInS: number | null }
+export interface Pnl { realised: number; unrealised: number; basis: number; total: number }
+export interface SeatView {
+  site: SiteId; group: string; label: string; windows: number | null; windowsStamp: Stamp; gateway: { open: boolean | null; siteDisabled: boolean; siteOpen?: boolean | null } | null; gatewayStamp: Stamp;
+  pnl: { realised: number; unrealised: number; total: number } | null; openPositions: number; positionsStamp: Stamp; quoting: { both: number; one: number }; fills: number; lastFillAt: number | null;
+}
+export interface Health { service: string; label: string; state: string; ms: number | null; at: number | null; stale?: boolean }
+export interface SiteView {
+  site: SiteId; verdict: string; link: Link; host: string | null; uptime: string | null; engine: string; engineStamp: Stamp; session: string | null;
+  clock: string | null; clockLocked: boolean | null; clockStamp: Stamp; gateway: string | null; gatewayStamp: Stamp; build: string | null; buildsDiffer: boolean; builtAt: string | null;
+  health: Health[]; pnl: Pnl | null; pnlStamp: Stamp; openPositions: number; positionsStamp: Stamp; fillsToday: number | null; fillsStamp: Stamp;
+  outstanding: number | null; outstandingStamp: Stamp; quoting: { both: number; one: number; orders: number; stamp: Stamp; feedAlive: boolean | null };
+  flags: { trader: boolean | null; quoter: boolean | null; submitReady: boolean | null; coverHaltInstruments: number | null } | null; staleFeeds: number | null;
+  windows: number | null; windowsStamp: Stamp; deadman: { enabled: boolean | null; armed: boolean | null; disableAll?: boolean | null } | null; deadmanStamp: Stamp; unhedged: number | null; seats: SeatView[];
+  collectors: { total: number; ok: number; slow: number; failing: number; backedOff: number; stopped: number; waiting: number };
+}
+export interface Master { sha: string; asOf: number }
+export interface Estate {
+  source: 'off' | 'replay' | 'live'; paused: boolean; pausedBy: string | null; pausedAt: number | null; startedAt: number | null; now: number; fault: string | null; pauseSaved: boolean; sites: SiteView[];
+  lastMinute: Record<SiteId, { sent: number; failed: number; refused: number }>; master: Master | null;
+}
+export interface Point { ts: number; value: number }
+export interface TaskView { id: string; tier: string; what: string; state: string; intervalMs: number; baseMs: number; lastAt: number | null; lastMs: number | null; lastResult: string | null; runs: number; failures: number }
+export interface SiteDetail extends SiteView {
+  now: number; master: Master | null;
+  services: (Health & { checks: Record<string, string>; build: { sha: string | null; dirty: boolean | null; builtAt: string | null } | null; latency: Point[] })[];
+  processes: string[];
+  engineState: { gatewayOpen: boolean | null; traderEnabled: boolean | null; quoterEnabled: boolean | null; submitReady: boolean | null; coverHaltInstruments: number | null; tpsHeld: number | null; resting: number; restingQty: number; staleFeeds: number; worstTickAgeS: number | null } | null;
+  engineStateStamp: Stamp; sentinelState: { activeQuoters: number | null; pendingPushes: number | null } | null;
+  conduit: { sessions: number | null; bySeat: Record<string, number>; byPanel: Record<string, number>; watchdogEnabled: boolean | null; watchdogFires: number } | null; conduitStamp: Stamp;
+  deadmanStamp: Stamp;
+  deadmanState: { enabled: boolean | null; armed: boolean | null; disableAll?: boolean | null; graceSec: number | null; guardianDownSent: number | null; disableAllSent: number | null; seatAware: boolean | null } | null;
+  dealerweb: { enabled: boolean | null; state: string | null; mdLoggedOn: boolean | null; siLoggedOn: boolean | null; lastError: string | null } | null;
+  eco: { running: boolean | null; outcome: string | null; finishedAt: number | null; rows: number | null; tzOk: boolean | null } | null;
+  pins: number | null; unhedgedLots: { id: number; openedAt: number | null; symbol: string | null; quoter: string | null; coverMode: string | null; qty: number; price: number | null; reason: string | null }[];
+  linkSeries: { ts: number; up: boolean; rttMs: number | null }[]; tasks: TaskView[];
+}
+export interface Seats { now: number; paused: boolean; source: string; seats: SeatView[]; sites: { site: SiteId; verdict: string; unlabeledWindows: number | null; windows: number | null; windowsStamp: Stamp; deadman: SiteDetail['deadmanState']; deadmanStamp: Stamp }[] }
+export interface PositionRow {
+  instrumentId: number; symbol: string; type: string | null; seat: string | null; netFutures: number; netEtf: number; netRevcon: number; netRevconStock: number;
+  avgEntry: number | null; realised: number; unrealised: number; basis: number; total: number; markStale: boolean; feedStale: boolean | null;
+}
+export interface Positions { site: SiteId; book: string; now: number; stamp: Stamp; error: string | null; rows: PositionRow[]; totals: Pnl; books: string[]; unhedged: number; unhedgedStamp: Stamp }
+export interface PnlView { now: number; sites: { site: SiteId; verdict: string; pnl: Pnl | null; stamp: Stamp; error: string | null; bySeat: { group: string; label: string; positions: number; realised: number; unrealised: number; total: number }[]; series: Point[] }[] }
+export interface FillRow { site: SiteId; id: string; instrumentId: number; symbol: string; side: string; qty: number; price: number | null; ts: number; strategy: string | null; venue: string | null; seat: string | null }
+export interface Fills { now: number; rows: FillRow[]; more: boolean; strategies: string[]; sites: { site: SiteId; sessionDate: string | null; total: number | null; stamp: Stamp; error: string | null }[] }
+export interface AccessRow { id: number; ts: number; site: string; service: string; path: string; decision: 'sent' | 'refused'; code: string | null; status: number | null; ms: number | null; bytes: number | null; dropped: number | null; error: string | null }
+export interface Access {
+  now: number; rows: AccessRow[]; totals: { minute: number; site: string; sent: number; failed: number; refused: number }[];
+  routes: { site: string; service: string; path: string; sent: number; failed: number; refused: number; msAvg: number; msMax: number }[];
+}
+export interface Settings {
+  source: string; paused: boolean; pausedBy: string | null; rates: { tier: string; ms: number; min: number; max: number; dflt: number }[]; nonDisplay: { site: SiteId; ids: number[] }[];
+  fault: string | null; pauseSaved: boolean;
+  store: { bytes: number; capBytes: number; rows: Record<string, number>; oldestMs: number | null; faults: number; lastFault: string | null }; sites: { site: SiteId; link: Link; reads: number }[];
+}
+export interface UsageWindow { usedPct: number | null; resetsAt: number | null; passed: boolean }
+export interface Account {
+  id: string; label: string; connected: boolean; plan: string | null; shared: boolean; inUse: number;
+  usage: { fiveHour: UsageWindow; sevenDay: UsageWindow; readAt: number | null };
+}
+export interface Accounts { accounts: Account[]; recommended: string | null; weeklyStop: number }
+export interface SessionRec {
+  id: string; kind: 'work' | 'connect'; repo: string | null; title: string; account: string; accounts: string[]; createdAt: string; lastActiveAt: string;
+  state: 'running' | 'stopped'; exitCode: number | null; remote?: boolean;
+}
+export interface Sessions { sessions: SessionRec[]; cap: number; running: number; repos: string[]; branches?: Record<string, string | null> }
+
+export interface AskCard {
+  id: string; tool: string; site: SiteId | null; query: string | null; title: string; at: number | null; stale: boolean; lines: string[];
+  page: 'estate' | 'sites' | 'seats' | 'trading' | 'access' | 'settings' | 'knowledge'; doc: { id: number; from: number; path: string } | null; cut: boolean;
+}
+export interface AskCall { at: number; round: number; by: 'core' | 'ai'; tool: string; site: string | null; query: string | null; ok: boolean; card: string | null; note: string; ms: number }
+export interface AskAction { title: string; steps: string[]; why: string; cautions: string[] }
+export interface AskItem {
+  id: string; question: string; by: string; askedAt: number; state: 'gathering' | 'thinking' | 'done' | 'failed' | 'cancelled'; finishedAt: number | null;
+  account: string; accountLabel: string; model: string; paused: boolean; source: string; cards: AskCard[]; calls: AskCall[]; rounds: number;
+  answer: string | null; cited: string[]; action: AskAction | null; warnings: string[]; error: string | null;
+  usage: { ms: number; costUsd: number | null; inputTokens: number | null; outputTokens: number | null } | null; sentChars: number;
+}
+export interface AskList {
+  busy: boolean; current: string | null; account: { account: string; label: string } | null; unavailable: string | null; model: string; perHour: number; usedThisHour: number;
+  tools: string[]; collectionPaused: boolean; source: string;
+  items: { id: string; question: string; by: string; askedAt: number; state: AskItem['state']; finishedAt: number | null; cards: number; warnings: number; hasAction: boolean }[];
+}
+export type KnowledgeKind = 'record' | 'runbook' | 'registry' | 'doc';
+export interface KnowledgeStatus {
+  ready: boolean; building: boolean; builtAt: number | null; docs: number; passages: number; byKind: Record<KnowledgeKind, number>; withheldLines: number; leftOut: number;
+  roots: { name: string; present: boolean }[]; error: string | null; lastBuild: { files: number; changed: number; removed: number; leftOut: { path: string; why: string }[]; ms: number } | null;
+}
+export interface KnowledgeHit { doc: number; source: string; path: string; kind: KnowledgeKind; title: string; heading: string; from: number; to: number; snippet: string; matched: number }
+export interface KnowledgeFound { terms: string[]; mode: 'all' | 'any' | 'none'; hits: KnowledgeHit[]; status: KnowledgeStatus }
+export interface KnowledgeDoc { id: number; source: string; path: string; kind: KnowledgeKind; title: string; lines: number; withheld: number; from: number; text: string[] }
+
+export const api = {
+  ask: () => call<AskList>('/api/ask'),
+  askItem: (id: string) => call<AskItem>(`/api/ask/item?id=${encodeURIComponent(id)}`),
+  askQuestion: (question: string) => call<AskItem>('/api/ask', { question }),
+  askCancel: (id: string) => call<{ ok: boolean }>('/api/ask/cancel', { id }),
+  knowledge: (q: string, kind: string) => call<KnowledgeFound>(`/api/knowledge?${new URLSearchParams(kind === 'all' ? { q, limit: '30' } : { q, kind, limit: '30' }).toString()}`),
+  knowledgeDoc: (id: number, from: number) => call<KnowledgeDoc>(`/api/knowledge/doc?id=${id}&from=${from}`),
+  knowledgeRebuild: () => call<{ status: KnowledgeStatus }>('/api/knowledge/rebuild', {}),
+  hello: () => call<{ name: string; version: string; users: boolean }>('/api/hello'),
+  me: () => call<Me>('/api/me'),
+  async login(name: string, password: string): Promise<Me> {
+    const r = await call<Me & { token: string }>('/api/login', { name, password });
+    setToken(r.token);
+    return r;
+  },
+  async logout(): Promise<void> {
+    try { await call('/api/logout', {}); } finally { setToken(null); }
+  },
+  activity: () => call('/api/activity', {}),
+  estate: () => call<Estate>('/api/estate'),
+  setPaused: (paused: boolean) => call<Estate>('/api/collection', { paused }),
+  site: (site: string) => call<SiteDetail>(`/api/live/site?site=${encodeURIComponent(site)}`),
+  seats: () => call<Seats>('/api/live/seats'),
+  positions: (site: string, book: string) => call<Positions>(`/api/live/positions?site=${encodeURIComponent(site)}&book=${encodeURIComponent(book)}`),
+  pnl: () => call<PnlView>('/api/live/pnl'),
+  fills: (q: Record<string, string>) => call<Fills>(`/api/live/fills?${new URLSearchParams(q).toString()}`),
+  access: (q: Record<string, string>) => call<Access>(`/api/access?${new URLSearchParams(q).toString()}`),
+  settings: () => call<Settings>('/api/settings'),
+  setRates: (rates: Record<string, number>) => call<Settings>('/api/settings/rates', { rates }),
+  accounts: () => call<Accounts>('/api/accounts'),
+  setLabel: (id: string, label: string) => call<Accounts>('/api/accounts/label', { id, label }),
+  connect: (id: string) => call<SessionRec>('/api/accounts/connect', { id }),
+  sessions: () => call<Sessions>('/api/sessions'),
+  start: (repo: string, account: string, title: string, remote = false) => call<SessionRec>('/api/sessions', { repo, account, title, remote }),
+  chats: () => call<Chats>('/api/chats'),
+  chatNew: (o: { mode: ChatMode; repo?: string; title?: string; model?: string; account?: string; permission?: string }) => call<ChatSummary>('/api/chats', o),
+  chatPoll: (id: string, after: number, signal: AbortSignal) => call<ChatView>(`/api/chat?id=${encodeURIComponent(id)}&after=${after}`, undefined, signal),
+  chatSend: (id: string, text: string) => call<ChatSummary>('/api/chat/send', { id, text }),
+  chatPermit: (id: string, o: { requestId: string; allow: boolean; always?: boolean; answers?: Record<string, string>; message?: string }) => call<ChatSummary>('/api/chat/permit', { id, ...o }),
+  chatAction: (id: string, action: string, value?: string) => call<ChatSummary>('/api/chat/action', { id, action, value }),
+  action: <T = unknown>(id: string, action: string, extra: Record<string, unknown> = {}) => call<T>('/api/sessions/action', { id, action, ...extra }),
+};
+
+/** The percentage that counts now: a reading from a window that has since reset counts as 0. */
+export function effective(w: UsageWindow): number {
+  return w.usedPct === null || w.passed ? 0 : w.usedPct;
+}
+
+export type ChatMode = 'trading' | 'dev';
+export interface ChatSummary {
+  id: string; mode: ChatMode; repo: string | null; title: string; account: string; accountLabel: string; accounts: string[]; auto: boolean; model: string; permission: string;
+  by: string; createdAt: string; lastActiveAt: string; state: 'idle' | 'ready' | 'working' | 'asking'; status: string; costUsd: number; asking: number; permissions: string[];
+  info: { model?: string; permissionMode?: string; version?: string; tools?: number; commands?: string[]; agents?: string[]; skills?: number; mcp?: { name: string; status: string }[] };
+}
+export interface ChatTool {
+  id: string; name: string; input: unknown; partial: string; state: 'writing' | 'asking' | 'running' | 'done' | 'error' | 'refused'; result: string | null; cut: boolean;
+  ask: { requestId: string; kind: 'tool' | 'question' | 'plan'; always: string | null } | null;
+  agent: { type: string; about: string; uses: number; tokens: number; status: string } | null;
+}
+export interface ChatItem {
+  id: string; v: number; kind: 'user' | 'text' | 'thinking' | 'tool' | 'note' | 'result'; parent: string | null; at: number; text: string; done: boolean; by?: string; tone?: 'info' | 'warn' | 'error';
+  tool?: ChatTool; result?: { ok: boolean; ms: number; costUsd: number | null; inTokens: number | null; outTokens: number | null; turns: number | null; reason: string };
+}
+export interface ChatView { chat: ChatSummary; v: number; reset: boolean; items: ChatItem[] }
+export interface Chats { chats: ChatSummary[]; cap: number; running: number; models: string[]; repos: string[]; defaultModel: string }

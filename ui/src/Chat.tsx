@@ -1,0 +1,296 @@
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, api, effective, type Accounts, type ChatItem, type ChatSummary, type ChatTool } from './api';
+import { useChat } from './hooks';
+import { Markdown } from './Markdown';
+
+// One chat with Claude Code, shown as its own window shows it: the text as it is written, the
+// thinking, every tool step with what went in and what came out, agents with their own steps under
+// them, and each request for approval as buttons. Everything here is text from the Core; nothing is
+// rendered as HTML and nothing is loaded from outside this PC.
+
+const rec = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const s = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : JSON.stringify(v));
+const short = (p: string): string => (p.length > 70 ? `…${p.slice(-68)}` : p);
+const kilo = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
+
+/** What a step is, in a line: the tool by a plain name, and the one thing about it worth reading first. */
+function headline(t: ChatTool): { label: string; detail: string; mono: boolean } {
+  const i = rec(t.input);
+  const estate = /^mcp__estate__(\w+)$/.exec(t.name);
+  if (estate) return { label: 'Estate reading', detail: [estate[1], s(i['site']), s(i['query'])].filter(Boolean).join(' · '), mono: false };
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(t.name);
+  if (mcp) return { label: `${mcp[1]}`, detail: mcp[2] as string, mono: false };
+  switch (t.name) {
+    case 'Bash': case 'PowerShell': return { label: 'Run', detail: s(i['command']).split('\n')[0] ?? '', mono: true };
+    case 'Read': return { label: 'Read', detail: short(s(i['file_path'])), mono: true };
+    case 'Write': return { label: 'Write', detail: short(s(i['file_path'])), mono: true };
+    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { label: 'Edit', detail: short(s(i['file_path'] ?? i['notebook_path'])), mono: true };
+    case 'Grep': return { label: 'Search', detail: `${s(i['pattern'])}${i['path'] ? ` in ${short(s(i['path']))}` : ''}`, mono: true };
+    case 'Glob': return { label: 'Find files', detail: s(i['pattern']), mono: true };
+    case 'Agent': case 'Task': return { label: `Agent${t.agent?.type || i['subagent_type'] ? ` · ${t.agent?.type || s(i['subagent_type'])}` : ''}`, detail: t.agent?.about || s(i['description']), mono: false };
+    case 'TodoWrite': return { label: 'Plan of work', detail: `${Array.isArray(i['todos']) ? i['todos'].length : 0} items`, mono: false };
+    case 'WebSearch': return { label: 'Web search', detail: s(i['query']), mono: false };
+    case 'WebFetch': return { label: 'Fetch', detail: s(i['url']), mono: true };
+    case 'ToolSearch': return { label: 'Load tools', detail: s(i['query']), mono: true };
+    case 'AskUserQuestion': return { label: 'Question for you', detail: '', mono: false };
+    case 'ExitPlanMode': return { label: 'Plan', detail: 'ready for your approval', mono: false };
+    case 'Skill': return { label: 'Skill', detail: s(i['skill']), mono: false };
+    default: return { label: t.name, detail: s(i['description'] ?? i['file_path'] ?? ''), mono: false };
+  }
+}
+
+function Diff({ before, after }: { before: string; after: string }): JSX.Element {
+  return (
+    <pre className="diff" aria-label="Change">
+      {before.split('\n').map((l, k) => <span key={`a${k}`} className="del">- {l}{'\n'}</span>)}
+      {after.split('\n').map((l, k) => <span key={`b${k}`} className="add">+ {l}{'\n'}</span>)}
+    </pre>
+  );
+}
+
+/** What went into a step, shown the way that suits the tool. */
+function Input({ t }: { t: ChatTool }): JSX.Element | null {
+  const i = rec(t.input);
+  if (t.state === 'writing' && t.partial) return <pre className="io">{t.partial}</pre>;
+  // An estate reading is named whole in its headline.
+  if (/^mcp__estate__/.test(t.name)) return null;
+  switch (t.name) {
+    case 'Bash': case 'PowerShell': return <>{i['description'] ? <div className="note">{s(i['description'])}</div> : null}<pre className="io cmd">{s(i['command'])}</pre></>;
+    case 'Edit': return <Diff before={s(i['old_string'])} after={s(i['new_string'])} />;
+    case 'MultiEdit': return <>{(Array.isArray(i['edits']) ? i['edits'] : []).map((e, k) => <Diff key={k} before={s(rec(e)['old_string'])} after={s(rec(e)['new_string'])} />)}</>;
+    case 'Write': return <pre className="io">{s(i['content'])}</pre>;
+    case 'TodoWrite': return <ul className="todos">{(Array.isArray(i['todos']) ? i['todos'] : []).map((raw, k) => { const d = rec(raw); const st = s(d['status']); return <li key={k} className={st}><span aria-hidden="true">{st === 'completed' ? '☑' : st === 'in_progress' ? '◐' : '☐'}</span> {s(d['content'])}</li>; })}</ul>;
+    case 'Agent': case 'Task': return <div className="agentprompt"><Markdown text={s(i['prompt'])} /></div>;
+    case 'ExitPlanMode': return <div className="plan"><Markdown text={s(i['plan'])} /></div>;
+    case 'AskUserQuestion': return null;
+    case 'Read': case 'Glob': case 'Grep': case 'ToolSearch': return Object.keys(i).length > 1 ? <pre className="io">{JSON.stringify(i, null, 1)}</pre> : null;
+    default: return Object.keys(i).length ? <pre className="io">{JSON.stringify(i, null, 1)}</pre> : null;
+  }
+}
+
+function Questions({ t, busy, answer }: { t: ChatTool; busy: boolean; answer: (answers: Record<string, string> | null) => void }): JSX.Element {
+  const qs = (Array.isArray(rec(t.input)['questions']) ? (rec(t.input)['questions'] as unknown[]) : []).map(rec);
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const value = (q: string): string => [...(picked[q] ?? []), ...(other[q]?.trim() ? [other[q].trim()] : [])].join(', ');
+  const complete = qs.every((q) => value(s(q['question'])) !== '');
+  return (
+    <div className="askbox">
+      {qs.map((q, k) => {
+        const text = s(q['question']);
+        const multi = q['multiSelect'] === true;
+        return (
+          <fieldset key={k}>
+            <legend>{text}</legend>
+            <div className="opts">
+              {(Array.isArray(q['options']) ? q['options'] : []).map((raw, j) => {
+                const o = rec(raw); const label = s(o['label']); const on = (picked[text] ?? []).includes(label);
+                return <button key={j} type="button" className={`opt${on ? ' on' : ''}`} aria-pressed={on} onClick={() => { setPicked((p) => ({ ...p, [text]: multi ? (on ? (p[text] ?? []).filter((x) => x !== label) : [...(p[text] ?? []), label]) : on ? [] : [label] })); }}><b>{label}</b>{o['description'] ? <span>{s(o['description'])}</span> : null}</button>;
+              })}
+            </div>
+            <input aria-label={`Another answer to: ${text}`} placeholder="Another answer…" value={other[text] ?? ''} maxLength={1000} onChange={(e) => { setOther((p) => ({ ...p, [text]: e.target.value })); }} />
+          </fieldset>
+        );
+      })}
+      <div className="row">
+        <button className="tbtn pri" disabled={busy || !complete} onClick={() => { answer(Object.fromEntries(qs.map((q) => [s(q['question']), value(s(q['question']))]))); }}>Send answer</button>
+        <button className="tbtn" disabled={busy} onClick={() => { answer(null); }}>Skip</button>
+      </div>
+    </div>
+  );
+}
+
+function Approval({ chat, t }: { chat: string; t: ChatTool }): JSX.Element | null {
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const ask = t.ask;
+  if (!ask) return null;
+  const reply = (o: { allow: boolean; always?: boolean; answers?: Record<string, string>; message?: string }): void => {
+    setBusy(true); setErr(null);
+    api.chatPermit(chat, { requestId: ask.requestId, ...o }).catch((e: unknown) => { setErr(e instanceof ApiError ? e.message : 'That did not work.'); }).finally(() => { setBusy(false); });
+  };
+  if (ask.kind === 'question') return <><Questions t={t} busy={busy} answer={(a) => { reply(a ? { allow: true, answers: a } : { allow: false, message: 'The person skipped the question.' }); }} />{err && <div className="err" role="alert">{err}</div>}</>;
+  return (
+    <div className="askbox" role="group" aria-label="Approval needed">
+      <div className="asktitle">{ask.kind === 'plan' ? 'Claude Code has a plan. Approve it to let the work start.' : 'Claude Code asks to do this. Nothing happens until you answer.'}</div>
+      <div className="row">
+        <button className="tbtn pri" disabled={busy} onClick={() => { reply({ allow: true }); }}>{ask.kind === 'plan' ? 'Approve plan' : 'Allow once'}</button>
+        {ask.always && <button className="tbtn" disabled={busy} onClick={() => { reply({ allow: true, always: true }); }}>{ask.always}</button>}
+        <button className="tbtn danger" disabled={busy} onClick={() => { reply({ allow: false, ...(why.trim() ? { message: why.trim() } : {}) }); }}>{ask.kind === 'plan' ? 'Keep planning' : 'Deny'}</button>
+        <input aria-label="Tell Claude Code what to do instead" placeholder="Optional: say what to do instead" value={why} maxLength={1000} onChange={(e) => { setWhy(e.target.value); }} />
+      </div>
+      {err && <div className="err" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+const STATE_MARK: Record<ChatTool['state'], string> = { writing: '…', asking: '?', running: '', done: '✓', error: '✕', refused: '⦸' };
+const STATE_WORD: Record<ChatTool['state'], string> = { writing: 'being written', asking: 'needs your answer', running: 'running', done: 'done', error: 'failed', refused: 'refused' };
+
+const Step = memo(function Step({ chat, item, inside }: { chat: string; item: ChatItem; inside: ChatItem[] }): JSX.Element {
+  const t = item.tool as ChatTool;
+  const h = headline(t);
+  const busy = t.state === 'running' || t.state === 'writing';
+  const isAgent = t.name === 'Agent' || t.name === 'Task';
+  const startOpen = t.state === 'asking' || t.state === 'error' || t.state === 'refused' || t.name === 'TodoWrite' || t.name === 'ExitPlanMode' || t.name === 'AskUserQuestion';
+  const [open, setOpen] = useState<boolean | null>(null);
+  const shown = open ?? (startOpen || (isAgent && busy));
+  const first = (t.result ?? '').split('\n').find((l) => l.trim()) ?? '';
+  return (
+    <div className={`step ${t.state}${isAgent ? ' agent' : ''}`} data-tool={t.name}>
+      <button className="stephead" aria-expanded={shown} onClick={() => { setOpen(!shown); }}>
+        <span className={`mark${busy ? ' spin' : ''}`} title={STATE_WORD[t.state]} aria-label={STATE_WORD[t.state]}>{STATE_MARK[t.state]}</span>
+        <span className="lab">{h.label}</span>
+        <span className={`det${h.mono ? ' mono' : ''}`}>{h.detail}</span>
+        {t.agent && <span className="note agentstat">{t.agent.uses} steps · {kilo(t.agent.tokens)} tokens{t.agent.status !== 'running' ? ` · ${t.agent.status}` : ''}</span>}
+        {!shown && t.state === 'done' && first && !isAgent && <span className="peek">{first.slice(0, 120)}</span>}
+        <span className="chev" aria-hidden="true">{shown ? '▾' : '▸'}</span>
+      </button>
+      {shown && (
+        <div className="stepbody">
+          <Input t={t} />
+          {inside.length > 0 && <div className="inside">{inside.map((c) => <Part key={c.id} chat={chat} item={c} inside={[]} />)}</div>}
+          {t.result !== null && t.name !== 'TodoWrite' && (isAgent ? <div className="agentout"><Markdown text={t.result} /></div> : <pre className={`io out${t.state === 'error' || t.state === 'refused' ? ' bad' : ''}`}>{t.result}{t.cut ? '\n… (cut: the rest is not shown)' : ''}</pre>)}
+        </div>
+      )}
+      <Approval chat={chat} t={t} />
+    </div>
+  );
+}, (a, b) => a.item === b.item && a.inside.length === b.inside.length && a.inside.every((x, i) => x === b.inside[i]));
+
+function Part({ chat, item, inside }: { chat: string; item: ChatItem; inside: ChatItem[] }): JSX.Element | null {
+  switch (item.kind) {
+    case 'user': return <div className="msg user"><div className="who">{item.by ?? 'you'}</div><div className="bubble">{item.text}</div></div>;
+    case 'text': return item.text || !item.done ? <div className="msg ai"><Markdown text={item.text} live={!item.done} /></div> : null;
+    case 'thinking': return (
+      <details className="think" open={!item.done}>
+        <summary>{item.done ? 'Thought' : 'Thinking…'}</summary>
+        {item.text ? <div className="thinktext">{item.text}</div> : <div className="note">Claude Code did not share the words of this thought.</div>}
+      </details>
+    );
+    case 'tool': return <Step chat={chat} item={item} inside={inside} />;
+    case 'note': return <div className={`cnote ${item.tone ?? 'info'}`} role={item.tone === 'error' ? 'alert' : 'status'}>{item.text}</div>;
+    case 'result': {
+      const r = item.result;
+      if (!r) return null;
+      const bits = [`${(r.ms / 1000).toFixed(1)} s`, r.turns !== null ? `${r.turns} step${r.turns === 1 ? '' : 's'}` : '', r.inTokens !== null ? `${kilo(r.inTokens)} in / ${kilo(r.outTokens ?? 0)} out` : ''].filter(Boolean).join(' · ');
+      if (!r.ok && /^aborted/.test(r.reason ?? '')) return <div className="turnend" title="The turn was stopped by a person">stopped{bits ? ` · ${bits}` : ''}</div>;
+      return r.ok ? <div className="turnend" title="The end of a turn">{bits}</div> : <div className="turnend bad" role="alert">{item.text || 'The turn did not finish.'}{bits ? <span className="note"> · {bits}</span> : null}</div>;
+    }
+    default: return null;
+  }
+}
+
+function Composer({ chat, disabled, onError }: { chat: ChatSummary; disabled: string | null; onError: (m: string | null) => void }): JSX.Element {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const working = chat.state === 'working' || chat.state === 'asking';
+  useEffect(() => { const el = box.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 220)}px`; } }, [text]);
+  useEffect(() => { box.current?.focus(); }, [chat.id]);
+  const send = (): void => {
+    const t = text.trim();
+    if (!t || busy) return;
+    setBusy(true); onError(null);
+    api.chatSend(chat.id, t).then(() => { setText((now) => (now.trim() === t ? '' : now)); }, (e: unknown) => { onError(e instanceof ApiError ? e.message : 'The message was not sent.'); }).finally(() => { setBusy(false); });
+  };
+  // The first press asks Claude Code to stop the turn. If it does not, the second ends the process; the chat and its history stay.
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (!working) setAsked(false); }, [working]);
+  const stop = (): void => { api.chatAction(chat.id, asked ? 'stop' : 'interrupt').catch(() => { /* the state shows by itself */ }); setAsked(true); };
+  const commands = text.startsWith('/') && !text.includes(' ') ? (chat.info.commands ?? []).filter((c) => c.startsWith(text.slice(1))).slice(0, 8) : [];
+  return (
+    <div className="composer">
+      {commands.length > 0 && <div className="cmds" role="listbox" aria-label="Commands">{commands.map((c) => <button key={c} role="option" aria-selected="false" onClick={() => { setText(`/${c} `); box.current?.focus(); }}>/{c}</button>)}</div>}
+      <div className="row">
+        <textarea ref={box} aria-label="Message" rows={1} maxLength={30000} placeholder={disabled ?? (chat.state === 'asking' ? 'Answer the request above first…' : chat.mode === 'trading' ? 'Ask about the desk, the estate, a record…  (Enter to send, Shift+Enter for a new line, / for commands)' : 'Ask Claude Code to do something…  (Enter to send, Shift+Enter for a new line, / for commands)')}
+          value={text} disabled={disabled !== null} onChange={(e) => { setText(e.target.value); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } else if (e.key === 'Escape' && working) stop(); }} />
+        {working && <button className="tbtn danger" onClick={stop} title={asked ? 'End the Claude Code process of this chat. The chat stays and reopens at the next message.' : 'Stop this turn (Esc)'}>{asked ? 'End process' : 'Stop'}</button>}
+        <button className="tbtn pri" disabled={busy || disabled !== null || !text.trim() || chat.state === 'asking'} onClick={send}>{working ? 'Queue' : 'Send'}</button>
+      </div>
+    </div>
+  );
+}
+
+const STARTERS: Record<string, string[]> = {
+  trading: ['What is the P&L of each seat right now?', 'Which positions are open at AUR, and is anything unhedged?', 'Is anything unhealthy on NY51?', 'Are all the seats connected and is the dead-man armed?', 'What does the record say about the Guardian quarterly drill?'],
+  dev: ['Summarise what changed in this repository since the last commit.', 'Run the tests and tell me what fails.', 'Explain how the Guard decides what may be sent to a box.'],
+};
+
+export function ChatWindow({ id, accounts, onGone, back }: { id: string; accounts: Accounts | null; onGone: () => void; back: () => void }): JSX.Element {
+  const { chat, items, error } = useChat(id);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => { setMsg(null); stick.current = true; }, [id]);
+  // The view follows the newest text unless the person has scrolled up to read.
+  useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [items, chat?.state]);
+  const { top, inside } = useMemo(() => {
+    const toolIds = new Set(items.filter((i) => i.tool).map((i) => (i.tool as ChatTool).id));
+    const inside = new Map<string, ChatItem[]>();
+    const top: ChatItem[] = [];
+    for (const i of items) {
+      if (i.parent && toolIds.has(i.parent)) { const l = inside.get(i.parent) ?? []; l.push(i); inside.set(i.parent, l); }
+      else top.push(i);
+    }
+    return { top, inside };
+  }, [items]);
+  if (!chat) return <section className="pane chatpane"><div className="empty">{error ?? 'Opening the chat…'}</div></section>;
+  const act = (action: string, value?: string, then?: () => void): void => {
+    setMsg(null);
+    api.chatAction(chat.id, action, value).then(() => { then?.(); }, (e: unknown) => { setMsg(e instanceof ApiError ? e.message : 'That did not work.'); });
+  };
+  const connected = (accounts?.accounts ?? []).filter((a) => a.connected);
+  const noAccount = accounts !== null && connected.length === 0;
+  const working = chat.state === 'working' || chat.state === 'asking';
+  const estate = chat.info.mcp?.find((m) => m.name === 'estate');
+  return (
+    <section className="pane chatpane" data-chat={chat.id} data-state={chat.state}>
+      <div className="bar2">
+        <button className="tbtn backbtn" onClick={back}>‹ Chats</button>
+        <strong className="ctitle">{chat.title}</strong>
+        <button className="tbtn" aria-label="Rename this chat" title="Rename" onClick={() => { const t = prompt('Title of this chat', chat.title); if (t?.trim()) act('rename', t.trim()); }}>✎</button>
+        <span className={`pill ${chat.state === 'working' ? 'ok' : chat.state === 'asking' ? 'warn' : chat.state === 'ready' ? 'acc' : 'off'}`} data-testid="chat-state">{chat.state === 'working' ? 'working' : chat.state === 'asking' ? 'waiting for you' : chat.state === 'ready' ? 'ready' : 'asleep'}</span>
+        {chat.repo && <span className="pill">{chat.repo}</span>}
+        <span className="sp" />
+        <label className="pick">Model<select aria-label="Model" value={chat.model} onChange={(e) => { act('model', e.target.value); }}>{['fable', 'opus', 'sonnet', 'haiku'].map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
+        <label className="pick">Approval<select aria-label="Approval" value={chat.permission} onChange={(e) => { act('permission', e.target.value); }}>{chat.permissions.map((p) => <option key={p} value={p}>{p === 'manual' ? 'ask me' : p === 'acceptEdits' ? 'accept edits' : p === 'plan' ? 'plan first' : 'automatic'}</option>)}</select></label>
+        <label className="pick">Account<select aria-label="Account" value={chat.auto ? 'auto' : chat.account} disabled={working} title={working ? 'An account is changed between turns' : 'Automatic: the account with the most room, moving on when a limit is reached'} onChange={(e) => { act('account', e.target.value); }}>
+          <option value="auto">Automatic · now {chat.accountLabel}</option>
+          {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %</option>)}
+        </select></label>
+        <button className="tbtn" title="Removes the chat from this list. Claude Code's own history file stays." onClick={() => { if (confirm('Forget this chat? It is removed from the list.')) act('forget', undefined, onGone); }}>Forget</button>
+      </div>
+      {(msg || error) ? <div className="banner" role="alert"><span className="err">{msg ?? error}</span></div> : <div />}
+      <div className="transcript" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+        <div className="col" aria-live="polite">
+          {top.length === 0 && (
+            <div className="hello">
+              <h1>{chat.mode === 'trading' ? 'Ask' : 'Workbench'}</h1>
+              <p className="sub">{chat.mode === 'trading'
+                ? 'This is Claude Code, with everything it has. For the live estate it uses the control room\'s own readings (positions, P&L, fills, services, seats) and the desk\'s records. It asks before it runs or writes anything.'
+                : `This is Claude Code in ${chat.repo ?? 'the repository'}, with everything it has: tools, agents, skills, commands. It can also read the live estate through the control room's own readings.`}</p>
+              <div className="starters">{(STARTERS[chat.mode] ?? []).map((q) => <button key={q} className="tbtn" disabled={noAccount || starting} onClick={() => { setStarting(true); api.chatSend(chat.id, q).finally(() => { setStarting(false); }).catch((e: unknown) => { setMsg(e instanceof ApiError ? e.message : 'The message was not sent.'); }); }}>{q}</button>)}</div>
+            </div>
+          )}
+          {top.map((i) => <Part key={i.id} chat={chat.id} item={i} inside={i.tool ? inside.get(i.tool.id) ?? [] : []} />)}
+          {chat.state === 'working' && <div className="working" role="status"><span className="dots"><i /><i /><i /></span>{chat.status === 'requesting' ? 'Claude Code is thinking' : chat.status === 'starting' ? 'Starting Claude Code' : chat.status ? `Claude Code: ${chat.status}` : 'Claude Code is working'}</div>}
+        </div>
+      </div>
+      <div className="chatfoot">
+        <Composer chat={chat} disabled={noAccount ? 'No Claude account is connected. Connect one on the Accounts page.' : null} onError={setMsg} />
+        <div className="note foot">
+          {chat.info.model ? <span>{chat.info.model}</span> : <span>{chat.model}</span>}
+          <span>{chat.accountLabel}{chat.accounts.length > 1 ? ` (was on ${chat.accounts.slice(0, -1).length} other${chat.accounts.length > 2 ? 's' : ''})` : ''}</span>
+          {chat.info.tools ? <span>{chat.info.tools} tools · {chat.info.agents?.length ?? 0} agents · {chat.info.skills ?? 0} skills</span> : null}
+          {estate ? <span className={estate.status === 'connected' ? '' : 'err'}>estate readings {estate.status}</span> : null}
+          {chat.costUsd > 0 ? <span title="What this chat would have cost at list prices; a subscription account is not charged per message">≈ ${chat.costUsd.toFixed(2)} at list price</span> : null}
+          <span className="sent">What you write and what Claude Code reads goes to Anthropic through this account's own login.</span>
+        </div>
+      </div>
+    </section>
+  );
+}

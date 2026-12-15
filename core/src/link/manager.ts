@@ -102,6 +102,8 @@ export class LinkManager {
   private readonly children = new Map<Site, LinkChild>();
   private readonly states = new Map<Site, LinkStatus>();
   private readonly inflight = new Map<Site, Promise<LinkStatus>>();
+  /** Counts the closes of each site. An open that began before a close does not outlive it. */
+  private readonly closes = new Map<Site, number>();
   private readonly spawn: Spawner;
   private readonly probe: Probe;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -142,6 +144,17 @@ export class LinkManager {
     const lanes = forwardsFor(site).map((f) => f.local);
     let child: LinkChild | undefined;
     let exited: number | null | undefined;
+    const closesAtStart = this.closes.get(site) ?? 0;
+    /** True when down() or downAll() was called since this open began: whatever it started is stopped. */
+    const closed = (): boolean => {
+      if ((this.closes.get(site) ?? 0) === closesAtStart) return false;
+      if (child) {
+        if (this.children.get(site) === child) this.children.delete(site);
+        if (exited === undefined) child.kill();
+      }
+      set('down', 'stopped');
+      return true;
+    };
     const fail = (detail: string): LinkStatus => {
       if (child) {
         if (this.children.get(site) === child) this.children.delete(site);
@@ -153,6 +166,7 @@ export class LinkManager {
       for (const port of lanes) {
         if (await this.probe(port)) return fail(`lane port ${port} is already in use by another program; not touching it`);
       }
+      if (closed()) return this.status(site);
       set('starting', 'ssh starting');
       const mine = this.spawn(sshArgs(site));
       child = mine;
@@ -165,15 +179,17 @@ export class LinkManager {
       });
       this.children.set(site, mine);
       while (Date.now() - t0 < this.upTimeoutMs) {
+        if (closed()) return this.status(site);
         if (exited !== undefined) return fail(`ssh exited with code ${exited ?? 'signal'} before the link came up`);
         if (await this.probe(lanes[0] as number)) {
           // The lane answers. If another program had taken a lane, ssh exits now (ExitOnForwardFailure):
           // give it a moment, then require our own ssh to be alive and every lane to answer.
           await this.sleep(300);
-          if (exited !== undefined) return fail(`ssh exited with code ${exited ?? 'signal'}: a lane is held by another program`);
+          if (exited !== undefined) return fail(`ssh exited with code ${String(exited ?? 'signal')}: a lane is held by another program`);
           for (const port of lanes) {
             if (!(await this.probe(port))) return fail(`lane port ${port} did not open`);
           }
+          if (closed()) return this.status(site);
           return set('up', `forwarding ${lanes.length} lanes`);
         }
         await this.sleep(150);
@@ -186,6 +202,8 @@ export class LinkManager {
 
   /** Stops the ssh process this manager started for the site, if any. */
   down(site: Site): void {
+    // An open still in flight sees this and stops what it started, even before its ssh is registered.
+    if (this.inflight.has(site)) this.closes.set(site, (this.closes.get(site) ?? 0) + 1);
     const child = this.children.get(site);
     if (!child) return;
     this.children.delete(site);
@@ -194,6 +212,6 @@ export class LinkManager {
   }
 
   downAll(): void {
-    for (const site of [...this.children.keys()]) this.down(site);
+    for (const site of new Set([...this.children.keys(), ...this.inflight.keys()])) this.down(site);
   }
 }

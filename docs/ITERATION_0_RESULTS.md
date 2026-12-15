@@ -1,7 +1,9 @@
 # Iteration 0 results
 
-Recorded 2026-12-14 on the control PC. Everything below was measured or run on that day; nothing is
-estimated unless it says so.
+Recorded 2026-12-14 on the Israel control PC ("the old PC"). Everything below was measured or run on
+that day; nothing is estimated unless it says so. The project moved the same day to its own seat on
+AUR-TRADER-01; what was measured there is in the section "Measured on the new seat" and is marked as
+such wherever it changes an older statement. The old PC's numbers are kept as they were.
 
 ## Done when: met
 
@@ -11,7 +13,7 @@ estimated unless it says so.
 | Every forbidden request is refused in tests | 58 tests pass, offline. They include a 60,000-request fuzz and a regression test for each audit finding. |
 | The measured budgets are written down | The table below. |
 
-## Measured on this PC
+## Measured on the old PC
 
 | What | Value |
 |---|---|
@@ -34,7 +36,53 @@ Budgets that follow from this:
 
 Run `npm run budget` to measure again. Raw results are saved under `var/budget/`.
 
-## A finding that changes iteration 1
+## Measured on the new seat (AUR-TRADER-01, 2026-12-14)
+
+Windows user `mm_control`, WSL2 distro `Ubuntu-24.04`. The seats were live during the measurement.
+
+| What | New seat | Old PC |
+|---|---|---|
+| Memory, Windows | 261,801 MB total, about 213,600 MB free | 4,009 MB total, 483 MB free |
+| Memory, Linux side | 128,632 MB total, about 125,660 MB available; 32 GB swap, unused | 1,861 MB total; swap full |
+| Processor | 2 x Xeon Gold 5218, 64 logical processors | i7-4790S, 8 logical cores |
+| Graphics | Matrox G200eh3 (HPE), NVIDIA A2, Microsoft Remote Display Adapter; viewed over Remote Desktop | Microsoft Basic Display Adapter |
+| TypeScript build | 206 MB peak, 3.1 s | 191 MB peak, 2.9 s |
+| Test suite | 81 MB peak, 1.2 s | 84 MB peak, 0.9 s |
+| Core code loaded and idle | 42 MB | 42 MB |
+| Status command, from a fixture | 48 MB peak, 0.09 s | 48 MB peak, 0.07 s |
+| 2D canvas scene, Edge 159 on Windows, headless | 60 frames a second; 1.2 ms to draw a frame on average, 1.4 ms at the 95th percentile | could not run |
+| 2D canvas scene, Chromium 160 on the Linux side, headless | 60 frames a second; 1.5 ms on average, 2.5 ms at the 95th percentile | 59 frames a second; 2.1 ms, 3.6 ms |
+
+Notes on these numbers:
+
+- The Linux-side memory is WSL's default (half of the machine). A cap was written to
+  `C:\Users\mm_control\.wslconfig` (48 GB, 16 processors, 8 GB swap); it applies from this user's next
+  WSL start, so the next measurement will show the capped figures.
+- Both canvas runs were headless. The frame rate inside a Remote Desktop window, which is how the
+  application will be viewed, has not been measured.
+- Single-thread speed is about the same as the old PC (the build and the tests take as long); what
+  the new seat adds is memory and processor count.
+
+**Live status from the new seat.** `npm run status`: AUR up and NY51 up, both on build `704fc7978`,
+engines running, clocks locked, gateways open, the same sessions as the baseline. 28 reads, 0
+refused. NY5 was "not read": this PC has no route to `ny5` (no answer on port 22, no ping reply),
+and the owner set it aside for now.
+
+**Windows can reach the Core here.** `curl.exe` and Edge on Windows both load a page served from the
+Linux side on `127.0.0.1` and on `localhost`. The finding below is the old PC's alone.
+
+**The bench had a bug that looked like that finding.** `measure.mjs` started Edge with a blocking
+call, so its own server could not answer while Edge was open, and it reported "Edge on Windows could
+not reach the server". Fixed on the new seat (the launch no longer blocks). On the old PC `curl` also
+timed out, so the old finding stands for that PC, but the bench could not have passed there either.
+
+**How to check that a port is free on this PC.** From Linux, use PowerShell:
+`Get-NetTCPConnection -State Listen` filtered to 46100-46399. It sees every user's listeners (it
+shows the seats' 8180, 9190, 2223 and 8600) and it shows a WSL listener as `127.0.0.1`. The
+handover's `netstat -ano | findstr ":46"` returned nothing while a listener of ours was open on
+46100 when it was run through `cmd.exe /c` from Linux, so do not rely on that form from a Linux shell.
+
+## A finding that changes iteration 1 (old PC only; see above)
 
 **Windows cannot open a connection to a server on the Linux side of this PC.** A request from Windows
 to `localhost`, to `127.0.0.1` and to the Linux side's own address all time out, although a ping
@@ -58,7 +106,7 @@ This matters because the plan was for the Core (Linux side) to serve the interfa
 | U4 | Can Claude Code on a seat PC be driven from here? | Not run: needs the owner at the seat PC, outside trading hours. |
 | U5 | Does a one-year token draw on the same limits? | Not run: needs one account. Steps written. |
 | new | Can this PC draw the planned visuals without a graphics card? | Passed: see the canvas row above. |
-| new | Can Windows reach the Core on the Linux side? | Failed: see the finding above. |
+| new | Can Windows reach the Core on the Linux side? | Old PC: failed, see the finding above. New seat: passed. |
 
 The probes are in `tools/probes/`. None of them has been run, so treat them as untested scripts.
 
@@ -101,4 +149,4 @@ An independent review attacked the Guard after it was built. What held, and what
   dodge it.
 - A route check by search could not find 5 of 53 routes; each was confirmed by hand (three answered
   live, two were read in the source).
-- CI is written (`.github/workflows/ci.yml`) but has never run, because nothing has been pushed.
+- CI is written (`.github/workflows/ci.yml`). Whether it has run since the first push was not checked.

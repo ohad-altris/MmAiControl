@@ -8,7 +8,7 @@
  * Recording happens below the Guard, so a fixture can only ever contain allowed reads. Bodies are
  * passed through the non-display scrub before they are written.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { trimBoxOutput, type BoxResult, type BoxRunner } from '../guard/boxread.js';
 import { scrubBody, scrubText } from '../guard/redact.js';
@@ -53,7 +53,10 @@ export function loadFixture(file: string): Fixture {
 
 export function saveFixture(file: string, f: Fixture): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(f, null, 1)}\n`);
+  // A recording of the real estate holds the desk's positions and fills, and market prices as the
+  // boxes sent them (only non-display instruments are removed): it is written for this user only.
+  writeFileSync(file, `${JSON.stringify(f, null, 1)}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
 }
 
 /** Every listed non-display id of every site: a fixture is scrubbed with the widest set. */

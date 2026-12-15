@@ -43,7 +43,7 @@ test('query: only a plain map is accepted; nothing unchecked can reach the URL',
   // A value that changes between reads is read once: what was checked is what is sent.
   let n = 0;
   const flip = { get book(): string { return ++n === 1 ? 'physical' : 'x&evil=1'; } };
-  const d = decide({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: flip as unknown as Record<string, string> }, st());
+  const d = decide({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: flip }, st());
   assert.ok(d.ok);
   assert.equal(d.url, 'http://127.0.0.1:46180/api/v1/positions?book=physical');
   assert.equal(n, 1);
@@ -111,7 +111,7 @@ test('box reads: the ssh command line is fixed and refuses anything else, even w
   assert.deepEqual(args.slice(-3), ['--', 'aur', 'cat /run/apex/clock_status.json']);
   assert.equal(args[0], '-T');
   const opts = args.filter((_, i) => args[i - 1] === '-o');
-  assert.deepEqual(opts, ['BatchMode=yes', 'ConnectTimeout=10', 'StrictHostKeyChecking=yes', 'ClearAllForwardings=yes', 'ForwardAgent=no', 'ForwardX11=no', 'PermitLocalCommand=no']);
+  assert.deepEqual(opts, ['BatchMode=yes', 'ConnectTimeout=10', 'StrictHostKeyChecking=yes', 'ClearAllForwardings=yes', 'ControlMaster=no', 'ControlPath=none', 'ForwardAgent=no', 'ForwardX11=no', 'PermitLocalCommand=no']);
   assert.equal(args.length, 1 + opts.length * 2 + 3);
   for (const [alias, command] of [['aur', 'id'], ['aur', 'cat /opt/trading/.env'], ['aur-trader-01', 'hostname; uptime'], ['-oProxyCommand=x', 'hostname; uptime'], ['aur', '']]) {
     assert.throws(() => boxSshArgs(alias as string, command as string), BoxRefusal);

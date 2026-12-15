@@ -39,8 +39,13 @@ export interface NeverRule {
 
 const ID = /^\d{1,9}$/;
 const GROUP = /^[A-Z][A-Z0-9_]{0,31}$/;
-const BOOK = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
-const SINCE = /^[0-9A-Za-z:.+\-]{1,40}$/;
+/** The cursor of /fills/today: Meridian's own sequence number, a plain whole number. */
+const SINCE = /^\d{1,15}$/;
+/**
+ * The books Meridian knows (meridian/internal/seatbook): the whole desk, or one seat. A caller that
+ * names no book is given the MM seat's book, not the desk, so the collectors always name one.
+ */
+const BOOK_NAME = /^(?:physical|MM|SP_SECTORS|CREDIT_FUTURES|ROLL|CRYPTO_CFE)$/;
 
 export const NEVER: readonly NeverRule[] = [
   { re: /^\/api\/v1\/orders\/outstanding(\/[^/]*)?$/, reason: 'prunes Meridian\'s manual-order list' },
@@ -79,12 +84,15 @@ export const ALLOW: readonly AllowRule[] = [
   { service: 'sentinelMetrics', path: '/metrics', body: 'text', gives: 'Sentinel metrics' },
 
   // ---- Meridian, open routes (design 6.1)
-  m('/positions', 'positions for the desk or one seat', { query: { book: { re: BOOK } } }),
+  m('/positions', 'positions for the desk or one seat', { query: { book: { re: BOOK_NAME } } }),
   m('/positions/summary', 'position totals'),
   m('/positions/allocations', 'roll-book slices'),
-  m('/positions/:id/lots', 'open lots of one position', { params: { id: ID } }),
-  m('/pnl/summary', 'P&L'),
-  m('/fills/today', 'today\'s fills, incremental', { query: { since: { re: SINCE } } }),
+  // The id is an instrument id, and the answer holds lot prices: a non-display instrument is never asked for.
+  m('/positions/:instrument_id/lots', 'open lots of one position', { params: { instrument_id: ID }, instrumentParam: 'instrument_id' }),
+  // Served from memory. `strategy_split` is not allowed: it adds two database scans.
+  m('/pnl/summary', 'P&L for the desk or one seat', { query: { book: { re: BOOK_NAME } } }),
+  // With `since` it answers only what is new after that cursor (one cheap count first).
+  m('/fills/today', 'today\'s fills, incremental', { query: { since: { re: SINCE }, book: { re: BOOK_NAME } } }),
   m('/fills', 'fills'),
   m('/fills/sessions', 'fill sessions'),
   m('/market/quotes', 'top of book and physical position per instrument'),
@@ -97,7 +105,8 @@ export const ALLOW: readonly AllowRule[] = [
   m('/gateway/group/:group', 'gateway open or closed, one seat', { params: { group: GROUP } }),
   m('/unhedged-lots', 'naked lots'),
   m('/risk/last-prices', 'price pins'),
-  m('/reports/eod', 'the end-of-day report'),
+  // Meridian answers this as a CSV download unless JSON is asked for, so the format is required.
+  m('/reports/eod', 'the end-of-day report', { query: { format: { re: /^json$/, required: true }, session: { re: /^(?:current|previous)$/ } } }),
 
   // ---- Pulse, open routes
   // Registered on Pulse's root router, not under /api/v1 (pulse/internal/handler/dealerweb_health.go).
