@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
-import { ApiError, api, type Settings } from '../api';
-import { useNow, usePoll } from '../hooks';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { ApiError, api, type Settings, type Display, type Severity, type WatchRule, type WatchRules } from '../api';
+import { SEVERITIES, Sev, watchNote } from '../incidents';
+import { useRealNow, usePoll } from '../hooks';
 import { age, loginPill, n0, when } from '../live';
 
 const TIER_TEXT: Record<string, string> = {
@@ -9,8 +10,106 @@ const TIER_TEXT: Record<string, string> = {
 };
 const mb = (b: number): string => `${(b / 1048576).toFixed(b < 10_485_760 ? 1 : 0)} MB`;
 
+/** How the estate map moves. The drawing is 2D on this PC, whose windows are drawn in software; what can be chosen is how much moves and how often. */
+function DisplayCard({ display, history, onSaved }: { display: Display; history: Settings['history']; onSaved: () => void }): JSX.Element {
+  const [msg, setMsg] = useState<string | null>(null);
+  // The choice shows at once and is put back if the Core refuses it.
+  const [chosen, setChosen] = useState<Display | null>(null);
+  const saved = display;
+  display = chosen ?? saved;
+  const asked = useRef(0);
+  // Once the Core says what was chosen, the card shows what the Core holds again, not what this tab last saved.
+  useEffect(() => { setChosen((c) => (c && c.motion === saved.motion && c.fps === saved.fps && c.density === saved.density ? null : c)); }, [saved.motion, saved.fps, saved.density]);
+  const set = (next: Display): void => {
+    const mine = ++asked.current;
+    setMsg(null); setChosen(next);
+    // An answer to an earlier choice does not put that choice back over a later one.
+    api.setDisplay(next).then((s) => { if (mine !== asked.current) return; setChosen(s.display); setMsg('Saved.'); onSaved(); }, (e: unknown) => { if (mine !== asked.current) return; setChosen(null); setMsg(e instanceof ApiError ? e.message : 'Not saved.'); });
+  };
+  return (
+    <section className="card" data-card="display">
+      <div className="hd"><h2>Display</h2><span className="sp" /><span className="note">2D map</span></div>
+      <div className="bd">
+        <div className="row" style={{ gap: 14 }}>
+          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={display.motion} onChange={(e) => { set({ ...display, motion: e.target.checked }); }} />Show movement on the map</label>
+          <label className="row" style={{ gap: 6 }}>Frames a second<select aria-label="Frames a second" value={display.fps} disabled={!display.motion} onChange={(e) => { set({ ...display, fps: Number(e.target.value) }); }}>{[10, 15, 20, 30].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+          <label className="row" style={{ gap: 6 }}>Traffic density<select aria-label="Traffic density" value={display.density} disabled={!display.motion} onChange={(e) => { set({ ...display, density: e.target.value as Display['density'] }); }}><option value="low">low</option><option value="normal">normal</option><option value="high">high</option></select></label>
+          {msg ? <span className="note" role="status">{msg}</span> : null}
+        </div>
+        <p className="note" style={{ marginBottom: 0 }}>Movement is reads on a link, books on the relay and a fill on its way to a seat. Every fact it shows is also written on the map, so nothing is lost with movement off.
+          It stops by itself while the page is hidden. The time scrubber keeps what the pages said every {history.every / 1000} seconds for up to {Math.round(history.keptMs / 86_400_000)} days: when the database reaches its cap, the oldest of it goes first, and the scrubber then reaches less far back.</p>
+      </div>
+    </section>
+  );
+}
+
+/** One rule of the Watcher: on or off, and its limit. Everything else about a rule is fixed in the source. */
+function RuleRow({ r, busy, judged, set }: { r: WatchRule; busy: boolean; judged: boolean; set: (id: string, setting: { on: boolean; limit?: number | null }) => void }): JSX.Element {
+  const [text, setText] = useState(r.limit ? String(r.limit.value) : '');
+  const held = useRef(r.limit?.value);
+  // When the Core says another value (another tab saved one, or it was clamped), the box shows what the Core holds.
+  useEffect(() => { if (r.limit && held.current !== r.limit.value) { held.current = r.limit.value; setText(String(r.limit.value)); } }, [r.limit]);
+  const v = Number(text);
+  const bad = r.limit !== null && (!/^\d+$/.test(text.trim()) || v < r.limit.min || v > r.limit.max);
+  return (
+    <tr data-rule={r.id} className={r.on ? '' : 'dim'}>
+      <td><input type="checkbox" aria-label={`${r.name}: on`} checked={r.on} disabled={busy} onChange={(e) => { set(r.id, { on: e.target.checked, limit: r.limit ? r.limit.value : null }); }} /></td>
+      <td><b>{r.name}</b> <Sev s={r.severity} />{r.needsLogin ? <span className="pill off" title="This rule rests on a reading that needs the read-only login: without it the rule judges nothing">needs the login</span> : null}
+        <div className="note">{r.when}. Opens after {r.holdS === 0 ? 'the first reading' : `${r.holdS} s`}.</div>
+        {r.notSeen ? <div className="note">Not seen: {r.notSeen}</div> : null}</td>
+      <td className="num">{r.limit ? (
+        <span className="row" style={{ gap: 4, justifyContent: 'flex-end' }}><input className="numin" inputMode="numeric" aria-label={`${r.name}: ${r.limit.name} (${r.limit.unit || 'count'})`} aria-invalid={bad} value={text} onChange={(e) => { setText(e.target.value); }} />
+          <span className="note">{r.limit.unit}</span><button className="tbtn" disabled={busy || bad || v === r.limit.value} onClick={() => { set(r.id, { on: r.on, limit: v }); }}>Set</button></span>
+      ) : <span className="note">—</span>}{r.limit ? <div className="note mono">{r.limit.name.toLowerCase()} {r.limit.min}–{r.limit.max}, default {r.limit.dflt}</div> : null}</td>
+      <td>{!r.on ? <span className="pill off">off</span> : !judged ? <span className="pill off" title="The Watcher has not judged in the last half minute">not judged now</span> : r.firing > 0 ? <span className="pill bad">holds for {r.firing}</span> : null}
+        {r.on && judged && r.notJudged > 0 ? <span className="pill warn" title="For these subjects the reading the rule rests on was not made, or is old">not judged for {r.notJudged}</span> : null}
+        {r.on && judged && r.firing === 0 && (r.clear ?? 0) > 0 ? <span className="pill ok" title="Subjects (a site, a seat, this PC) the last round found the condition clear for">● clear{r.notJudged > 0 ? ` for ${r.clear ?? 0}` : ''}</span> : null}
+        {r.on && judged && r.firing === 0 && r.notJudged === 0 && (r.clear ?? 0) === 0 ? <span className="pill off" title="The last round had nothing to judge this rule on">nothing judged</span> : null}</td>
+    </tr>
+  );
+}
+
+function WatcherCard(): JSX.Element {
+  const real = useRealNow(5000);
+  const r = usePoll(api.watchRules, 5000, true, '', false);
+  const [mine, setMine] = useState<WatchRules | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const d = mine && r.data && mine.now > r.data.now ? mine : r.data;
+  if (!d) return <section className="card" data-card="watcher"><div className="hd"><h2>Watcher</h2></div><div className="bd note">{r.error ?? 'Reading…'}</div></section>;
+  const act = (what: Promise<WatchRules>): void => {
+    setBusy(true); setMsg(null);
+    what.then((x) => { setMine(x); setMsg('Saved.'); setTimeout(() => { setMsg((m) => (m === 'Saved.' ? null : m)); }, 4000); r.reload(); }, (e: unknown) => { setMsg(e instanceof ApiError ? e.message : 'Not saved.'); r.reload(); }).finally(() => { setBusy(false); });
+  };
+  const note = watchNote(d, real, r.error);
+  // While the estate is not judged, the two rules about this PC still are; when the Watcher has not run at all, none is.
+  const judged = r.error === null && d.lastTick !== null && real - d.lastTick <= 30_000;
+  const dia = d.diagnosis;
+  const sev = (s: Severity, on: boolean): Severity[] => SEVERITIES.filter((x) => (x === s ? on : dia.severities.includes(x)));
+  return (
+    <section className="card" data-card="watcher" style={{ marginTop: 14 }}>
+      <div className="hd"><h2>Watcher</h2><span className="sp" /><span className="note" role="status">{msg ? `${msg} ` : ''}{note ?? 'judging every five seconds'}</span></div>
+      <div className="scroll"><table className="tbl" data-table="rules">
+        <thead><tr><th>On</th><th>Rule</th><th className="num">Limit</th><th>Now</th></tr></thead>
+        <tbody>{d.rules.map((x) => <RuleRow key={x.id} r={x} busy={busy} judged={judged} set={(id, setting) => { act(api.setWatchRule(id, setting)); }} />)}</tbody>
+      </table></div>
+      <div className="bd">
+        <p className="note" style={{ marginTop: 0 }}>A rule is a fixed condition over what the Core read, not a judgement of the AI. It opens an incident when the condition has held for its time on fresh readings, and closes it after {d.clearS} clear seconds. An old reading, or a pause, opens and closes nothing about the estate; the two rules about this PC (collection that stopped itself, the Claude accounts) are judged all the same. Switching a rule off closes its open incidents.</p>
+        <h2>First diagnosis by the AI</h2>
+        <div className="row" style={{ gap: 14, flexWrap: 'wrap', marginTop: 6 }} data-watch="diagnosis">
+          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={dia.auto} disabled={busy || !dia.available} onChange={(e) => { act(api.setWatchDiagnosis({ auto: e.target.checked, severities: dia.severities })); }} />Ask by itself when an incident opens</label>
+          {SEVERITIES.map((s) => <label key={s} className="row" style={{ gap: 5 }}><input type="checkbox" checked={dia.severities.includes(s)} disabled={busy || !dia.auto} onChange={(e) => { act(api.setWatchDiagnosis({ auto: dia.auto, severities: sev(s, e.target.checked) })); }} />{s}</label>)}
+        </div>
+        <p className="note">{dia.available ? '' : 'No AI is wired to this Core. '}Off unless switched on here. A first diagnosis is one answer of the AI with no tool, from readings the Core gathers; it sends the incident's words and those readings to Anthropic through one of the connected accounts, and uses that account's limit. By itself the Watcher asks at most {dia.perHour} times an hour. A person can ask for one on the incident's page, when an account has room and no other question is running. Nothing an answer says is carried out.</p>
+        <h2>Not watched</h2>
+        <dl className="kv wide" style={{ marginTop: 6 }}>{d.notWatched.map((n) => <Fragment key={n.name}><dt>{n.name}</dt><dd className="note">{n.why}</dd></Fragment>)}</dl>
+      </div>
+    </section>
+  );
+}
+
 export function SettingsPage(): JSX.Element {
-  const now = useNow(5000);
+  const now = useRealNow(5000);
   const r = usePoll(api.settings, 10_000);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -26,7 +125,7 @@ export function SettingsPage(): JSX.Element {
   return (
     <>
       <h1>Settings</h1>
-      <p className="sub">How often the application reads the estate, what it never shows, and how much history it keeps on this PC.</p>
+      <p className="sub">How often the application reads the estate, what it never shows, how much history it keeps on this PC, and what the Watcher looks for.</p>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       {d ? (
         <div className="grid2">
@@ -54,6 +153,7 @@ export function SettingsPage(): JSX.Element {
                 {d.nonDisplay.map((x) => <Fragment key={x.site}><dt>{x.site.toUpperCase()}</dt><dd>{x.ids.length ? `instrument ids ${x.ids.join(', ')} and anything that names crude` : 'anything that names crude'}</dd></Fragment>)}
               </dl><p className="note" style={{ marginBottom: 0 }}>NYMEX crude is licensed non-display. It is removed from every answer before the answer is read, kept or shown. The list is part of the source and cannot be emptied here.</p></div>
             </section>
+            <DisplayCard display={d.display} history={d.history} onSaved={r.reload} />
             <section className="card">
               <div className="hd"><h2>History on this PC</h2><span className="sp" /><span className="note">{mb(d.store.bytes)} of {mb(d.store.capBytes)}</span></div>
               <div className="bd">
@@ -87,6 +187,7 @@ export function SettingsPage(): JSX.Element {
           </div>
         </div>
       ) : <p className="note">Loading…</p>}
+      <WatcherCard />
     </>
   );
 }

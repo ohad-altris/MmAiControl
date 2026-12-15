@@ -103,6 +103,70 @@ the desk's positions and fills, and market prices as the boxes sent them: keep i
 fixture in the repository, `fixtures/live-sample.json`, is invented data in the real shapes
 (`npm run sample` writes it).
 
+## History and replay (since iteration 5)
+
+Every ten seconds the Core writes down what each estate view says, as changes (`collect/history.ts`,
+tables `snapshot` and `snapshot_run`). The time scrubber shows a moment again from that. The map moves
+(reads on a link, books on the relay, a fill on its way to a seat). These bind every change:
+
+| # | History, replay and the moving map never | Enforced by |
+|---|---|---|
+| H1 | Read the estate to write the history or to show a moment: the history is made of the views the Core already holds | `snapshot()` and `replay()` in `collect/live.ts` call no Guard, box or database read; `history.ts` is functions over plain values |
+| H2 | Show a view of a moment from the model of now | `replay()` builds from the store only. The lists (fills, timeline, access log) end at the moment; the state of a site or a login beside them is not given for another moment |
+| H3 | Show a state of the estate for a moment nobody was looking at | A look counts for 15 s. Between two runs, or inside one (failed writes, a frozen machine, a clock set forward), the views are refused ("the application was not looking at that moment") and the heat-map shows a gap; the scrubber offers the last look before it |
+| H4 | Show a moment wrong rather than not at all | A row that cannot be read or does not fit hides its moment (`isOps`, `applyTo` throw); a clock behind rows already written writes nothing |
+| H5 | Keep in the history what a view may not hold | The history is the views (C6, L5, R3 apply to them); `history.test.ts` searches every row and every replayed view for the planted price, crude, account, host and token |
+| H6 | Take a moment on a route that is not a view of the estate, or one that is not a whole number inside the kept days | `REPLAYED` and `at` in `local/server.ts`; `moment()` |
+| H7 | Grow without bound | Seven days at most; whole copies every six hours, after 400 rows of changes or 100 kB; over the database cap the history gives its oldest fifth first, and `history()` then offers only what is still kept |
+| H8 | Draw market data on the map, the skyline or the heat-map | The heat-map is the desk's own resting size (`resting()`); a fill on the map has no price (`pulses()`); market depth is not read |
+| H9 | Move for a reason other than a reading: nothing moves on a link that is down, paused or whose reads all failed, on a relay that was not read, or on a page the Core stopped answering 20 s ago; a fill travels once, when it is new at the moment shown | `drawMotion` and `EstateMap` in `ui/src/EstateMap.tsx` |
+| H10 | Draw faster than the rate set (30 frames a second at most), or at all while the page is hidden, the map is off screen, movement is off or the browser asks for reduced motion | `EstateMap.tsx`; the states are a second canvas, drawn only when a reading changes |
+
+A page that follows the scrubber says so in the bar at the bottom ("Replay · this page shows …: not now");
+a page that is always about now (chats, accounts, knowledge, settings) says that instead. The top bar and
+the pause button are always about now. "Ask about this" is not offered in replay: a chat reads the estate
+as it is now.
+
+## The Watcher and the Development page (since iteration 6)
+
+The Watcher (`core/src/watch/`) judges fixed rules over what the Core already read, every five seconds, and
+keeps incidents in the local database (tables `incident`, `incident_note`). It detects and tells. The
+Development page shows what this PC knows about the code without leaving the PC. These bind every change:
+
+| # | The Watcher and the Development page never | Enforced by |
+|---|---|---|
+| W1 | Reach a box, open a socket, start a program or change collection: the Watcher is handed the facts and its own part of the store, and nothing else | `watchFacts()` and `watchStore()` in `collect/live.ts`; `architecture.test.ts` pins the imports of `watch/` and the two calls it makes of the live estate |
+| W2 | Let an AI decide what is an incident: a rule is a fixed condition in the source (`RULES` in `watch/rules.ts`), a pure function with no clock and no state | `evaluate`; `architecture.test.ts`; a person can switch a rule off and set its limit inside its bounds, nothing more (`cleanRuleSetting`) |
+| W3 | Open or close an incident on a reading that is old, was never made, or while nothing is read: a finding is `firing`, `clear` or `unknown`, and only the first two act | Each fact carries whether it is on time (`onTime` in `watchFacts()`: within three of its tier's rates, or, for a read the collector slowed down, within its slowed schedule); paused or no source makes every finding about the estate `unknown`; an open incident then stays open and says since when it is not checked (`unknownSince`). "No incident is open" is never said alone: the pages say beside it when the Watcher is not judging, has not judged for half a minute, or how many findings were not judged (`watchNote`, `noneOpen` in `ui/src/incidents.tsx`) |
+| W4 | Open on a blip or close on one good read: a condition holds for the rule's time without a break before it opens, and is clear for 20 s of fresh readings before it closes | `holdMs`, `CLEAR_MS` in `watch/watcher.ts`. Both are times, not counts of readings; a clock set back starts a hold again. The age of an unhedged lot is its age when it was read, so a reading that only gets older opens nothing; a link failure lasts from its first moment until the link is up, whatever the retries in between (`linkFailed` in `collect/live.ts`) |
+| W5 | Open an incident for a box that was never reached since the Core started (ny5 from this PC): that is "not read", not news | `reached` in the facts; `service-down`, `link-down` and `collectors` are `unknown` for such a site |
+| W6 | Re-open what a person closed by hand while its condition still holds, or forget an open incident at a restart | `muted` until the condition has cleared once, kept in the setting `watch.muted` so that it holds across a restart; open incidents are read back from the database at start, and what the database already holds open is taken up, never opened twice (`adopt`, `judge`) |
+| W7 | Put a price in an incident: the words of a finding are names, counts, times and builds. A lot is a count and an age, a message its type and seat, never its text | The makers in `rules.ts`; the words are cleaned like a line of an evidence card (`safeLine`) before they are kept and again before a question leaves the PC, because the words of a link or of a fault come from programs; `watch.test.ts` refuses a decimal figure in any finding and searches every incident of the sample for the planted price, crude, account, host and token |
+| W8 | Ask the AI by itself unless a person switched that on in Settings (default off), more than six times an hour, or in any form but the one-shot answer with no tool (A1) | `DIAGNOSIS_DEFAULT`, `AUTO_PER_HOUR`, `want` in `watcher.ts`; the question is composed by the Watcher from the incident's own words |
+| W9 | Carry out, send or schedule anything a diagnosis says (L9, A4): it is text kept with the incident, scrubbed like a chat (`scrubChat`), shown as text | `followDiagnoses`; `ui/src/Markdown.tsx` |
+| W10 | Keep a person's note unscrubbed (`scrubChat`, then `safeLine` line by line), longer than 1000 characters as written, or more than 200 on one incident | `note` in `watcher.ts` |
+| W11 | Show an incident of a moment with what happened to it afterwards: in replay the close, the acknowledgement, the notes and the answer of a diagnosis that came later are left out, and nothing can be done to it | `view`, `item`, `list` with `at`; the words of an incident are those of the last time it was seen and the page says so (`wordsAt`). Whether an incident was being checked at that very moment is not kept: the page says "open at that moment", and says when the application was not looking then (`replay.covered`) |
+| W12 | Keep incidents without bound | A closed incident and its notes go after 90 days (`RETENTION.incidentMs`); at most 20 lines of evidence of 300 characters; a diagnosis of 12 000 characters; an awaited diagnosis is collected whenever its answer comes and given up after an hour |
+| D1 | Run git or any program for the Development page, follow a link, or write into a clone | `local/repos.ts`: files opened once with no-follow, up to a fixed size; a branch or file name that is not a plain name is left out |
+| D2 | Reach GitHub or anything outside this PC and the lanes: pull requests, their checks, the migrations a box has applied and the gate reports are not read, and the page says so with the reason | `development()` in `local/server.ts` (`notRead`) |
+
+The rules (id, severity, hold): `service-down` high 30 s, `build-drift` medium 60 s, `build-behind` low 60 s
+(off until a person wants it: a box takes master only at a launch), `quoter-dark` high 30 s, `feed-stale` high
+30 s (limit 60 s without a tick), `relay` high 30 s (limit 250 ms), `presence` critical 20 s, `guardian-fired`
+high at once, `cover-halt` critical 10 s, `naked-lot` high at once (limit: read open 60 s after it was opened), `tps-hold` medium 30 s,
+`clock` high 60 s, `critical-message` critical at once (ten minutes), `link-down` high 30 s, `collectors`
+medium 60 s (limit 3 reads), `core-fault` critical at once, `login-refused` medium 60 s, `accounts` low 5 min.
+Not watched, because nothing the application reads could carry it (`NOT_WATCHED`): the CME registration, the
+CME message and CFE fee budgets, the relay units on ny51 and RELAY SILENT, a Claude login about to end.
+
+No recording of a real past event exists (the estate was never read from this PC), so each rule is proven in
+`watch.test.ts` on an invented event in the real shapes: the sample is read through the real readers, the
+answer of a "box" is changed in the middle of the run, and the incident must open after its hold and close
+after the answer went back. What the audit of iteration 6 found is proven the same way (a card that rests orders
+before its first fill, a lot whose reading only gets older, a link that retries, a read the collector slowed
+down). The design's other condition (a week of running with no false incident the
+operators object to) can only be met on the estate.
+
 ## The read-only login and the database reads (since iteration 4)
 
 The application logs in to each site's Sentinel as the fixed user `control.center` (role `readonly`:
@@ -221,7 +285,9 @@ Remote Desktop, which is how the owner views the application.
   (collectors, database, estate pages) is in `docs/ITERATION_2_RESULTS.md`; iteration 3 (Ask and
   Knowledge) is in `docs/ITERATION_3_RESULTS.md`; the chats are in `docs/ITERATION_3B_RESULTS.md`;
   iteration 4 (the read-only login, the trading views, Reference, Timeline) is in
-  `docs/ITERATION_4_RESULTS.md`.
+  `docs/ITERATION_4_RESULTS.md`; iteration 5 (the moving map, the time scrubber and replay, the P&L
+  skyline, the heat-map of our own resting size) is in `docs/ITERATION_5_RESULTS.md`; iteration 6 (the Watcher and its incidents, the first
+  diagnosis, the Development page) is in `docs/ITERATION_6_RESULTS.md`.
 
 ## Layout
 
@@ -243,10 +309,13 @@ core/src/estate-run.ts       one status run, live or replay (the status command 
 core/src/collect/collector.ts the schedule: tiers, rates, back-off, pause; owns no way to reach a box
 core/src/collect/model.ts    readers from an answer to the live model; no market price is kept
 core/src/collect/trading.ts  readers for what the login opens: TRADER, blackout, Guardian, hunters, rolls, VolBot, configurations, carry, messages
-core/src/collect/live.ts     the plan (every read and its tier), the model, the views the interface reads
-core/src/store/db.ts         the local database (node:sqlite): access log, samples, fills, events, settings; retention and cap
+core/src/collect/live.ts     the plan (every read and its tier), the model, the views the interface reads; the history of the views and a moment shown again
+core/src/collect/history.ts  the history behind the scrubber: a view made small, the changes between two, a moment rebuilt; reaches nothing
+core/src/store/db.ts         the local database (node:sqlite): access log, samples, fills, events, settings, the history of the views, the incidents and their notes; retention and cap
 core/src/store/knowledge.ts  the knowledge index (FTS5): which files, how a line is cleaned, search
 core/src/ask/engine.ts       Ask: the menu of readings, evidence cards, the prompt, checking the answer; starts nothing itself
+core/src/watch/rules.ts      the Watcher's rules: fixed conditions over the facts, each finding firing, clear or unknown; pure
+core/src/watch/watcher.ts    the Watcher: incidents (open after a hold, close after 20 clear seconds), what a person does to one, the first diagnosis, the views
 core/src/local/server.ts     the interface server: the only listener; API, static files, terminal channel
 core/src/local/auth.ts       application users, login throttle, sessions
 core/src/local/ws.ts         server side of the browser's terminal channel
@@ -255,6 +324,7 @@ core/src/local/sessions.ts   session host: Claude Code in a pseudo-terminal; sto
 core/src/local/chat.ts       chat host: Claude Code in its streaming form; the transcript, approvals, accounts, roll-over
 core/src/local/proc.ts       the pipe behind a chat (node:child_process spawn, one program, no shell)
 core/src/local/mcp.ts        the estate tools of a chat: the menu of readings, served to Claude Code
+core/src/local/repos.ts      the Development page's reading of the two clones, from their files; git is not run
 core/src/local/ask.ts        which account a question runs under
 core/src/local/pty.ts        node-pty adapter (the one runtime dependency)
 core/src/local/portcheck.ts  asks Windows which ports are listening, machine-wide
@@ -267,7 +337,7 @@ tools/ask/                   the acceptance questions and the evidence the Core 
 tools/chat/                  a check of the chats against the real Claude Code, on this seat's own login
 tools/fixtures/              writes fixtures/live-sample.json (invented data in the real shapes)
 fixtures/                    baseline.json: health and builds of the real estate on 2026-12-14; live-sample.json: invented
-tools/bench/                 resource and canvas measurements
+tools/bench/                 resource and canvas measurements; map.mjs measures the real estate map
 tools/probes/                account and seat probes that need a person
 ```
 
@@ -281,6 +351,7 @@ npm run status:replay     # estate status from the recorded baseline; offline
 npm run status            # LIVE: health and build of the three boxes, through the Guard (after npm run build)
 npm run status -- --record var/fixtures/<name>.json   # a real recording: under var/, never committed
 npm run budget            # measure memory and canvas frame time on this PC
+node tools/bench/map.mjs  # the real map against the sample: frames a second, frame gaps, cost of the page and the Core (listens on 46130)
 npm run build:ui          # type-check and build the interface into ui/dist/
 npm run user -- set <name>   # create an application user or change its password (typed, never an argument)
 npm run estate-login -- set <site>      # the read-only login's password for aur, ny51 or ny5 (typed, never an argument)
@@ -297,7 +368,7 @@ npm run serve -- --model <name>   # the model a new chat starts with: fable (def
 node tools/chat/real-check.mjs    # the chats against the real Claude Code: this seat's own login, a few short messages, invented estate data
 ```
 
-`npm run serve`, `npm run e2e`, `npm run budget`, `tools/chat/real-check.mjs` and the server tests listen in 46100–46179 for as
+`npm run serve`, `npm run e2e`, `npm run budget`, `tools/bench/map.mjs`, `tools/chat/real-check.mjs` and the server tests listen in 46100–46179 for as
 long as they run. `serve` checks the port machine-wide by itself. Before the others, check from
 Linux with PowerShell (`Get-NetTCPConnection -State Listen`, see `docs/ITERATION_0_RESULTS.md`).
 
@@ -331,9 +402,19 @@ to start when a lane port is already in use on this PC.
 - A page or a card never turns "not read" into a statement: a value that was not read, or is old, is said to be so. A reason
   given for something (a seat that is not quoting) is built only on readings that are fresh now.
 - Interface code lives in `core/src/local/` and `ui/`. It gets estate data only from the views of `collect/live.ts`.
+- A new estate view that should follow the scrubber: its name in `snapViews()` and a case in `replay()`, its route in
+  `REPLAYED`, `view()` in `ui/src/api.ts`, and the page in `REPLAYED_PAGES`. A load that is always about now passes
+  `follows = false` to `usePoll`. A page uses `useNow` for ages on estate data and `useRealNow` for everything else.
+- A new thing that moves on the map moves because of a reading named beside it in words, and stops when that reading is old.
 - To let Ask and the chats use a new reading: a name in `TOOLS`, a case in `gather` that reads a view of
   the live estate or the index and nothing else, its line in `READINGS` and in the prompt's menu, and tests. Never hand the AI a
   tool, a file path or a way to choose what is run; never render its text as anything but text.
+- A new rule of the Watcher: an entry in `RULES` (`watch/rules.ts`) with its condition in words, a maker that says
+  `unknown` whenever the reading it rests on is not fresh, the fact it needs in `watchFacts()` (made from the model
+  the views are made from, with its freshness, and no price), and its event in `watch.test.ts`: the answer of a
+  "box" of the sample changes, the incident opens after its hold and closes when the answer goes back. A rule that
+  would be open on an ordinary day is `on: false`. What cannot be read goes into `NOT_WATCHED` with the reason.
+- The Watcher gets no way to act: no Guard, no box reader, no program, and nothing an AI answers is carried out.
 - To index more files: a line in `RULES` of `store/knowledge.ts`, after reading what those files hold.
   Source code is not indexed beyond the four registries.
 - Changes to the MarketMaking repository follow that repository's own rule: program branch, pull

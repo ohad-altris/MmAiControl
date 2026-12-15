@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react';
 import { ApiError, api, effective, type Accounts, type ChatMode } from '../api';
 import { ChatWindow } from '../Chat';
 import { ago } from '../format';
-import { useNow, usePoll } from '../hooks';
+import { useRealNow, usePoll } from '../hooks';
 
 /** The chats of one kind (trading questions, or development) and the one that is open. */
 export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; accounts: Accounts | null; selected: string | null }): JSX.Element {
   const base = mode === 'trading' ? 'ask' : 'code';
-  const now = useNow(5000);
+  const now = useRealNow(5000);
   const { data, reload } = usePoll(api.chats, 3000);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

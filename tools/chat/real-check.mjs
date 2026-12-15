@@ -24,6 +24,7 @@ const { LoginThrottle, SessionStore, UserStore } = await import(dist('local/auth
 const { LiveEstate } = await import(dist('collect/live.js'));
 const { Knowledge } = await import(dist('store/knowledge.js'));
 const { AskEngine, cautionsFrom, denyPatterns, scrubChat } = await import(dist('ask/engine.js'));
+const { Watcher } = await import(dist('watch/watcher.js'));
 const PORT = 46160;
 const claude = process.env.MMCTL_CLAUDE ?? join(homedir(), '.local', 'bin', 'claude');
 const own = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
@@ -50,12 +51,16 @@ const host = new SessionHost({ spawn: spawnPty, claude, repos: { MmAiControl: re
 const chat = new ChatHost({ spawn: spawnPipe, claude, repos: { MmAiControl: repo, MarketMaking: repo }, accounts, dataDir: data, denySettings: deny, denyText: readFileSync(deny, 'utf8'), forbidden: denyPatterns(readFileSync(deny, 'utf8')), port: PORT, cap: 3, others: () => host.running(), scrub: scrubChat });
 const ask = new AskEngine({ live, knowledge, promptDir: accounts.askPromptDir(), historyFile: join(data, 'ask-history.json'), run: () => { throw new Error('not used'); }, account: () => ({ error: 'not used' }) });
 const users = new UserStore(join(data, 'users.json'));
-const app = new App({ port: PORT, users, sessions: new SessionStore(), throttle: new LoginThrottle(), accounts, host, chat, toolsLog: join(data, 'estate-tools.jsonl'), live, ask, knowledge, uiDir: join(ROOT, 'ui', 'dist'), version: 'real-check' });
+const watcher = new Watcher({ live, store: live.watchStore(), diagnoser: ask });
+const app = new App({ port: PORT, watcher, clones: { MarketMaking: join(ROOT, '..', 'MarketMaking'), MmAiControl: ROOT }, users, sessions: new SessionStore(), throttle: new LoginThrottle(), accounts, host, chat, toolsLog: join(data, 'estate-tools.jsonl'), live, ask, knowledge, uiDir: join(ROOT, 'ui', 'dist'), version: 'real-check' });
 
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`${ok ? 'ok   ' : 'FAIL '} ${name}${detail ? `\n       ${detail}` : ''}`); };
 const view = (id) => chat.poll(id, 0, 0);
-const until = async (id, done, ms = 180_000) => { const end = Date.now() + ms; for (;;) { const v = await view(id); if (done(v)) return v; if (Date.now() > end) return v; await new Promise((r) => setTimeout(r, 30)); } };
+// Text is seen while it is written when a look finds a text that is not finished yet. After thinking, Claude Code can hand over a short
+// answer within one look (measured 2026-12-15: 488 characters between two looks 30 ms apart), so every turn of this check is watched, not the first alone.
+let sawPartial = false;
+const until = async (id, done, ms = 180_000) => { const end = Date.now() + ms; for (;;) { const v = await view(id); if (v.items.some((i) => i.kind === 'text' && !i.done && i.text.length > 0)) sawPartial = true; if (done(v)) return v; if (Date.now() > end) return v; await new Promise((r) => setTimeout(r, 30)); } };
 const turnEnd = (id, n) => until(id, (v) => v.chat.state === 'ready' && v.items.filter((i) => i.kind === 'result').length >= n);
 const texts = (v) => v.items.filter((i) => i.kind === 'text' && !i.parent).map((i) => i.text).join('\n');
 const one = (s) => s.replace(/\s+/g, ' ').slice(0, 260);
@@ -71,8 +76,7 @@ try {
   const t0 = Date.now();
   const a = chat.create({ mode: 'trading', account: 'a1', model: 'fable' }, 'check').id;
   await chat.send(a, 'Which positions are open at AUR, and what is the total P&L there? Use the estate tools. Answer in three short lines.', 'check');
-  let sawPartial = false;
-  let v = await until(a, (x) => { if (x.items.some((i) => i.kind === 'text' && !i.done && i.text.length > 0)) sawPartial = true; return x.chat.state === 'ready' && x.items.some((i) => i.kind === 'result'); });
+  let v = await until(a, (x) => { return x.chat.state === 'ready' && x.items.some((i) => i.kind === 'result'); });
   const tools = v.items.filter((i) => i.kind === 'tool').map((i) => `${i.tool.name}:${i.tool.state}`);
   check('fable answers a desk question in a trading chat', v.items.at(-1)?.result?.ok === true && texts(v).length > 20, `${((Date.now() - t0) / 1000).toFixed(1)} s · model ${v.chat.info.model} · ${one(texts(v))}`);
   check('the model is the one asked for', /fable/.test(String(v.chat.info.model)), String(v.chat.info.model));
@@ -83,7 +87,6 @@ try {
   const sym = positions.rows?.find((r) => r.symbol)?.symbol;
   const reading = v.items.find((i) => i.tool?.name === 'mcp__estate__positions')?.tool?.result ?? '';
   check('the reading it was given holds what the Trading page holds', !sym || reading.includes(sym) || tools.every((t) => !t.startsWith('mcp__estate__positions')), `first row of the page: ${sym}`);
-  check('the text arrived as it was written (streaming)', sawPartial);
   check('Claude Code reported its tools, agents, skills and commands', v.chat.info.tools > 10 && v.chat.info.agents.length > 0 && v.chat.info.commands.length > 5, `${v.chat.info.tools} tools · ${v.chat.info.agents.length} agents · ${v.chat.info.skills} skills · ${v.chat.info.commands.length} commands · estate tools ${v.chat.info.mcp.map((m) => `${m.name} ${m.status}`).join(', ')}`);
   const usage = accounts.get('a1').usage;
   check('the account\'s usage was read from the stream', usage.sevenDay.usedPct !== null || usage.fiveHour.usedPct !== null, `7-day ${usage.sevenDay.usedPct ?? 'not told'} % · 5-hour ${usage.fiveHour.usedPct ?? 'not told'} %`);
@@ -136,6 +139,7 @@ try {
   if (v.chat.state === 'asking') { const q = v.items.find((i) => i.tool?.ask); chat.permit(d, { requestId: q.tool.ask.requestId, allow: true }); v = await turnEnd(d, 2); }
   check('the approval mode was changed in place', v.chat.info.permissionMode === 'plan' && !v.items.some((i) => i.kind === 'note' && /did not accept/.test(i.text)), `Claude Code reports: ${v.chat.info.permissionMode}`);
   await chat.action(d, 'stop');
+  check('text arrived as it was written in at least one turn (streaming)', sawPartial);
   check('nothing is left running', chat.running() === 0 && host.running() === 0);
 } catch (e) {
   check('the check ran to its end', false, e?.stack ?? String(e));

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, type KnowledgeFound, type KnowledgeKind, type KnowledgeStatus } from '../api';
-import { useNow, usePoll } from '../hooks';
+import { useRealNow, usePoll } from '../hooks';
 import { Tabs, age } from '../live';
 
 const KINDS = [['all', 'Everything'], ['record', 'Program records'], ['runbook', 'Runbooks'], ['registry', 'Code registries'], ['doc', 'Documents']] as const;
@@ -19,7 +19,7 @@ function Snippet({ text }: { text: string }): JSX.Element {
 }
 
 function Status({ s, onBuilt }: { s: KnowledgeStatus; onBuilt: () => void }): JSX.Element {
-  const now = useNow(5000);
+  const now = useRealNow(5000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rebuild = (): void => { setBusy(true); setError(null); api.knowledgeRebuild().then(onBuilt, (e: unknown) => { setError(e instanceof Error ? e.message : 'failed'); }).finally(() => { setBusy(false); }); };

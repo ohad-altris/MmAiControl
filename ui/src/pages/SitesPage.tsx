@@ -48,6 +48,7 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
             <dt>Engine</dt><dd><V stamp={d.engineStamp} now={now}>{d.engine}</V>{d.processes.length ? <span className="note"> · {d.processes.join(', ')}</span> : null}</dd>
             <dt>Session</dt><dd>{d.session ?? 'none found'}</dd>
             <dt>Clock</dt><dd><V stamp={d.clockStamp} now={now}>{d.clock ?? 'no status file'}</V></dd>
+            <dt title="How late the relay of New York books runs into this engine. A time in milliseconds, read with the engine's metrics.">Relay</dt><dd>{d.relayStamp.at === null ? <span className="pill off">not read</span> : <V stamp={d.relayStamp} now={now}>{d.relay === null ? 'this engine reports none' : `${d.relay.srcP99Ms} ms late (p99) · ${d.relay.transportP99Ms ?? '?'} ms on the wire · ${d.relay.fed} books${d.relay.clockLocked === false ? ' · clock not locked' : ''}`}</V>}</dd>
             <dt>Built</dt><dd>{d.builtAt ?? '—'}</dd>
             <dt>Gateway</dt><dd><V stamp={d.gatewayStamp} now={now}>{d.gateway ?? '—'}</V></dd>
             <dt>Engine flags</dt><dd><V stamp={d.engineStateStamp} now={now}>
@@ -93,7 +94,8 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
               <td className="num mono">{t.intervalMs / 1000} s{t.intervalMs > t.baseMs ? <span className="note"> (set {t.baseMs / 1000} s)</span> : null}</td>
               <td className="num mono">{t.lastMs === null ? '—' : `${t.lastMs} ms`}</td><td className="note">{t.lastAt === null ? 'not yet' : `${time(t.lastAt)} · ${age(t.lastAt, now)}`}</td><td className="num mono">{t.runs}</td><td className="num mono">{t.failures}</td>
             </tr>
-          ))}</tbody>
+          ))}
+          {d.replay ? <tr><td colSpan={8} className="note">The list of reads is about now and is not kept for a moment in the past. Return to now with the scrubber to see it.</td></tr> : null}</tbody>
         </table></div>
       </section>
     </>

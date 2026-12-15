@@ -16,7 +16,7 @@ export function getToken(): string | null {
 
 function setToken(t: string | null): void {
   token = t;
-  if (t) sessionStorage.setItem(KEY, t); else sessionStorage.removeItem(KEY);
+  if (t) sessionStorage.setItem(KEY, t); else { sessionStorage.removeItem(KEY); sessionStorage.removeItem('mmctl.askDraft'); sessionStorage.removeItem('mmctl.devDraft'); }
 }
 
 export class ApiError extends Error {
@@ -43,6 +43,79 @@ async function call<T>(path: string, body?: unknown, signal?: AbortSignal): Prom
   return json as T;
 }
 
+// ---- the time scrubber: the moment every estate page shows. Null is now. Kept for this tab only, never sent anywhere but the Core.
+let replayAt: number | null = null;
+const replayListeners = new Set<() => void>();
+export function getReplay(): number | null { return replayAt; }
+export function setReplay(at: number | null): void {
+  const next = at === null ? null : Math.round(at);
+  if (next === replayAt) return;
+  replayAt = next;
+  for (const fn of replayListeners) fn();
+}
+export function onReplay(fn: () => void): () => void {
+  replayListeners.add(fn);
+  return () => { replayListeners.delete(fn); };
+}
+/** A view of the estate: as it is now, or as it was at the moment the scrubber shows. */
+function view<T>(path: string): Promise<T> {
+  return call<T>(replayAt === null ? path : `${path}${path.includes('?') ? '&' : '?'}at=${replayAt}`);
+}
+/** On a view that shows a moment: which moment, whether the application was looking then, and when it last looked before it. */
+export interface ReplayNote { at: number; covered: boolean; lookedAt: number | null; keptAt?: number | null }
+export interface Display { motion: boolean; fps: number; density: 'low' | 'normal' | 'high' }
+export interface Pulse { id: string; site: SiteId; seat: string | null; side: string; qty: number; venue: string | null; ts: number }
+export interface SeatCard { name: string; state: 'both' | 'one' | 'held' | 'off'; size: number }
+export interface History { now: number; from: number; every: number; source: string; runs: { from: number; to: number }[] }
+export interface Heat {
+  site: SiteId; now: number; from: number; to: number; stepMs: number; columns: number[]; read: boolean[]; leftOut: number; replay?: ReplayNote;
+  rows: { id: number; symbol: string; seat: string | null; max: number; sizes: (number | null)[] }[];
+}
+
+// ---- the Watcher (iteration 6): fixed rules over what the Core read, incidents, a first diagnosis by the one-shot answer
+export type Severity = 'critical' | 'high' | 'medium' | 'low';
+export interface Diagnosis {
+  state: 'asked' | 'done' | 'failed' | 'waiting' | 'not asked'; by: string; at: number; doneAt: number | null;
+  answer: string | null; warnings: string[]; cards: { id: string; title: string }[]; error: string | null; model: string | null; account: string | null;
+}
+export interface Incident {
+  id: number; rule: string; ruleName: string; subject: string; site: SiteId | null; seat: string | null; severity: Severity; title: string;
+  opened: number; closed: number | null; closedBy: string | null; acked: number | null; ackedBy: string | null; lastSeen: number;
+  /** Not judged since: the reading it rests on is old, or collection is paused. */
+  unknownSince: number | null;
+  evidence: string[]; wordsAt: number; notes: number; diagnosis: Diagnosis | null;
+}
+interface WatchState { now: number; watching: boolean; lastTick: number | null; blind: string | null; source: string;
+  /** Findings of the last round that could not be told: the reading they rest on was not made or is old. */
+  notJudged: number }
+export interface Incidents extends WatchState { rows: Incident[]; more: boolean; replay?: { at: number; covered: boolean } }
+export interface IncidentItem extends Incident { now: number; noteList: { id: number; ts: number; by: string; text: string }[]; when: string | null; notSeen: string; canDiagnose: boolean; replay?: { at: number } }
+export interface IncidentSummary extends WatchState { open: number; unacked: number; bySeverity: Record<Severity, number>; worst: Severity | null; top: Incident[] }
+export interface IncidentMarks { now: number; rows: { id: number; opened: number; closed: number | null; severity: Severity; title: string }[] }
+export interface WatchRule {
+  /** Subjects the last round found the condition clear for. */
+  clear?: number;
+  id: string; name: string; when: string; severity: Severity; holdS: number; needsLogin: boolean; notSeen: string; on: boolean;
+  limit: { name: string; unit: string; dflt: number; min: number; max: number; value: number } | null; firing: number; notJudged: number;
+}
+export interface WatchRules extends WatchState {
+  rules: WatchRule[]; notWatched: { name: string; why: string }[]; clearS: number;
+  diagnosis: { auto: boolean; severities: Severity[]; available: boolean; perHour: number };
+}
+// ---- the Development page: the two clones as their files say, the builds the boxes report, the records
+export interface RepoState {
+  name: string; present: boolean; problem: string | null; branch: string | null; head: string | null; master: string | null; headAtMaster: boolean | null; fetchedAt: number | null;
+  branches: { name: string; sha: string; atMaster: boolean }[]; branchesLeftOut: number;
+}
+export interface Development {
+  now: number; repos: RepoState[];
+  builds: { now: number; source: string; paused: boolean; master: { sha: string; asOf: number } | null;
+    sites: { site: SiteId; verdict: string; services: { service: string; label: string; sha: string | null; dirty: boolean | null; builtAt: string | null; stamp: Stamp; error: string | null }[] }[] };
+  migrations: { present: boolean; count: number; newest: { n: number; name: string }[]; highest: number | null };
+  records: { id: number; source: string; path: string; title: string; lines: number; mtime: number }[];
+  index: KnowledgeStatus; notRead: { what: string; why: string }[];
+}
+
 export interface Me { user: string; mode: string; idleLeftMs: number }
 export type SiteId = 'aur' | 'ny51' | 'ny5';
 /** When a value was read, and whether that is longer ago than its rate allows. */
@@ -57,6 +130,8 @@ export interface SeatView {
   blackout: { enabled: boolean | null; locked: boolean | null; lockedUntil: number | null; by: string | null; at: number | null } | null; blackoutStamp: Stamp;
   guardian: { present: boolean | null; sessions: { state: string | null; killOnly: boolean; fresh: boolean | null; presence: string | null; heartbeatAgeMs: number | null; quoteStopFired: boolean; controller: string | null }[] } | null; guardianStamp: Stamp;
   hedgeAuto: boolean | null; book: (Pnl & { open: number }) | null; bookStamp: Stamp; bookError: string | null; reasons: string[];
+  /** One entry per instrument the seat rests orders on and, with the login, per card that rests nothing. Null when the orders were not read just now. */
+  cards: SeatCard[] | null; cardsRead: boolean; cardsLeftOut: number;
 }
 /** The state of this application's read-only login at a site. Never a password or a token. */
 export interface LoginView { user: string; state: 'no password' | 'not tried' | 'logged in' | 'refused' | 'waiting' | 'failed'; detail: string; since: number | null; until: number | null; meridian: boolean; database: 'no password' | 'not tried' | 'reading' | 'refused' | 'failing'; problem: string | null }
@@ -129,16 +204,19 @@ export interface SiteView {
   flags: { trader: boolean | null; quoter: boolean | null; submitReady: boolean | null; coverHaltInstruments: number | null } | null; staleFeeds: number | null;
   windows: number | null; windowsStamp: Stamp; deadman: { enabled: boolean | null; armed: boolean | null; disableAll?: boolean | null } | null; deadmanStamp: Stamp; unhedged: number | null; seats: SeatView[];
   collectors: { total: number; ok: number; slow: number; failing: number; backedOff: number; stopped: number; waiting: number; notAsked: number }; login: LoginView;
+  /** How late the relay of New York books runs into this site's engine, in milliseconds. Null where the engine reports none. */
+  relay: { srcP99Ms: number; transportP99Ms: number | null; clockLocked: boolean | null; fed: number } | null; relayStamp: Stamp; venues: string[];
 }
 export interface Master { sha: string; asOf: number }
 export interface Estate {
   source: 'off' | 'replay' | 'live'; paused: boolean; pausedBy: string | null; pausedAt: number | null; startedAt: number | null; now: number; fault: string | null; pauseSaved: boolean; sites: SiteView[];
   lastMinute: Record<SiteId, { sent: number; failed: number; refused: number }>; master: Master | null;
+  pulses: Pulse[]; display: Display; replay?: ReplayNote;
 }
 export interface Point { ts: number; value: number }
 export interface TaskView { id: string; tier: string; what: string; state: string; intervalMs: number; baseMs: number; lastAt: number | null; lastMs: number | null; lastResult: string | null; runs: number; failures: number }
 export interface SiteDetail extends SiteView {
-  now: number; master: Master | null;
+  now: number; master: Master | null; replay?: ReplayNote;
   services: (Health & { checks: Record<string, string>; build: { sha: string | null; dirty: boolean | null; builtAt: string | null } | null; latency: Point[] })[];
   processes: string[];
   engineState: { gatewayOpen: boolean | null; traderEnabled: boolean | null; quoterEnabled: boolean | null; submitReady: boolean | null; coverHaltInstruments: number | null; tpsHeld: number | null; resting: number; restingQty: number; staleFeeds: number; worstTickAgeS: number | null } | null;
@@ -169,6 +247,7 @@ export interface Settings {
   source: string; paused: boolean; pausedBy: string | null; rates: { tier: string; ms: number; min: number; max: number; dflt: number }[]; nonDisplay: { site: SiteId; ids: number[] }[];
   fault: string | null; pauseSaved: boolean;
   store: { bytes: number; capBytes: number; rows: Record<string, number>; oldestMs: number | null; faults: number; lastFault: string | null }; sites: { site: SiteId; link: Link; reads: number; login: LoginView }[];
+  display: Display; history: { every: number; keptMs: number };
 }
 export interface UsageWindow { usedPct: number | null; resetsAt: number | null; passed: boolean }
 export interface Account {
@@ -184,7 +263,7 @@ export interface Sessions { sessions: SessionRec[]; cap: number; running: number
 
 export interface AskCard {
   id: string; tool: string; site: SiteId | null; query: string | null; title: string; at: number | null; stale: boolean; lines: string[];
-  page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge'; doc: { id: number; from: number; path: string } | null; cut: boolean;
+  page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge' | 'incidents'; doc: { id: number; from: number; path: string } | null; cut: boolean;
 }
 export interface AskCall { at: number; round: number; by: 'core' | 'ai'; tool: string; site: string | null; query: string | null; ok: boolean; card: string | null; note: string; ms: number }
 export interface AskAction { title: string; steps: string[]; why: string; cautions: string[] }
@@ -227,21 +306,40 @@ export const api = {
     try { await call('/api/logout', {}); } finally { setToken(null); }
   },
   activity: () => call('/api/activity', {}),
-  estate: () => call<Estate>('/api/estate'),
+  /** The estate at the moment the scrubber shows. */
+  estate: () => view<Estate>('/api/estate'),
+  /** The estate now, whatever the scrubber shows: the top bar and the pause button are about now. */
+  estateNow: () => call<Estate>('/api/estate'),
+  history: () => call<History>('/api/live/history'),
+  heat: (site: string, minutes: number) => view<Heat>(`/api/live/heat?site=${encodeURIComponent(site)}&minutes=${minutes}`),
+  setDisplay: (display: Display) => call<Settings>('/api/settings/display', { display }),
   setPaused: (paused: boolean) => call<Estate>('/api/collection', { paused }),
-  site: (site: string) => call<SiteDetail>(`/api/live/site?site=${encodeURIComponent(site)}`),
-  seats: () => call<Seats>('/api/live/seats'),
-  positions: (site: string, book: string) => call<Positions>(`/api/live/positions?site=${encodeURIComponent(site)}&book=${encodeURIComponent(book)}`),
-  pnl: () => call<PnlView>('/api/live/pnl'),
-  fills: (q: Record<string, string>) => call<Fills>(`/api/live/fills?${new URLSearchParams(q).toString()}`),
-  books: (site: string) => call<Books>(`/api/live/books?site=${encodeURIComponent(site)}`),
-  hunters: (site: string) => call<Hunters>(`/api/live/hunters?site=${encodeURIComponent(site)}`),
-  rolls: (site: string) => call<Rolls>(`/api/live/rolls?site=${encodeURIComponent(site)}`),
-  volbot: (site: string) => call<VolBot>(`/api/live/volbot?site=${encodeURIComponent(site)}`),
-  reference: (site: string) => call<Reference>(`/api/live/reference?site=${encodeURIComponent(site)}`),
-  timeline: (q: Record<string, string>) => call<Timeline>(`/api/live/timeline?${new URLSearchParams(q).toString()}`),
+  site: (site: string) => view<SiteDetail>(`/api/live/site?site=${encodeURIComponent(site)}`),
+  seats: () => view<Seats>('/api/live/seats'),
+  positions: (site: string, book: string) => view<Positions>(`/api/live/positions?site=${encodeURIComponent(site)}&book=${encodeURIComponent(book)}`),
+  pnl: () => view<PnlView>('/api/live/pnl'),
+  fills: (q: Record<string, string>) => view<Fills>(`/api/live/fills?${new URLSearchParams(q).toString()}`),
+  books: (site: string) => view<Books>(`/api/live/books?site=${encodeURIComponent(site)}`),
+  hunters: (site: string) => view<Hunters>(`/api/live/hunters?site=${encodeURIComponent(site)}`),
+  rolls: (site: string) => view<Rolls>(`/api/live/rolls?site=${encodeURIComponent(site)}`),
+  volbot: (site: string) => view<VolBot>(`/api/live/volbot?site=${encodeURIComponent(site)}`),
+  reference: (site: string) => view<Reference>(`/api/live/reference?site=${encodeURIComponent(site)}`),
+  timeline: (q: Record<string, string>) => view<Timeline>(`/api/live/timeline?${new URLSearchParams(q).toString()}`),
   logins: () => call<Logins>('/api/live/logins'),
-  access: (q: Record<string, string>) => call<Access>(`/api/access?${new URLSearchParams(q).toString()}`),
+  access: (q: Record<string, string>) => view<Access>(`/api/access?${new URLSearchParams(q).toString()}`),
+  incidents: (q: Record<string, string>) => view<Incidents>(`/api/incidents?${new URLSearchParams(q).toString()}`),
+  incident: (id: number) => view<IncidentItem>(`/api/incidents/item?id=${id}`),
+  /** Always about now: the top bar, the rail and the marks on the scrubber. */
+  incidentSummary: () => call<IncidentSummary>('/api/incidents/summary'),
+  incidentMarks: () => call<IncidentMarks>('/api/incidents/marks'),
+  incidentAck: (id: number) => call<IncidentItem>('/api/incidents/ack', { id }),
+  incidentNote: (id: number, text: string) => call<IncidentItem>('/api/incidents/note', { id, text }),
+  incidentClose: (id: number) => call<IncidentItem>('/api/incidents/close', { id }),
+  incidentDiagnose: (id: number) => call<IncidentItem>('/api/incidents/diagnose', { id }),
+  watchRules: () => call<WatchRules>('/api/watch/rules'),
+  setWatchRule: (id: string, setting: { on: boolean; limit?: number | null }) => call<WatchRules>('/api/watch/rule', { id, setting }),
+  setWatchDiagnosis: (diagnosis: { auto: boolean; severities: Severity[] }) => call<WatchRules>('/api/watch/diagnosis', { diagnosis }),
+  development: () => call<Development>('/api/development'),
   settings: () => call<Settings>('/api/settings'),
   setRates: (rates: Record<string, number>) => call<Settings>('/api/settings/rates', { rates }),
   accounts: () => call<Accounts>('/api/accounts'),

@@ -23,7 +23,7 @@ import { NON_DISPLAY_IDS, SITES, type Site } from '../sites.js';
 import { cleanLine, cleaner, hasFigure, isKind, namesCrudeWide, noPaths, WITHHELD_NON_DISPLAY, type Kind, type Knowledge } from '../store/knowledge.js';
 
 /** The whole menu. A reading that is not one of these is not made. */
-export const TOOLS = ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'collection', 'knowledge'] as const;
+export const TOOLS = ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'incidents', 'collection', 'knowledge'] as const;
 export type Tool = (typeof TOOLS)[number];
 export const SITE_TOOLS: readonly Tool[] = ['site', 'positions', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference'];
 
@@ -41,7 +41,7 @@ export interface Card {
   readonly stale: boolean;
   readonly lines: readonly string[];
   /** Where a person can see the same thing. */
-  readonly page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge';
+  readonly page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge' | 'incidents';
   readonly doc: { readonly id: number; readonly from: number; readonly path: string } | null;
   readonly cut: boolean;
 }
@@ -502,6 +502,24 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       for (const r of rows) lines.push(`  ${utc(r['ts'])} ${str(r['site'])} ${str(r['service'])} ${str(r['path'])}: ${str(r['decision'])}${r['code'] ? ` (${str(r['code'])})` : ''}${r['status'] !== null && r['status'] !== undefined ? `, status ${num(r['status'])}` : ''}${r['error'] ? `, ${str(r['error'])}` : ''}`);
       return [{ title: 'Access log: problems', stamp: { at: typeof v['now'] === 'number' ? v['now'] : null, stale: false }, lines, page: 'access' }];
     }
+    case 'incidents': {
+      // What the Watcher's fixed rules found, from the local database. An incident whose reading is old says so itself.
+      const v = live.incidents();
+      const open = arr(v['open']); const closed = arr(v['closed']);
+      const blind = v['source'] === 'off' || v['paused'] === true;
+      const lines = [`incidents the Watcher's fixed rules opened: ${open.length} open now, ${closed.length} closed in the last 24 hours${blind ? '. The Watcher is NOT judging now (nothing is read): an open incident was open when it was last checked' : ''}`];
+      let oldest: number | null = typeof v['now'] === 'number' ? v['now'] : null;
+      let unchecked = false;
+      for (const r of open) {
+        const since = typeof r['unknownSince'] === 'number' ? r['unknownSince'] : null;
+        if (since !== null) { unchecked = true; if (oldest === null || since < oldest) oldest = since; }
+        lines.push(`  OPEN [${str(r['severity'])}] ${str(r['title'])} (rule ${str(r['rule'])}; opened ${utc(r['opened'])}${r['acked'] ? '; acknowledged by a person' : ''}${since !== null ? `; NOT CHECKED since ${utc(since)}, its reading is old` : ''})`);
+        for (const e of (Array.isArray(r['evidence']) ? r['evidence'] as unknown[] : []).slice(0, 6)) if (typeof e === 'string') lines.push(`      read: ${e}`);
+      }
+      for (const r of closed) lines.push(`  closed [${str(r['severity'])}] ${str(r['title'])} (rule ${str(r['rule'])}; opened ${utc(r['opened'])}, closed ${utc(r['closed'])} by ${str(r['closedBy'])})`);
+      if (open.length + closed.length === 0) lines.push(blind ? '  none is kept; this says nothing about the estate while nothing is read' : '  none');
+      return [{ title: 'Incidents: open now and closed in the last day', stamp: { at: oldest, stale: blind || unchecked }, lines, page: 'incidents' }];
+    }
     case 'knowledge': {
       const q = typeof req.query === 'string' ? req.query.slice(0, 300) : '';
       // A passage that holds one word of a long question is noise, and everything on a card is sent to
@@ -550,6 +568,7 @@ const WORDS: readonly [Tool, RegExp][] = [
   // The application's own login, not an operator's: only words that can mean nothing else.
   ['login', /\b(read-?only (log-?in|role|user)|control\.center|ai_read|estate log-?in|(application|control cent\w+)(['’]s)? log-?in)\b/i],
   ['problems', /\b(refus\w*|errors?|fail\w*|access log|problems?|collector|readings?|slow|timeouts?|unreachable)\b/i],
+  ['incidents', /\b(incidents?|watcher|alarms?|alerts?|anything wrong|what is wrong|what went wrong)\b/i],
   ['collection', /\b(paus\w*|collection|collecting|rates?|polling)\b/i],
 ];
 
@@ -585,6 +604,7 @@ export const READINGS: Readonly<Record<Tool, string>> = {
   timeline: 'The last 24 hours of events from every site, newest first: operator messages, executed hunts, configuration versions.',
   login: 'Whether this application\'s read-only login and database role work at each site.',
   problems: 'This application\'s own failed or refused reads of the estate, from its access log.',
+  incidents: 'The incidents the Watcher\'s fixed rules opened: those open now with what was read, and those closed in the last day.',
   collection: 'Whether collection is running or paused, since when, and how often each thing is read.',
   knowledge: 'Search the desk\'s records, runbooks, code registries and documents (give query: a few words; kind is optional).',
 };
@@ -653,6 +673,7 @@ export function buildPrompt(input: { question: string; cards: readonly Card[]; n
     '{"tool":"rolls","site":"…"}  roll pairs, checks, roll hunter and hedge', '{"tool":"volbot","site":"…"}  VolBot, auto-centre, quoting obligation',
     '{"tool":"reference","site":"…"}  quoter configurations, carry, MA-INT, TRADER, blackout and its calendar', '{"tool":"timeline"}  the last 24 hours of events from every site',
     '{"tool":"login"}  whether the read-only login works at each site', '{"tool":"problems"}  the application\'s own failed or refused reads',
+    '{"tool":"incidents"}  the incidents the Watcher opened: open now, and closed in the last day',
     '{"tool":"collection"}  whether collection is paused, and its rates',
     '{"tool":"knowledge","query":"a few words","kind":"record|runbook|registry|doc (optional)"}  the desk\'s records, runbooks and code registries',
   ];

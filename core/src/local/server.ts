@@ -20,6 +20,8 @@ import { AskError, type AskEngine } from '../ask/engine.js';
 import type { ChatHost } from './chat.js';
 import { estateTools } from './mcp.js';
 import { ViewError, type LiveEstate } from '../collect/live.js';
+import type { Watcher } from '../watch/watcher.js';
+import { migrations, repoState } from './repos.js';
 import { isKind, type Knowledge } from '../store/knowledge.js';
 import { SessionError, type SessionHost, type SessionRecord } from './sessions.js';
 import { WsConnection, handshakeResponse, validKey } from './ws.js';
@@ -53,6 +55,10 @@ export interface AppDeps {
   readonly ask: AskEngine;
   /** The index of records, runbooks and registries on this PC. */
   readonly knowledge: Knowledge;
+  /** The rules, the incidents and the first diagnosis. It detects and tells; it acts on nothing. */
+  readonly watcher: Watcher;
+  /** Where the two clones are on this PC, for the Development page. Their files are read; no program is run. */
+  readonly clones: Readonly<Record<'MarketMaking' | 'MmAiControl', string>>;
   /** The built interface (ui/dist). */
   readonly uiDir: string;
   readonly version: string;
@@ -65,6 +71,10 @@ class HttpError extends Error {
 function publicRecord(r: SessionRecord): Record<string, unknown> {
   return { id: r.id, kind: r.kind, repo: r.repo, title: r.title, account: r.account, accounts: r.accounts, createdAt: r.createdAt, lastActiveAt: r.lastActiveAt, state: r.state, exitCode: r.exitCode, remote: r.remote === true };
 }
+
+/** The views that can be asked for as they were at a moment. */
+const REPLAYED: ReadonlySet<string> = new Set(['/api/estate', '/api/live/site', '/api/live/seats', '/api/live/positions', '/api/live/pnl', '/api/live/fills', '/api/live/books', '/api/live/hunters',
+  '/api/live/rolls', '/api/live/volbot', '/api/live/reference', '/api/live/timeline', '/api/access', '/api/live/heat', '/api/incidents', '/api/incidents/item']);
 
 export class App {
   readonly server: Server;
@@ -230,30 +240,56 @@ export class App {
     const { session } = this.session(req);
     const live = this.d.live;
     const number = (v: string | undefined): number | undefined => { if (v === undefined) return undefined; if (!/^\d{1,16}$/.test(v)) throw new HttpError(400, 'bad query'); return Number(v); };
+    // A view of the estate can be asked for as it was at a moment (`at`, the time scrubber). It is then made from
+    // what was written down, never from the model of now. Only these routes take it; any other refuses it as a bad query.
+    let at: number | undefined;
+    if (REPLAYED.has(path) && q.has('at')) {
+      const all = q.getAll('at');
+      if (all.length !== 1) throw new HttpError(400, 'bad query');
+      at = number(all[0]);
+      q = new URLSearchParams([...q].filter(([k]) => k !== 'at'));
+    }
     switch (path) {
-      case '/api/live/site': return live.siteDetail(this.query(q, ['site'])['site']);
-      case '/api/live/positions': { const p = this.query(q, ['site', 'book']); return live.positions(p['site'], p['book'] ?? 'physical'); }
+      case '/api/live/site': { const p = this.query(q, ['site']); return at === undefined ? live.siteDetail(p['site']) : live.replay('site', p, at); }
+      case '/api/live/positions': { const p = this.query(q, ['site', 'book']); return at === undefined ? live.positions(p['site'], p['book'] ?? 'physical') : live.replay('positions', p, at); }
+      case '/api/live/history': this.query(q, []); return live.history();
+      case '/api/live/heat': { const p = this.query(q, ['site', 'minutes']); return live.heat(p['site'], at, number(p['minutes'])); }
       case '/api/live/fills': {
         const p = this.query(q, ['site', 'seat', 'strategy', 'before', 'beforeId', 'limit']);
         const before = number(p['before']); const limit = number(p['limit']);
-        return live.fills({ ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['seat'] !== undefined ? { seat: p['seat'] } : {}), ...(p['strategy'] !== undefined ? { strategy: p['strategy'] } : {}), ...(before !== undefined ? { beforeTs: before } : {}), ...(p['beforeId'] !== undefined ? { beforeId: p['beforeId'] } : {}), ...(limit !== undefined ? { limit } : {}) });
+        const f = { ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['seat'] !== undefined ? { seat: p['seat'] } : {}), ...(p['strategy'] !== undefined ? { strategy: p['strategy'] } : {}), ...(before !== undefined ? { beforeTs: before } : {}), ...(p['beforeId'] !== undefined ? { beforeId: p['beforeId'] } : {}), ...(limit !== undefined ? { limit } : {}) };
+        return at === undefined ? live.fills(f) : live.replay('fills', f, at);
       }
-      case '/api/live/books': return live.books(this.query(q, ['site'])['site']);
-      case '/api/live/hunters': return live.hunters(this.query(q, ['site'])['site']);
-      case '/api/live/rolls': return live.rolls(this.query(q, ['site'])['site']);
-      case '/api/live/volbot': return live.volbot(this.query(q, ['site'])['site']);
-      case '/api/live/reference': return live.reference(this.query(q, ['site'])['site']);
+      case '/api/live/books': { const p = this.query(q, ['site']); return at === undefined ? live.books(p['site']) : live.replay('books', p, at); }
+      case '/api/live/hunters': { const p = this.query(q, ['site']); return at === undefined ? live.hunters(p['site']) : live.replay('hunters', p, at); }
+      case '/api/live/rolls': { const p = this.query(q, ['site']); return at === undefined ? live.rolls(p['site']) : live.replay('rolls', p, at); }
+      case '/api/live/volbot': { const p = this.query(q, ['site']); return at === undefined ? live.volbot(p['site']) : live.replay('volbot', p, at); }
+      case '/api/live/reference': { const p = this.query(q, ['site']); return at === undefined ? live.reference(p['site']) : live.replay('reference', p, at); }
       case '/api/live/timeline': {
         const p = this.query(q, ['site', 'kind', 'seat', 'severity', 'before', 'beforeId', 'beforeSite', 'beforeKind', 'limit', 'hours']);
         const before = number(p['before']); const limit = number(p['limit']); const hours = number(p['hours']);
-        return live.timeline({ ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['kind'] !== undefined ? { kind: p['kind'] } : {}), ...(p['seat'] !== undefined ? { seat: p['seat'] } : {}), ...(p['severity'] !== undefined ? { severity: p['severity'] } : {}), ...(before !== undefined ? { beforeTs: before } : {}), ...(p['beforeId'] !== undefined ? { beforeId: p['beforeId'] } : {}), ...(p['beforeSite'] !== undefined ? { beforeSite: p['beforeSite'] } : {}), ...(p['beforeKind'] !== undefined ? { beforeKind: p['beforeKind'] } : {}), ...(limit !== undefined ? { limit } : {}), ...(hours !== undefined ? { hours } : {}) });
+        const f = { ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['kind'] !== undefined ? { kind: p['kind'] } : {}), ...(p['seat'] !== undefined ? { seat: p['seat'] } : {}), ...(p['severity'] !== undefined ? { severity: p['severity'] } : {}), ...(before !== undefined ? { beforeTs: before } : {}), ...(p['beforeId'] !== undefined ? { beforeId: p['beforeId'] } : {}), ...(p['beforeSite'] !== undefined ? { beforeSite: p['beforeSite'] } : {}), ...(p['beforeKind'] !== undefined ? { beforeKind: p['beforeKind'] } : {}), ...(limit !== undefined ? { limit } : {}), ...(hours !== undefined ? { hours } : {}) };
+        return at === undefined ? live.timeline(f) : live.replay('timeline', f, at);
       }
       case '/api/access': {
         const p = this.query(q, ['site', 'kind', 'before', 'limit']);
         const kind = p['kind'];
         if (kind !== undefined && kind !== 'all' && kind !== 'sent' && kind !== 'refused' && kind !== 'problem') throw new HttpError(400, 'bad query');
         const before = number(p['before']); const limit = number(p['limit']);
-        return live.access({ ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(kind !== undefined ? { kind } : {}), ...(before !== undefined ? { beforeId: before } : {}), ...(limit !== undefined ? { limit } : {}) });
+        const f: Parameters<LiveEstate['access']>[0] = { ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(kind !== undefined ? { kind } : {}), ...(before !== undefined ? { beforeId: before } : {}), ...(limit !== undefined ? { limit } : {}) };
+        return at === undefined ? live.access(f) : live.replay('access', { ...f }, at);
+      }
+      case '/api/incidents': {
+        const p = this.query(q, ['open', 'site', 'rule', 'severity', 'limit', 'before']);
+        if (p['open'] !== undefined && p['open'] !== 'true' && p['open'] !== 'false') throw new HttpError(400, 'bad query');
+        const limit = number(p['limit']); const before = number(p['before']);
+        return this.d.watcher.list({ ...(p['open'] !== undefined ? { open: p['open'] === 'true' } : {}), ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['rule'] !== undefined ? { rule: p['rule'] } : {}),
+          ...(p['severity'] !== undefined ? { severity: p['severity'] } : {}), ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { beforeId: before } : {}) }, at === undefined ? undefined : live.momentOf(at));
+      }
+      case '/api/incidents/item': {
+        const id = number(this.query(q, ['id'])['id']);
+        if (id === undefined) throw new HttpError(400, 'bad query');
+        return this.d.watcher.item(id, at === undefined ? undefined : live.momentOf(at));
       }
       case '/api/ask/item': {
         const id = this.query(q, ['id'])['id'];
@@ -291,17 +327,43 @@ export class App {
     }
     switch (path) {
       case '/api/me': return { user: session.user, mode: session.mode, idleLeftMs: this.d.sessions.idleLeftMs(session) };
-      case '/api/estate': return live.overview();
-      case '/api/live/seats': return live.seats();
-      case '/api/live/pnl': return live.pnl();
+      case '/api/estate': this.query(q, []); return at === undefined ? live.overview() : live.replay('overview', {}, at);
+      case '/api/live/seats': this.query(q, []); return at === undefined ? live.seats() : live.replay('seats', {}, at);
+      case '/api/live/pnl': this.query(q, []); return at === undefined ? live.pnl() : live.replay('pnl', {}, at);
       case '/api/live/logins': return live.logins();
       case '/api/settings': return live.settings();
+      case '/api/incidents/summary': return this.d.watcher.summary();
+      case '/api/incidents/marks': return this.d.watcher.marks(Date.now() - 7 * 86_400_000);
+      case '/api/watch/rules': return this.d.watcher.rulesView();
+      case '/api/development': return this.development();
       case '/api/accounts': return this.accountsView();
       case '/api/sessions': return this.sessionsView();
       case '/api/ask': return this.d.ask.list();
       case '/api/chats': return this.d.chat.list();
       default: throw new HttpError(404, 'no such route');
     }
+  }
+
+  /**
+   * The state of the code, as far as this PC can say it without running a program or leaving the PC: the two clones
+   * from their own files, the build each box reports, the migrations in the clone, the program records in the index.
+   * What it cannot read (pull requests, a site's migration ledger, a gate report) is named as not read, with the reason.
+   */
+  private development(): unknown {
+    const mm = this.d.clones.MarketMaking;
+    return {
+      now: Date.now(),
+      repos: [repoState('MarketMaking', mm), repoState('MmAiControl', this.d.clones.MmAiControl)],
+      builds: this.d.live.builds(),
+      migrations: migrations(mm),
+      records: (() => { try { return this.d.knowledge.records(600); } catch { return []; } })().map((r) => ({ id: r.id, source: r.source, path: r.path, title: r.title, lines: r.lines, mtime: r.mtime })),
+      index: this.d.knowledge.status(),
+      notRead: [
+        { what: 'Pull requests and their checks', why: 'They are on GitHub. This application reaches this PC and the lanes to the boxes and nothing else, and this seat has no GitHub login. The branches origin had at the last fetch are listed instead.' },
+        { what: 'Pending migrations per site', why: 'The applied migrations are in each box\'s database table trading.schema_migrations, which the read role ai_read may not read. Reading it needs a grant in MarketMaking and a named read here; until then only the migrations in the clone are listed.' },
+        { what: 'Last gate report', why: 'The gates run on the launching seat and leave no report this application reads.' },
+      ],
+    };
   }
 
   private accountsView(): unknown {
@@ -341,6 +403,14 @@ export class App {
         return this.d.live.overview();
       }
       case '/api/settings/rates': { this.d.live.setRates(b['rates']); return this.d.live.settings(); }
+      case '/api/settings/display': { this.d.live.setDisplay(b['display']); return this.d.live.settings(); }
+      // An incident is acknowledged, noted or closed by a person: these write to the local database and to nothing else.
+      case '/api/incidents/ack': return this.d.watcher.ack(b['id'], this.d.sessions.get(token)?.user ?? 'someone');
+      case '/api/incidents/note': return this.d.watcher.note(b['id'], b['text'], this.d.sessions.get(token)?.user ?? 'someone');
+      case '/api/incidents/close': return this.d.watcher.close(b['id'], this.d.sessions.get(token)?.user ?? 'someone');
+      case '/api/incidents/diagnose': return this.d.watcher.diagnose(b['id'], this.d.sessions.get(token)?.user ?? 'someone');
+      case '/api/watch/rule': return this.d.watcher.setRule(b['id'], b['setting']);
+      case '/api/watch/diagnosis': return this.d.watcher.setDiagnosis(b['diagnosis']);
       case '/api/accounts/label': {
         if (!isAccountId(b['id']) || typeof b['label'] !== 'string') throw new HttpError(400, 'give id and label');
         try { this.d.accounts.setLabel(b['id'], b['label']); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'bad label'); }

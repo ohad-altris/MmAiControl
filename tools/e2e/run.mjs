@@ -22,10 +22,12 @@ const shots = join(ROOT, 'var', 'e2e');
 mkdirSync(shots, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), 'mmctl-e2e-'));
 const steps = [];
+/** What the page showed when a step failed: set once the page exists. */
+let shotOnFail = null;
 const step = async (name, fn) => {
   const t = Date.now();
   try { await fn(); steps.push({ name, ok: true, ms: Date.now() - t }); console.log(`ok    ${name}`); }
-  catch (e) { steps.push({ name, ok: false, error: String(e?.message ?? e).split('\n')[0] }); console.log(`FAIL  ${name}\n      ${String(e?.message ?? e).split('\n').slice(0, 4).join('\n      ')}`); throw e; }
+  catch (e) { await shotOnFail?.().catch(() => undefined); steps.push({ name, ok: false, error: String(e?.message ?? e).split('\n')[0] }); console.log(`FAIL  ${name}\n      ${String(e?.message ?? e).split('\n').slice(0, 4).join('\n      ')}`); throw e; }
 };
 
 const { UserStore } = await import(join(ROOT, 'core', 'dist', 'src', 'local', 'auth.js'));
@@ -61,6 +63,7 @@ try {
   const page = await context.newPage();
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text().slice(0, 300)}`); });
   page.on('pageerror', (e) => { problems.push(`page error: ${e.message}`); });
+  shotOnFail = async () => { await page.screenshot({ path: join(shots, 'failed-step.png') }); console.log(`      page problems so far: ${problems.slice(-5).join(' | ')}`); };
   page.on('request', (r) => { if (!r.url().startsWith(BASE) && !r.url().startsWith(`ws://127.0.0.1:${PORT}`) && !r.url().startsWith('data:')) problems.push(`request left the PC: ${r.url()}`); });
   const typeLine = async (text) => { await page.locator('.xterm').click(); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
   const seen = (text, timeout = 15000) => page.waitForFunction((t) => document.querySelector('.xterm-rows')?.textContent?.replace(/ /g, ' ').includes(t), text, { timeout });
@@ -95,9 +98,15 @@ try {
     const inked = await canvas.evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
     if (inked < 5000) throw new Error(`the map is blank (${inked} drawn pixels)`);
     await page.locator('[data-site="aur"]').first().waitFor();
-    // The map is drawn only when something changed: a still page costs no frames.
-    const frames = await page.evaluate(() => new Promise((res) => { let n = 0; const orig = CanvasRenderingContext2D.prototype.clearRect; CanvasRenderingContext2D.prototype.clearRect = function (...a) { n++; return orig.apply(this, a); }; setTimeout(() => { CanvasRenderingContext2D.prototype.clearRect = orig; res(n); }, 3000); }));
-    if (frames > 90) throw new Error(`the map redrew ${frames} times in 3 s with nothing changing`);
+    // What is a state is drawn only when something changed; what moves is drawn at the set rate and no faster.
+    const frames = await page.evaluate(() => new Promise((res) => {
+      const n = { still: 0, moving: 0 }; const orig = CanvasRenderingContext2D.prototype.clearRect;
+      CanvasRenderingContext2D.prototype.clearRect = function (...a) { if (this.canvas.classList.contains('motion')) n.moving++; else n.still++; return orig.apply(this, a); };
+      setTimeout(() => { CanvasRenderingContext2D.prototype.clearRect = orig; res(n); }, 3000);
+    }));
+    if (frames.still > 8) throw new Error(`the states of the map were redrawn ${frames.still} times in 3 s with nothing changing`);
+    if (frames.moving > 96) throw new Error(`the moving layer drew ${frames.moving} frames in 3 s: more than 30 a second`);
+    if (frames.moving < 30) throw new Error(`the moving layer drew only ${frames.moving} frames in 3 s`);
     const box = await canvas.boundingBox();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height - 30); // the control PC
     await page.getByRole('heading', { name: 'Control center (this PC)' }).waitFor();
@@ -246,9 +255,339 @@ try {
     await page.goto(`${BASE}/#/estate`);
   });
 
-  await step('a page that is not built yet says in which iteration it arrives', async () => {
+  const authed = (path) => page.evaluate(async (p) => { const r = await fetch(p, { headers: { authorization: `Bearer ${sessionStorage.getItem('mmctl.token')}` } }); return { status: r.status, json: await r.json() }; }, path);
+  const scrubTo = async (t) => {
+    await page.locator('input[aria-label="Moment shown"]').evaluate((el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(v)); el.dispatchEvent(new Event('input', { bubbles: true })); }, t);
+  };
+
+  await step('the map moves at the set rate and says in words what moves: link traffic, the relay and its lag, cards, fills; movement can be turned off', async () => {
+    await page.goto(`${BASE}/#/estate`);
+    const map = page.locator('.map');
+    await map.waitFor();
+    if ((await map.getAttribute('data-motion')) !== 'on') throw new Error('movement is not on by default');
+    await page.waitForFunction(() => Number(document.querySelector('.map')?.getAttribute('data-fps')) > 0, null, { timeout: 8000 });
+    const fps = Number(await map.getAttribute('data-fps'));
+    if (fps < 24 || fps > 31) throw new Error(`the map moves at ${fps} frames a second, not about 30`);
+    const moved = await page.locator('canvas.motion').evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; });
+    if (moved < 20) throw new Error(`nothing is drawn on the moving layer (${moved} pixels)`);
+    const label = await page.locator('canvas[role="img"]').getAttribute('aria-label');
+    if (!/relay 14 ms late \(p99\) · 5 books/.test(label ?? '')) throw new Error(`the relay is not described: ${label}`);
+    if (!/AUR up, link up/.test(label ?? '')) throw new Error(`the links are not described: ${label}`);
+    // The relay is an object like the others: a click says what was read of it.
+    const o = (await authed('/api/estate')).json;
+    const aur = o.sites.find((x) => x.site === 'aur');
+    if (aur.relay?.srcP99Ms !== 14 || !Array.isArray(aur.seats[0].cards) || aur.seats.every((x) => x.cards.length === 0)) throw new Error('the estate view has no relay or no cards');
+    // A fill on the map is who, which side, how much, where and when: no price, and nothing else.
+    for (const x of o.pulses) for (const k of Object.keys(x)) if (!['id', 'site', 'seat', 'side', 'qty', 'venue', 'ts'].includes(k)) throw new Error(`a fill on the map carries ${k}`);
+    await page.locator('.legend', { hasText: 'frames a second' }).waitFor();
+    await page.screenshot({ path: join(shots, '02m-map-moving.png') });
+    // Off: nothing moves, nothing is drawn on the moving layer, and the words stay.
+    await page.locator('nav.rail a', { hasText: 'Settings' }).click();
+    await page.locator('[data-card="display"]').getByLabel('Show movement on the map').uncheck();
+    await page.locator('[data-card="display"]').getByText('Saved.').waitFor();
+    await page.locator('nav.rail a', { hasText: 'Estate' }).click();
+    await page.locator('.map[data-motion="off"]').waitFor();
+    const still = await page.evaluate(() => new Promise((res) => { let n = 0; const orig = CanvasRenderingContext2D.prototype.clearRect; CanvasRenderingContext2D.prototype.clearRect = function (...a) { if (this.canvas.classList.contains('motion')) n++; return orig.apply(this, a); }; setTimeout(() => { CanvasRenderingContext2D.prototype.clearRect = orig; res(n); }, 1500); }));
+    if (still > 1) throw new Error(`with movement off the moving layer still drew ${still} frames`);
+    await page.locator('.legend', { hasText: 'motion off' }).waitFor();
+    if (!/relay 14 ms late/.test(await page.locator('canvas[role="img"]').getAttribute('aria-label') ?? '')) throw new Error('with movement off the relay is no longer described');
+    const bad = await authed('/api/estate');
+    if (bad.json.display.motion !== false) throw new Error('the display setting was not kept by the Core');
+    await page.locator('nav.rail a', { hasText: 'Settings' }).click();
+    await page.locator('[data-card="display"]').getByLabel('Show movement on the map').check();
+    await page.locator('[data-card="display"]').getByLabel('Traffic density').selectOption('high');
+    await page.locator('nav.rail a', { hasText: 'Estate' }).click();
+    await page.locator('.map[data-motion="on"]').waitFor();
+  });
+
+  await step('a broken link is found at a glance: within one look the chip, the map and the card all say which link is down', async () => {
+    // The newcomer test of the plan, scripted: one link is broken on purpose (the answer of the Core is changed on its way to the page).
+    const breakLink = async (route) => {
+      const res = await route.fetch(); const j = await res.json();
+      const s = j.sites.find((x) => x.site === 'ny51');
+      s.verdict = 'link failed'; s.link = { phase: 'failed', detail: 'ssh: the forward to ny51 was refused', rttMs: null, retryInS: 5 };
+      await route.fulfill({ response: res, json: j });
+    };
+    const redOf = () => page.locator('canvas[role="img"]').evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 245 && d[i + 1] >= 70 && d[i + 1] <= 84 && d[i + 2] >= 83 && d[i + 2] <= 97 && d[i + 3] > 200) n++; return n; });
+    // The colour of NY51 is itself a red: what is counted is the exact colour of a fault, and how much of it the broken link adds.
+    await page.locator('nav.rail a', { hasText: 'Estate' }).click();
+    await page.locator('canvas[role="img"]').waitFor();
+    const redBefore = await redOf();
+    await page.route('**/api/estate', breakLink);
+    const t0 = Date.now();
+    await page.locator('.chip.ny51', { hasText: 'NY51 · link failed' }).waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => /NY51 link failed, link down/.test(document.querySelector('canvas[role="img"]')?.getAttribute('aria-label') ?? ''), null, { timeout: 10000 });
+    await page.locator('[data-site="ny51"]', { hasText: 'Not read: ssh: the forward to ny51 was refused' }).waitFor();
+    const took = Date.now() - t0;
+    if (took > 10000) throw new Error(`the broken link took ${took} ms to show`);
+    // On the map the broken link is a red broken line with a cross and the words "link down": red pixels where the link runs.
+    const red = await redOf();
+    if (red - redBefore < 40) throw new Error(`the broken link is not drawn in the colour of a fault (${redBefore} red pixels before, ${red} with it)`);
+    // Nothing travels on a link that is down.
+    const label = await page.locator('canvas[role="img"]').getAttribute('aria-label');
+    if (!/AUR up, link up/.test(label ?? '')) throw new Error(`the other link is no longer described as up: ${label}`);
+    await page.screenshot({ path: join(shots, '02n-broken-link.png') });
+    await page.unroute('**/api/estate');
+    await page.locator('.chip.ny51', { hasText: 'NY51 · up' }).waitFor({ timeout: 10000 });
+  });
+
+  await step('the time scrubber: a moment in the past is shown from what was written down, named as replay on every page, and "Back to now" returns', async () => {
+    const scrub = page.locator('.scrub');
+    if ((await scrub.getAttribute('data-replay')) !== 'now') throw new Error('the scrubber does not start at now');
+    // Something to see: collection is paused for long enough to be written down, then resumed.
+    await page.getByRole('button', { name: 'Pause all collection' }).click();
+    await page.locator('.chip.aur', { hasText: 'AUR · paused' }).waitFor();
+    // The slider moves in looks of ten seconds, so the moment asked for lands within five seconds of this one: well inside the pause.
+    await page.waitForTimeout(25000);
+    const paused = Date.now() - 8000;
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Resume' }).click();
+    await page.locator('.chip.aur', { hasText: 'AUR · up' }).waitFor({ timeout: 20000 });
+    await page.waitForTimeout(11000);
+    const h = (await authed('/api/live/history')).json;
+    if (h.every !== 10000 || h.runs.length !== 1 || h.runs[0].to < paused) throw new Error(`the history does not cover the run: ${JSON.stringify(h).slice(0, 200)}`);
+    await scrubTo(paused);
+    await page.waitForFunction(() => document.querySelector('.scrub')?.getAttribute('data-replay') !== 'now');
+    const note = page.locator('.scrubnote');
+    await note.getByText('not now').waitFor();
+    if (!(await page.locator('.app').getAttribute('class')).includes('replaying')) throw new Error('the frame is not marked while a past moment is shown');
+    // The page shows then: AUR was paused. The top bar shows now: AUR is up.
+    await page.locator('[data-site="aur"]', { hasText: 'paused' }).first().waitFor({ timeout: 8000 });
+    await page.locator('.chip.aur', { hasText: 'AUR · up' }).waitFor();
+    await page.screenshot({ path: join(shots, '02o-replay.png') });
+    // Every estate page follows, and each asks the Core for that moment.
+    const asked = [];
+    const onReq = (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/') && u.searchParams.has('at')) asked.push(u.pathname); };
+    page.on('request', onReq);
+    for (const [link, wait] of [['Sites', 'table.tbl tbody tr'], ['Seats', '.card'], ['Trading', 'table[data-table="positions"] tbody tr'], ['Reference', 'table'], ['Timeline', 'table[data-table="timeline"]'], ['Access log', 'table tbody tr']]) {
+      await page.locator('nav.rail a', { hasText: link }).first().click();
+      await page.locator(`main ${wait}`).first().waitFor({ timeout: 8000 });
+      await note.getByText('this page shows').waitFor();
+    }
+    await page.waitForTimeout(600);
+    page.off('request', onReq);
+    for (const path of ['/api/live/site', '/api/live/seats', '/api/live/positions', '/api/live/reference', '/api/live/timeline', '/api/access']) if (!asked.includes(path)) throw new Error(`${path} was not asked for the moment shown`);
+    // The two pictures of Trading follow too, and the map says in words that it shows another time.
+    asked.length = 0; page.on('request', onReq);
+    await page.goto(`${BASE}/#/trading/skyline/aur`);
+    await page.locator('svg.skyline rect.bar').first().waitFor({ timeout: 8000 });
+    await page.locator('.tabs button', { hasText: 'Quote depth' }).click();
+    await page.locator('[data-card="heat"]').waitFor();
+    await page.waitForTimeout(800);
+    page.off('request', onReq);
+    if (!asked.includes('/api/live/heat') || !asked.includes('/api/live/positions')) throw new Error(`the skyline and the heat-map did not ask for the moment shown: ${asked.join(' ')}`);
+    await page.locator('nav.rail a', { hasText: 'Estate' }).click();
+    await page.waitForFunction(() => /as it was at .* UTC, not now/.test(document.querySelector('canvas[role="img"]')?.getAttribute('aria-label') ?? ''), null, { timeout: 8000 });
+    if (await page.getByRole('button', { name: 'Ask about this' }).count()) throw new Error('a question about now is offered on a page that shows another time');
+    // The answer for then is not the answer for now, and says which moment it is.
+    const then = (await authed(`/api/estate?at=${Math.round(paused / 1000) * 1000}`)).json;
+    if (then.paused !== true || then.replay?.covered !== true || then.now > paused + 1000) throw new Error(`the estate at the moment is not as it was: ${JSON.stringify({ paused: then.paused, replay: then.replay })}`);
+    if ((await authed('/api/estate')).json.paused !== false) throw new Error('the estate now is not running');
+    // A page that is about now says so.
+    await page.locator('nav.rail a', { hasText: 'Accounts' }).click();
+    await note.getByText('this page is always about now').waitFor();
+    // Stepping and returning.
+    const at0 = Number(await scrub.getAttribute('data-replay'));
+    await page.getByRole('button', { name: 'Back ten seconds' }).click();
+    await page.waitForFunction((a) => Number(document.querySelector('.scrub')?.getAttribute('data-replay')) === a - 10000, at0);
+    await page.getByRole('button', { name: 'Forward ten seconds' }).click();
+    await page.waitForFunction((a) => Number(document.querySelector('.scrub')?.getAttribute('data-replay')) === a, at0);
+    // Play: the moment moves forward by itself, and stops when told.
+    await scrub.getByRole('button', { name: 'Play' }).click();
+    await page.waitForFunction((a) => { const v = document.querySelector('.scrub')?.getAttribute('data-replay'); return v === 'now' || Number(v) > a; }, at0, { timeout: 5000 });
+    if (await scrub.getByRole('button', { name: 'Stop' }).count()) await scrub.getByRole('button', { name: 'Stop' }).click();
+    if ((await scrub.getAttribute('data-replay')) !== 'now') await page.getByRole('button', { name: 'Back to now' }).click();
+    await page.waitForFunction(() => document.querySelector('.scrub')?.getAttribute('data-replay') === 'now');
+    if ((await page.locator('.app').getAttribute('class')).includes('replaying')) throw new Error('the frame is still marked after returning to now');
+    // What cannot be shown is refused, not invented.
+    const before = problems.length;
+    for (const q of ['at=abc', `at=${Date.now() + 3600000}`, `at=${Date.now() - 8 * 86400000}`, 'at=1&at=2']) { const r = await authed(`/api/estate?${q}`); if (r.status !== 400) throw new Error(`/api/estate?${q} answered ${r.status}`); }
+    if ((await authed(`/api/me?at=${paused}`)).status !== 400) throw new Error('a route that is not a view of the estate took a moment');
+    problems.length = before;
+  });
+
+  await step('Trading: the P&L skyline by seat and the heat-map of our own resting size; no market price on either', async () => {
+    await page.goto(`${BASE}/#/trading/skyline/aur`);
+    const sky = page.locator('svg.skyline');
+    await sky.waitFor();
+    if ((await sky.locator('rect.bar').count()) < 4) throw new Error('the skyline has too few bars');
+    if ((await sky.locator('g[data-seat]').count()) < 2) throw new Error('the skyline is not grouped by seat');
+    if ((await sky.locator('rect.bar.neg').count()) < 1 || (await sky.locator('rect.bar.pos').count()) < 1) throw new Error('the sample should show a profit and a loss');
+    if (!/grouped by owner seat/.test(await sky.getAttribute('aria-label') ?? '')) throw new Error('the skyline has no description');
+    await page.screenshot({ path: join(shots, '02p-skyline.png') });
+    await page.locator('.tabs button', { hasText: 'Quote depth' }).click();
+    const heat = page.locator('table[data-table="heat"]');
+    await heat.waitFor({ timeout: 15000 });
+    if ((await heat.locator('tbody tr').count()) < 4) throw new Error('the heat-map has too few instruments');
+    if ((await heat.locator('td.gap').count()) < 1) throw new Error('the columns before the application began reading are not marked as not read');
+    if ((await heat.locator('td[style]').count()) < 4) throw new Error('no resting size is drawn');
+    const text = await page.locator('main').innerText();
+    for (const word of ['987.65', '71.23', 'CLF7']) if (text.includes(word)) throw new Error(`the page shows ${word}`);
+    const j = JSON.stringify((await authed('/api/live/heat?site=aur&minutes=30')).json);
+    for (const word of ['987.65', '71.23', 'CLF7', 'price']) if (j.includes(word)) throw new Error(`the heat-map answer holds ${word}`);
+    await page.screenshot({ path: join(shots, '02q-heat.png') });
+  });
+
+  await step('Timeline: the time of an event takes every page to that moment; a moment nothing was kept for says so and shows nothing as if it were', async () => {
+    await page.goto(`${BASE}/#/timeline`);
+    await page.locator('table[data-table="timeline"] tbody tr').first().waitFor();
+    const before = problems.length;
+    await page.locator('table[data-table="timeline"] tbody tr button.linkbtn').first().click();
+    await page.waitForFunction(() => document.querySelector('.scrub')?.getAttribute('data-replay') !== 'now');
+    // The sample's events are from before this run of the Core: nothing was written down then.
+    await page.locator('.scrubnote', { hasText: 'the application was not looking at this moment' }).waitFor();
+    await page.locator('nav.rail a', { hasText: 'Estate' }).click();
+    await page.locator('main .err, main .sub', { hasText: 'nothing is kept for that moment' }).first().waitFor({ timeout: 8000 });
+    if (await page.locator('main [data-site]').count()) throw new Error('the estate of another moment is shown under a moment nothing was kept for');
+    await page.getByRole('button', { name: 'Back to now' }).click();
+    await page.locator('main [data-site="aur"]').first().waitFor({ timeout: 8000 });
+    problems.length = before;
+  });
+
+  await step('a name that is no page says so', async () => {
+    await page.goto(`${BASE}/#/nowhere`);
+    await page.getByText('There is no page with this name.').waitFor();
+    await page.goto(`${BASE}/#/estate`);
+  });
+
+  /** A call of the page's own API, with the page's own login: for what a step needs to set up, never to check. */
+  const post = (path, body) => page.evaluate(async ([p, b]) => { const r = await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MMCTL': '1', Authorization: `Bearer ${sessionStorage.getItem('mmctl.token')}` }, body: JSON.stringify(b) }); return r.status; }, [path, body]);
+
+  await step('the Watcher: the incidents the sample was made to show are open, and the top bar, the rail, the map and the strip under it all say so', async () => {
+    // A Guardian that fired on the Roll seat, and a lot without its hedge at two sites: rules with no hold, open since the first round.
+    await page.locator('a.chip[data-incidents]').filter({ hasText: /\d+ incidents/ }).waitFor({ timeout: 60000 });
+    const n = Number(await page.locator('a.chip[data-incidents]').getAttribute('data-incidents'));
+    if (!(n >= 3)) throw new Error(`the top bar counts ${n} open incidents, not the three the sample holds`);
+    if (((await page.locator('nav.rail a .it.open').textContent()) ?? '').replace(/\D/g, '') !== String(n)) throw new Error('the rail does not show the same count');
+    const strip = page.locator('[data-strip="incidents"]');
+    await strip.locator('li', { hasText: 'Roll at AUR: its Guardian watchdog fired and was not re-armed' }).waitFor();
+    await strip.locator('li', { hasText: 'AUR: 1 lot open without its hedge' }).waitFor();
+    // On the map each is a mark in a corner of its object, in the colour of its severity: here "high", an orange triangle.
+    const orange = await page.locator('canvas[role="img"]').evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 250 && Math.abs(d[i + 1] - 143) < 6 && Math.abs(d[i + 2] - 63) < 6 && d[i + 3] > 200) k++; return k; });
+    if (orange < 60) throw new Error(`the incidents are not marked on the map (${orange} pixels in the colour of a high incident)`);
+    // A line of the strip selects its object: the side panel shows the seat.
+    await strip.locator('li', { hasText: 'Roll at AUR' }).getByRole('button').click();
+    await page.locator('aside.side h2', { hasText: 'Seat Roll' }).waitFor();
+    await page.screenshot({ path: join(shots, '02q-estate-incidents.png') });
+    // Follow: a new incident selects its object by itself. The lot rule is switched off and on, so its incidents open anew.
+    await page.getByLabel('Follow new incidents').check();
+    await page.locator('aside.side').getByRole('button', { name: 'Relay' }).click();
+    await page.locator('aside.side h2', { hasText: 'Relay' }).waitFor();
+    if ((await post('/api/watch/rule', { id: 'naked-lot', setting: { on: false } })) !== 200) throw new Error('the rule could not be switched off');
+    await page.waitForFunction(() => !/lot open without its hedge/.test(document.querySelector('[data-strip="incidents"]')?.textContent ?? ''), null, { timeout: 20000 });
+    if ((await post('/api/watch/rule', { id: 'naked-lot', setting: { on: true } })) !== 200) throw new Error('the rule could not be switched on');
+    await strip.locator('li', { hasText: '1 lot open without its hedge' }).first().waitFor({ timeout: 20000 });
+    await page.waitForFunction(() => /^(AUR|NY51)/.test(document.querySelector('aside.side .hd')?.textContent ?? ''), null, { timeout: 10000 });
+    await page.getByLabel('Follow new incidents').uncheck();
+  });
+
+  let rollUrl = '';
+  await step('Incidents: one incident with what was read, acknowledged, noted and closed by a person; a diagnosis cannot be asked while no account is connected', async () => {
     await page.locator('nav.rail a', { hasText: 'Incidents' }).click();
-    await page.getByText('This page arrives in iteration 6.').waitFor();
+    const table = page.locator('[data-table="incidents"]');
+    await table.locator('tr[data-rule="guardian-fired"]').waitFor();
+    // Closed by the rule being switched off a moment ago: listed under Closed, with the reason.
+    await page.getByRole('button', { name: 'Closed', exact: true }).click();
+    await table.locator('tr[data-rule="naked-lot"]').first().waitFor();
+    await page.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.getByLabel('Severity').selectOption('critical');
+    await table.getByText(/No incident matches/).waitFor();
+    await page.getByLabel('Severity').selectOption('');
+    await table.locator('tr[data-rule="guardian-fired"] a').click();
+    const card = page.locator('[data-incident]');
+    await card.getByText('watchdog state: killed').waitFor();
+    await card.getByText('a quote-stop was sent', { exact: true }).waitFor();
+    await card.getByText("A seat's Guardian watchdog fired and was not re-armed, or a quote-stop was sent for the seat").waitFor();
+    rollUrl = page.url();
+    await card.getByRole('button', { name: 'Acknowledge', exact: true }).click();
+    await card.getByText(/ago by dev/).waitFor();
+    await card.getByLabel('A note on this incident').fill('the desk knows: the Roll seat is away until tomorrow');
+    await card.getByRole('button', { name: 'Add note' }).click();
+    await card.locator('ul.notes li', { hasText: 'the desk knows: the Roll seat is away until tomorrow' }).waitFor();
+    // No account is connected yet: the AI cannot be asked, the page says why, and nothing was started.
+    const before = problems.length;
+    await card.getByRole('button', { name: 'Ask for a first diagnosis' }).click();
+    await card.getByRole('alert').filter({ hasText: /cannot be asked now/ }).waitFor();
+    problems.length = before;
+    await page.screenshot({ path: join(shots, '02r-incident.png') });
+    // "Ask about this" and "Open a development chat" prepare a message; neither sends anything.
+    await card.getByRole('button', { name: 'Open a development chat' }).click();
+    await page.waitForFunction(() => location.hash.startsWith('#/code'));
+    if (!/Guardian watchdog fired/.test(await page.evaluate(() => sessionStorage.getItem('mmctl.devDraft') ?? ''))) throw new Error('the message for the development chat was not prepared');
+    await page.evaluate(() => { sessionStorage.removeItem('mmctl.devDraft'); });
+    await page.goto(rollUrl);
+    // Closed by hand: it leaves the open list and is not opened again while the Guardian is still fired.
+    page.once('dialog', (d) => { d.accept().catch(() => undefined); }); // an earlier step may have left its own handler: either accepts
+    await page.locator('[data-incident]').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('[data-incident]').getByText(/by dev, by hand/).waitFor();
+    await new Promise((r) => setTimeout(r, 6000)); // one round of the Watcher
+    if (await table.locator('tr[data-rule="guardian-fired"]').count()) throw new Error('an incident closed by hand was opened again while its condition still held');
+  });
+
+  await step('Incidents and the scrubber: a mark on the track leads to the moment an incident opened, and the list is shown as it stood then', async () => {
+    const marks = page.locator('.scrubmarks button');
+    if ((await marks.count()) < 3) throw new Error(`the scrubber shows ${await marks.count()} incident marks`);
+    await page.goto(`${BASE}/#/incidents`);
+    // The mark of the Roll incident, opened in the first round of the Watcher. (A mark of the last seconds leads to now: the last look is now.)
+    // Marks of the same seconds lie on top of each other: the button of this one is pressed itself, as a keyboard would.
+    await page.locator('.scrubmarks button[aria-label*="Roll at AUR"]').evaluate((b) => { b.click(); });
+    await page.waitForFunction(() => document.querySelector('.scrub')?.getAttribute('data-replay') !== 'now');
+    await page.getByText('The incidents as they stood at the moment shown').waitFor();
+    await page.locator('.scrubnote', { hasText: 'this page shows' }).waitFor();
+    // At the moment it opened, the Roll incident (closed by hand just now) was open and not yet acknowledged.
+    const row = page.locator('[data-table="incidents"] tr[data-rule="guardian-fired"]');
+    await row.waitFor();
+    if (!/open/.test(await row.locator('td').nth(4).textContent()) || (await row.locator('td').nth(5).textContent()) !== '—') throw new Error('the incident is not shown as it stood at that moment');
+    await row.locator('a').click();
+    await page.locator('[data-incident]').getByText('A moment shown again: what a person can do to an incident is done now.').waitFor();
+    if (await page.locator('[data-incident]').getByRole('button', { name: 'Acknowledge' }).count()) throw new Error('an incident can be acted on in a replay');
+    await page.locator('.scrubnote').getByRole('button', { name: 'Back to now' }).click();
+    await page.waitForFunction(() => document.querySelector('.scrub')?.getAttribute('data-replay') === 'now');
+  });
+
+  await step('Settings: the rules of the Watcher with their limits; one is switched off and on, a limit is set inside its bounds; automatic diagnosis is off', async () => {
+    await page.locator('nav.rail a', { hasText: 'Settings' }).click();
+    const card = page.locator('[data-card="watcher"]');
+    await card.locator('[data-table="rules"] tr[data-rule]').first().waitFor();
+    if ((await card.locator('[data-table="rules"] tr[data-rule]').count()) !== 18) throw new Error('the 18 rules are not listed');
+    if (await card.getByLabel('Build is not master: on').isChecked()) throw new Error('the rule that would be open most days is on by default');
+    await card.locator('tr[data-rule="guardian-fired"]', { hasText: /holds for 1/ }).waitFor({ timeout: 15000 });
+    // The box shows what the Core holds: it changes when the Core has saved the choice, not at the click.
+    await card.getByLabel('Order-rate hold: on').click();
+    await card.locator('tr[data-rule="tps-hold"] .pill.off', { hasText: 'off' }).waitFor();
+    if (await card.getByLabel('Order-rate hold: on').isChecked()) throw new Error('the rule is still shown as on');
+    await card.getByLabel('Order-rate hold: on').click();
+    // Judged again: clear where it is read, and "not judged" for the site that answers nothing (NY5 in the sample).
+    await card.locator('tr[data-rule="tps-hold"]', { hasText: /not judged for 1|clear/ }).waitFor({ timeout: 15000 });
+    const limit = card.getByLabel('Feed stale: No tick for (s)');
+    if ((await limit.inputValue()) !== '60') throw new Error('the limit of the feed rule is not 60 s');
+    await limit.fill('5');
+    if (!(await card.locator('tr[data-rule="feed-stale"]').getByRole('button', { name: 'Set' }).isDisabled())) throw new Error('a limit under the bounds can be set');
+    await limit.fill('120');
+    await card.locator('tr[data-rule="feed-stale"]').getByRole('button', { name: 'Set' }).click();
+    await card.getByText(/Saved\./).waitFor();
+    await limit.fill('60');
+    await card.locator('tr[data-rule="feed-stale"]').getByRole('button', { name: 'Set' }).click();
+    if (await card.getByLabel('Ask by itself when an incident opens').isChecked()) throw new Error('the automatic diagnosis is on by default');
+    await card.getByText('CME registration').waitFor();
+    await card.getByText('Nothing an answer says is carried out.').waitFor();
+    await page.screenshot({ path: join(shots, '02s-watcher-settings.png') });
+  });
+
+  await step('Development: the clones from their own files, the build of every box beside master, migrations, and what is not read with the reason', async () => {
+    await page.locator('nav.rail a', { hasText: 'Development' }).click();
+    const own = page.locator('[data-clone="MmAiControl"]');
+    await own.getByText('Checked out').waitFor();
+    if (!/main\s+[0-9a-f]{9}/.test(await own.textContent())) throw new Error(`this repository is not shown on main with its commit: ${await own.textContent()}`);
+    await own.getByText('Git is not run and nothing is fetched').waitFor();
+    const builds = page.locator('[data-table="builds"]');
+    if ((await builds.locator('tbody tr').count()) !== 3) throw new Error('the build matrix does not list the three sites');
+    await builds.locator('tbody tr').nth(0).getByText('012345678').first().waitFor();
+    await builds.locator('tbody tr').nth(2).locator('.pill.off', { hasText: 'not read' }).first().waitFor();
+    const not = page.locator('[data-card="not-read"]');
+    for (const what of ['Pull requests and their checks', 'Pending migrations per site', 'Last gate report']) await not.getByText(what).waitFor();
+    await page.locator('[data-card="migrations"]').waitFor(); await page.locator('[data-card="branches"]').waitFor(); await page.locator('[data-card="records"]').waitFor();
+    await page.screenshot({ path: join(shots, '02t-development.png'), fullPage: true });
   });
 
   await step('connect two accounts through the login terminal', async () => {
@@ -269,6 +608,20 @@ try {
   });
 
   let sessionUrl = '';
+  await step('first diagnosis: a person asks for one, the one-shot answer arrives with its evidence and is kept with the incident; nothing is carried out', async () => {
+    await page.goto(`${BASE}/#/incidents`);
+    await page.locator('[data-table="incidents"] tr[data-rule="naked-lot"] a').first().click();
+    const card = page.locator('[data-incident]');
+    await card.getByRole('button', { name: 'Ask for a first diagnosis' }).click();
+    await card.locator('[data-diagnosis="done"]').waitFor({ timeout: 30000 });
+    if ((await card.locator('.diag').textContent()).trim().length < 20) throw new Error('the diagnosis has no text');
+    await card.getByText("This is the AI's reading of the evidence, not a reading of the estate").waitFor();
+    await card.getByText(/Evidence it was given: \[E1\]/).waitFor();
+    await page.screenshot({ path: join(shots, '04d-diagnosis.png'), fullPage: true });
+    // The answer is text. The incident is as it was: still open, not acknowledged, not closed.
+    if (!/open/.test(await card.locator('.hd').textContent())) throw new Error('the incident changed state with its diagnosis');
+  });
+
   await step('start a Workbench session and talk to it', async () => {
     await page.locator('nav.rail a', { hasText: 'Terminal' }).click();
     await page.getByLabel('Title').fill('E2E session');
@@ -381,7 +734,7 @@ try {
     const symbol = positions.rows?.[0]?.symbol ?? positions.rows?.[0]?.instrument;
     if (symbol && !out.includes(String(symbol))) throw new Error(`the reading does not show ${symbol}, the first row of the Trading page`);
     if (!/fresh|OLD READING/.test(out)) throw new Error('the reading does not say whether it is fresh');
-    await page.locator('.msg.ai', { hasText: 'The estate tools list 16 readings.' }).waitFor();
+    await page.locator('.msg.ai', { hasText: 'The estate tools list 17 readings.' }).waitFor();
     await page.locator('.msg.ai', { hasText: 'A tool that is not on the menu answered: refused.' }).waitFor();
     await page.locator('.chatfoot .foot', { hasText: 'claude-fable-5' }).waitFor();
     await page.locator('.chatfoot .foot', { hasText: 'estate readings connected' }).waitFor();
@@ -449,6 +802,24 @@ try {
     await lastStep().locator('.io.out', { hasText: 'OLD READING' }).waitFor();
     await page.screenshot({ path: join(shots, '20-ask-steps.png') });
     await page.getByRole('button', { name: 'Resume' }).click();
+  });
+
+  await step('"Ask about this": an object of the map becomes a question in the desk chat, for a person to send or change', async () => {
+    const chat = page.url();
+    await page.goto(`${BASE}/#/estate`);
+    const canvas = page.locator('canvas[role="img"]');
+    await canvas.waitFor();
+    const box = await canvas.boundingBox();
+    await page.mouse.click(box.x + box.width * 0.255, box.y + 180); // the box at AUR
+    await page.getByRole('button', { name: 'Ask about this' }).click();
+    await page.waitForFunction(() => location.hash.startsWith('#/ask'));
+    await page.goto(chat);
+    const composer = page.getByLabel('Message');
+    await composer.waitFor();
+    if (!/the box at AUR/.test(await composer.inputValue())) throw new Error(`the question did not arrive in the chat: ${await composer.inputValue()}`);
+    // It was not sent: the transcript has no such message.
+    if (await page.locator('.msg.user .bubble', { hasText: 'the box at AUR' }).count()) throw new Error('the question was sent without a person');
+    await composer.fill('');
   });
 
   let chatUrl = '';

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, effective, type Account, type Accounts, type SessionRec } from '../api';
 import { ago } from '../format';
-import { useNow, usePoll } from '../hooks';
+import { useRealNow, usePoll } from '../hooks';
 import { Term } from '../Term';
 import { Gauge } from './AccountsPage';
 
@@ -41,7 +41,7 @@ function NewSession({ accounts, repos, disabled, onStarted, onError }: { account
 }
 
 export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts: Accounts | null; reloadAccounts: () => void; selected: string | null }): JSX.Element {
-  const now = useNow(5000);
+  const now = useRealNow(5000);
   const { data, reload } = usePoll(api.sessions, 4000);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

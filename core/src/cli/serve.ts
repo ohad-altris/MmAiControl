@@ -15,7 +15,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccountManager } from '../local/accounts.js';
+import { AccountManager, WEEKLY_STOP, effective } from '../local/accounts.js';
+import { Watcher } from '../watch/watcher.js';
 import { LoginThrottle, SessionStore, UserStore } from '../local/auth.js';
 import { AskEngine, cautionsFrom, denyPatterns, scrubChat } from '../ask/engine.js';
 import { ChatHost, MODELS, type Model } from '../local/chat.js';
@@ -120,7 +121,13 @@ async function main(): Promise<number> {
   });
   chats.of = chat;
   host.countAlso(() => chat.running());
-  const app = new App({ port: a.port, users, sessions: new SessionStore(), throttle: new LoginThrottle(), accounts, host, chat, toolsLog: join(a.data, 'estate-tools.jsonl'), live, ask, knowledge, uiDir: join(ROOT, 'ui', 'dist'), version });
+  // The Watcher judges fixed rules over what the collectors read and keeps incidents. Its first diagnosis is the one-shot
+  // answer of the Ask engine: no tool, evidence gathered by the Core. It acts on nothing.
+  const watcher = new Watcher({
+    live, store: live.watchStore(), diagnoser: ask,
+    accounts: () => { const all = accounts.list().filter((x) => x.connected); return { connected: all.length, usable: all.filter((x) => effective(x.usage.sevenDay) < WEEKLY_STOP && effective(x.usage.fiveHour) < 100).length }; },
+  });
+  const app = new App({ port: a.port, watcher, clones: { MarketMaking: resolve(ROOT, '..', 'MarketMaking'), MmAiControl: ROOT }, users, sessions: new SessionStore(), throttle: new LoginThrottle(), accounts, host, chat, toolsLog: join(a.data, 'estate-tools.jsonl'), live, ask, knowledge, uiDir: join(ROOT, 'ui', 'dist'), version });
 
   try { await app.start(); } catch (e) {
     console.error(`Could not listen on 127.0.0.1:${a.port}: ${e instanceof Error ? e.message : String(e)}`);
@@ -128,6 +135,7 @@ async function main(): Promise<number> {
   }
   // Collection starts only once the interface is up: there is always a way to see it and to pause it.
   live.start();
+  watcher.start();
   knowledge.start();
   console.log(`MM AI Control Center is on http://127.0.0.1:${a.port}/  (this PC only; estate: ${a.source}${live.paused ? ', collection is PAUSED' : ''})`);
 
@@ -136,6 +144,7 @@ async function main(): Promise<number> {
     if (stopping) return;
     stopping = true;
     // Collection first: every link is closed at once. The views answer with nothing from then on.
+    watcher.stop();
     live.stop();
     ask.stop();
     knowledge.close();

@@ -92,6 +92,8 @@ export interface Deadman { readonly enabled: boolean | null; readonly armed: boo
 export interface EngineState {
   readonly gatewayOpen: boolean | null; readonly traderEnabled: boolean | null; readonly quoterEnabled: boolean | null; readonly submitReady: boolean | null;
   readonly coverHaltInstruments: number | null; readonly tpsHeld: number | null; readonly resting: number; readonly restingQty: number; readonly staleFeeds: number; readonly worstTickAgeS: number | null;
+  /** The relay of New York books into this engine: how late, in milliseconds. Null where the engine reports none. */
+  readonly relay: { readonly srcP99Ms: number; readonly transportP99Ms: number | null; readonly clockLocked: boolean | null; readonly fed: number } | null;
 }
 export interface SentinelState { readonly activeQuoters: number | null; readonly pendingPushes: number | null }
 export interface Build { readonly sha: string | null; readonly dirty: boolean | null; readonly builtAt: string | null }
@@ -265,7 +267,9 @@ export function readConduit(text: string): ConduitState {
   };
 }
 
-export const ENGINE_METRICS = new Set(['apex_gateway_open', 'apex_trader_enabled', 'apex_quoter_enabled', 'apex_order_submit_ready', 'apex_cover_halt_local_instruments', 'apex_tps_held_now', 'apex_outstanding_qty', 'apex_md_tick_age_seconds']);
+export const ENGINE_METRICS = new Set(['apex_gateway_open', 'apex_trader_enabled', 'apex_quoter_enabled', 'apex_order_submit_ready', 'apex_cover_halt_local_instruments', 'apex_tps_held_now', 'apex_outstanding_qty', 'apex_md_tick_age_seconds',
+  // The relay of New York books to Chicago: how late it runs, in milliseconds. A time, never a price.
+  'apex_relay_src_lag_p99_ms', 'apex_relay_transport_lag_p99_ms', 'apex_relay_clock_locked', 'apex_relay_src_lag_ms']);
 /** A feed line with no tick for this long counts as stale in the summary. */
 export const STALE_TICK_S = 60;
 export function readEngine(text: string): EngineState {
@@ -277,6 +281,13 @@ export function readEngine(text: string): EngineState {
     gatewayOpen: flag('apex_gateway_open'), traderEnabled: flag('apex_trader_enabled'), quoterEnabled: flag('apex_quoter_enabled'), submitReady: flag('apex_order_submit_ready'),
     coverHaltInstruments: one(s, 'apex_cover_halt_local_instruments'), tpsHeld: one(s, 'apex_tps_held_now'), resting: resting.length, restingQty: resting.reduce((a, x) => a + x.value, 0),
     staleFeeds: ages.filter((a) => a > STALE_TICK_S).length, worstTickAgeS: ages.length ? Math.max(...ages) : null,
+    relay: (() => {
+      const src = one(s, 'apex_relay_src_lag_p99_ms'); const locked = one(s, 'apex_relay_clock_locked');
+      // The engine writes the three summary lines together, and none on a site that takes no relay.
+      if (src === null || src < 0) return null;
+      const wire = one(s, 'apex_relay_transport_lag_p99_ms');
+      return { srcP99Ms: Math.round(src), transportP99Ms: wire === null || wire < 0 ? null : Math.round(wire), clockLocked: locked === null ? null : locked !== 0, fed: s.filter((x) => x.name === 'apex_relay_src_lag_ms').length };
+    })(),
   };
 }
 

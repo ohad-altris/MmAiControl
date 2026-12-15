@@ -20,6 +20,7 @@ import { App } from '../src/local/server.js';
 import { SessionHost } from '../src/local/sessions.js';
 import { LiveEstate } from '../src/collect/live.js';
 import { Knowledge } from '../src/store/knowledge.js';
+import { Watcher } from '../src/watch/watcher.js';
 
 const PORT = 46152;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -49,7 +50,8 @@ const chatOptions = { spawn: spawnPipe, claude: FAKE, repos: { MmAiControl: repo
 const chat = new ChatHost(chatOptions);
 host.countAlso(() => chat.running());
 const toolsLog = join(data, 'estate-tools.jsonl');
-const app = new App({ port: PORT, users, sessions, throttle: new LoginThrottle(), accounts, host, chat, toolsLog, live, ask, knowledge, uiDir: ui, version: 'test' });
+const watcher = new Watcher({ live, store: live.watchStore(), diagnoser: ask });
+const app = new App({ port: PORT, watcher, clones: { MarketMaking: dir, MmAiControl: dir }, users, sessions, throttle: new LoginThrottle(), accounts, host, chat, toolsLog, live, ask, knowledge, uiDir: ui, version: 'test' });
 let up = false;
 let token = '';
 
@@ -134,7 +136,7 @@ test('a trading chat: Claude Code with its tools, in an empty folder, with the e
   const firstSymbol = String(((page['rows'] as { symbol?: string; instrument?: string }[] | undefined) ?? [])[0]?.symbol ?? '');
   if (firstSymbol) assert.ok(String(tool?.result).includes(firstSymbol), 'the reading does not show the first row of the page');
   assert.match(String(tool?.result), /fresh|OLD READING/);
-  assert.match(texts(v), /The estate tools list 16 readings\./);
+  assert.match(texts(v), /The estate tools list 17 readings\./);
   assert.match(texts(v), /A tool that is not on the menu answered: refused\./);
   // What the process was given.
   const info = v.chat['info'] as { model: string; commands: string[]; mcp: { name: string; status: string }[] };
@@ -525,7 +527,7 @@ test('the list and the transcripts survive a restart of the Core; forgetting a c
 test('the estate tools: the fixed menu and nothing else, cleaned lines, an old reading says so', () => {
   const rpc = (method: string, params?: unknown): Record<string, unknown> => (estateTools({ jsonrpc: '2.0', id: 7, method, params }, 'c', { live, knowledge, log: null }).body as { result?: Record<string, unknown>; error?: Record<string, unknown> });
   const tools = (rpc('tools/list') as { result: { tools: { name: string; inputSchema: { required?: string[]; additionalProperties: boolean } }[] } }).result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'collection', 'knowledge']);
+  assert.deepEqual(tools.map((t) => t.name), ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'incidents', 'collection', 'knowledge']);
   assert.ok(tools.every((t) => t.inputSchema.additionalProperties === false));
   const text = (name: string, args: unknown): { text: string; isError: boolean } => { const r = (rpc('tools/call', { name, arguments: args }) as { result: { content: { text: string }[]; isError: boolean } }).result; return { text: r.content[0]?.text ?? '', isError: r.isError }; };
   for (const [name, args] of [['shell', { command: 'id' }], ['positions', {}], ['positions', { site: 'aur-trader-01' }], ['knowledge', { query: '' }], ['__proto__', {}], ['estate; rm', {}]] as const) {
@@ -537,7 +539,7 @@ test('the estate tools: the fixed menu and nothing else, cleaned lines, an old r
   assert.equal(k.isError, false);
   assert.match(k.text, /Run the quarterly drill/);
   assert.ok(!k.text.includes('hunter2'), 'a secret of a record reached a chat');
-  for (const name of ['estate', 'seats', 'pnl', 'problems', 'collection']) assert.equal(text(name, {}).isError, false, name);
+  for (const name of ['estate', 'seats', 'pnl', 'problems', 'incidents', 'collection']) assert.equal(text(name, {}).isError, false, name);
   const all = ['estate', 'seats', 'pnl'].map((n) => text(n, {}).text).join('\n') + text('positions', { site: 'aur' }).text + text('fills', { site: 'aur' }).text + text('site', { site: 'aur' }).text;
   for (const word of ['71.23', 'CLF7', '"bid"', '"mid"']) assert.ok(!all.includes(word), `a reading shows ${word}`);
   // Anything that is not a call of this small protocol gets nothing.

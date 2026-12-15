@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +23,7 @@ import { LiveEstate } from '../src/collect/live.js';
 import { spawnPty } from '../src/local/pty.js';
 import { App } from '../src/local/server.js';
 import { SessionHost } from '../src/local/sessions.js';
+import { Watcher } from '../src/watch/watcher.js';
 
 const PORT = 46151;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -54,7 +55,8 @@ const ask = new AskEngine({
 });
 const chat = new ChatHost({ spawn: spawnPipe, claude: join(process.cwd(), 'tools', 'e2e', 'fake-claude.mjs'), repos: { MmAiControl: repo, MarketMaking: repo }, accounts, dataDir: join(dir, 'data'), denySettings: join(process.cwd(), 'config', 'workbench-settings.json'), forbidden: [], port: PORT, cap: 2, others: () => host.running(), scrub: scrubChat });
 host.countAlso(() => chat.running());
-const app = new App({ port: PORT, users, sessions, throttle, accounts, host, chat, toolsLog: null, live, ask, knowledge, uiDir: ui, version: 'test' });
+const watcher = new Watcher({ live, store: live.watchStore(), diagnoser: ask, now: () => clock });
+const app = new App({ port: PORT, watcher, clones: { MarketMaking: clone, MmAiControl: repo }, users, sessions, throttle, accounts, host, chat, toolsLog: null, live, ask, knowledge, uiDir: ui, version: 'test' });
 let up = false;
 let token = '';
 
@@ -187,18 +189,21 @@ test('without a login only the page, its files and the hello call answer', async
   assert.ok(page.text.includes('test page'));
   assert.equal((await call('/assets/app-1.js', { token: null })).status, 200);
   assert.deepEqual((await call('/api/hello', { token: null })).json, { name: 'MM AI Control Center', version: 'test', users: true });
-  for (const path of ['/api/me', '/api/accounts', '/api/sessions', '/api/nothing', ...READS]) {
+  for (const path of ['/api/me', '/api/accounts', '/api/sessions', '/api/nothing', '/api/incidents/item?id=1', ...READS]) {
     assert.equal((await call(path, { token: null })).status, 401, path);
     assert.equal((await call(path, { token: 'x'.repeat(43) })).status, 401, path);
   }
-  for (const path of ['/api/ask', '/api/ask/cancel', '/api/knowledge/rebuild', '/api/logout', '/api/activity', '/api/collection', '/api/settings/rates', '/api/accounts/label', '/api/accounts/connect', '/api/sessions', '/api/sessions/action']) {
-    const r = await call(path, { token: null, body: { id: 'a1', repo: 'MmAiControl', account: 'a1', action: 'stop', label: 'x', question: 'what is the P&L?' } });
+  for (const path of ['/api/ask', '/api/ask/cancel', '/api/knowledge/rebuild', '/api/logout', '/api/activity', '/api/collection', '/api/settings/rates', '/api/settings/display', '/api/accounts/label', '/api/accounts/connect', '/api/sessions', '/api/sessions/action',
+    '/api/incidents/ack', '/api/incidents/note', '/api/incidents/close', '/api/incidents/diagnose', '/api/watch/rule', '/api/watch/diagnosis']) {
+    const r = await call(path, { token: null, body: { id: 'a1', text: 'a note', setting: { on: false }, diagnosis: { auto: true, severities: ['low'] }, repo: 'MmAiControl', account: 'a1', action: 'stop', label: 'x', question: 'what is the P&L?' } });
     assert.equal(r.status, 401, path);
   }
   assert.equal(host.list().length, 0, 'nothing was started');
   assert.equal(host.running(), 0);
   assert.deepEqual((ask.list() as { items: unknown[] }).items, [], 'a question was taken without a login');
   assert.equal(knowledge.status().ready, false, 'the index was built without a login');
+  assert.equal((watcher.rulesView()['diagnosis'] as { auto: boolean }).auto, false, 'a setting of the Watcher was changed without a login');
+  assert.ok((watcher.rulesView()['rules'] as { on: boolean; id: string }[]).every((r) => r.on === (r.id !== 'build-behind')));
 });
 
 test('every answer carries the protective headers and nothing is cached from the API', async (ctx) => {
@@ -317,7 +322,11 @@ test('wrong logins are counted and the login closes; a right one works after the
 
 const READS = ['/api/ask', '/api/ask/item?id=x', '/api/knowledge?q=guardian', '/api/knowledge/doc?id=1', '/api/estate', '/api/live/site?site=aur', '/api/live/seats', '/api/live/positions?site=aur', '/api/live/pnl', '/api/live/fills', '/api/access', '/api/settings',
   // Iteration 4: the views read with the login.
-  '/api/live/books?site=aur', '/api/live/hunters?site=aur', '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/live/timeline?site=aur&kind=message&seat=MM&severity=WARNING&hours=48&limit=20', '/api/live/logins'];
+  '/api/live/books?site=aur', '/api/live/hunters?site=aur', '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/live/timeline?site=aur&kind=message&seat=MM&severity=WARNING&hours=48&limit=20', '/api/live/logins',
+  // Iteration 5: what is kept for the scrubber, and the desk's own resting size over time.
+  '/api/live/history', '/api/live/heat?site=aur', '/api/live/heat?site=aur&minutes=60',
+  // Iteration 6: the Watcher's incidents and rules, and the Development page.
+  '/api/incidents', '/api/incidents?open=true&site=aur&rule=clock&severity=high&limit=5', '/api/incidents/summary', '/api/incidents/marks', '/api/watch/rules', '/api/development'];
 
 test('the estate pages: every view answers from the collectors, with summaries only', async (ctx) => {
   if (!need(ctx)) return;
@@ -352,6 +361,77 @@ test('the estate pages: every view answers from the collectors, with summaries o
   const access = (await call('/api/access?kind=refused')).json;
   assert.deepEqual(access['rows'], [], 'the collectors asked for something the Guard refused');
   assert.ok(((await call('/api/access?site=aur&limit=3')).json['rows'] as unknown[]).length === 3);
+});
+
+test('incidents: the list of the Watcher, one incident, what a person may do to it, and nothing else', async (ctx) => {
+  if (!need(ctx)) return;
+  // The sample holds a Guardian that fired on the Roll seat: a rule with no hold, so one round opens it.
+  let list: Record<string, unknown> = {};
+  for (let i = 0; i < 200; i++) {
+    watcher.tick();
+    list = (await call('/api/incidents?open=true')).json;
+    if ((list['rows'] as { rule: string }[]).some((r) => r.rule === 'guardian-fired')) break;
+    clock += 100;
+    await new Promise((x) => setTimeout(x, 30));
+  }
+  const rows = list['rows'] as { id: number; rule: string; subject: string; severity: string; title: string; evidence: string[] }[];
+  const roll = rows.find((r) => r.rule === 'guardian-fired' && r.subject === 'aur/ROLL');
+  assert.ok(roll, `the Guardian incident is not open: ${JSON.stringify(rows.map((r) => r.rule))}`);
+  assert.equal(roll.title, 'Roll at AUR: its Guardian watchdog fired and was not re-armed');
+  assert.equal(list['blind'], null);
+  const sum = (await call('/api/incidents/summary')).json;
+  assert.equal(sum['open'], rows.length); assert.ok(rows.length >= 1);
+  assert.ok(((await call('/api/incidents/marks')).json['rows'] as { id: number }[]).some((m) => m.id === roll.id));
+  const item = (await call(`/api/incidents/item?id=${roll.id}`)).json;
+  assert.equal(item['id'], roll.id); assert.equal(item['canDiagnose'], true); assert.deepEqual(item['noteList'], []);
+  assert.match(String(item['when']), /Guardian watchdog fired/);
+  // The filters take the listed values only.
+  assert.deepEqual(((await call('/api/incidents?rule=guardian-fired&site=aur&severity=high&limit=1')).json['rows'] as { id: number }[]).map((r) => r.id), [roll.id]);
+  for (const bad of ['/api/incidents?open=yes', '/api/incidents?site=nowhere', '/api/incidents?rule=x', '/api/incidents?severity=urgent', '/api/incidents?limit=abc', '/api/incidents?before=0', '/api/incidents?other=1', '/api/incidents?site=aur&site=ny51',
+    '/api/incidents/item', '/api/incidents/item?id=abc', '/api/incidents/item?id=99999', '/api/incidents/item?id=1.5', `/api/incidents/item?id=${roll.id}&x=1`, '/api/incidents/summary?at=5', '/api/incidents/marks?at=5', '/api/watch/rules?at=5', '/api/development?at=5']) {
+    assert.equal((await call(bad)).status, 400, bad);
+  }
+  // A person acknowledges, notes and closes; each is written in their name.
+  clock += 2000;
+  const acked = await call('/api/incidents/ack', { body: { id: roll.id } });
+  assert.equal(acked.status, 200); assert.equal(acked.json['ackedBy'], 'dev'); assert.equal(acked.json['closed'], null);
+  const noted = await call('/api/incidents/note', { body: { id: roll.id, text: 'the desk knows: the seat is away' } });
+  assert.deepEqual((noted.json['noteList'] as { by: string; text: string }[]).map((n) => [n.by, n.text]), [['dev', 'the desk knows: the seat is away']]);
+  for (const [path, body] of [['/api/incidents/ack', { id: 'x' }], ['/api/incidents/ack', {}], ['/api/incidents/note', { id: roll.id }], ['/api/incidents/note', { id: roll.id, text: '' }], ['/api/incidents/note', { id: roll.id, text: 'x'.repeat(1001) }],
+    ['/api/incidents/close', { id: 99_999 }], ['/api/incidents/diagnose', { id: -1 }], ['/api/watch/rule', { id: 'clock' }], ['/api/watch/rule', { id: 'nope', setting: { on: false } }], ['/api/watch/rule', { id: 'clock', setting: { on: false, limit: 4 } }],
+    ['/api/watch/diagnosis', {}], ['/api/watch/diagnosis', { diagnosis: { auto: true, severities: ['urgent'] } }]] as [string, Record<string, unknown>][]) {
+    assert.equal((await call(path, { body })).status, 400, `${path} ${JSON.stringify(body)}`);
+  }
+  // A first diagnosis is the one-shot answer: with no account connected it cannot be asked, and the page is told why. Nothing was started.
+  const dia = await call('/api/incidents/diagnose', { body: { id: roll.id } });
+  assert.equal(dia.status, 400); assert.match(String(dia.json['error']), /cannot be asked now/);
+  assert.equal(host.running(), 0);
+  assert.equal(((await call(`/api/incidents/item?id=${roll.id}`)).json['diagnosis'] as { state: string }).state, 'not asked');
+  // The rules: a person switches one off and sets a limit; the automatic diagnosis stays a person's choice.
+  const off = await call('/api/watch/rule', { body: { id: 'tps-hold', setting: { on: false } } });
+  assert.equal((off.json['rules'] as { id: string; on: boolean }[]).find((r) => r.id === 'tps-hold')?.on, false);
+  const lim = await call('/api/watch/rule', { body: { id: 'feed-stale', setting: { on: true, limit: 99_999 } } });
+  assert.equal((lim.json['rules'] as { id: string; limit: { value: number } | null }[]).find((r) => r.id === 'feed-stale')?.limit?.value, 3600);
+  await call('/api/watch/rule', { body: { id: 'tps-hold', setting: { on: true } } }); await call('/api/watch/rule', { body: { id: 'feed-stale', setting: { on: true, limit: 60 } } });
+  const auto = await call('/api/watch/diagnosis', { body: { diagnosis: { auto: true, severities: ['critical'] } } });
+  assert.deepEqual(auto.json['diagnosis'], { auto: true, severities: ['critical'], available: true, perHour: 6 });
+  await call('/api/watch/diagnosis', { body: { diagnosis: { auto: false, severities: ['critical', 'high'] } } });
+  // At a moment before it opened there was no such incident; at a later one it is shown without what came after.
+  const opened = (item['opened'] as number);
+  assert.equal((await call(`/api/incidents/item?id=${roll.id}&at=${opened - 1000}`)).status, 400);
+  const then = (await call(`/api/incidents/item?id=${roll.id}&at=${opened}`)).json;
+  assert.equal(then['acked'], null); assert.deepEqual(then['noteList'], []); assert.equal((then['replay'] as { at: number; covered: boolean }).at, opened); assert.equal(typeof (then['replay'] as { covered: unknown }).covered, 'boolean');
+  assert.ok(!((await call(`/api/incidents?at=${opened - 1000}`)).json['rows'] as { id: number }[]).some((r) => r.id === roll.id));
+  assert.ok(((await call(`/api/incidents?at=${opened}`)).json['rows'] as { id: number }[]).some((r) => r.id === roll.id));
+  // Closed by hand: it stays closed while the Guardian is still fired.
+  const closed = await call('/api/incidents/close', { body: { id: roll.id } });
+  assert.equal(closed.json['closedBy'], 'dev');
+  assert.equal((await call('/api/incidents/close', { body: { id: roll.id } })).status, 400);
+  clock += 1000; watcher.tick();
+  assert.ok(!((await call('/api/incidents?open=true')).json['rows'] as { rule: string; subject: string }[]).some((r) => r.rule === 'guardian-fired' && r.subject === 'aur/ROLL'));
+  // Nothing the views may not hold reached the page through an incident.
+  const everything = (await call('/api/incidents')).text + (await call('/api/incidents/summary')).text + (await call('/api/watch/rules')).text;
+  for (const word of ['71.23', 'CLF7', '987.65', 'ACC-SAMPLE', 'sample-ledger-host', 'replay.token', '127.0.0.1', '512.5']) assert.ok(!everything.includes(word), `${word} reached the page`);
 });
 
 test('a view takes only the query it names, and only plain values', async (ctx) => {
@@ -397,6 +477,66 @@ test('pause all collection: one call stops every read, and it says who paused', 
   assert.deepEqual((await call('/api/access?kind=refused')).json['rows'], []);
 });
 
+test('a moment: only the estate views take one, only a whole number of the kept days, and it is answered from what was written', async (ctx) => {
+  if (!need(ctx)) return;
+  live.snapshot();
+  const then = clock;
+  const views = ['/api/estate', '/api/live/site?site=aur', '/api/live/seats', '/api/live/positions?site=aur', '/api/live/positions?site=aur&book=MM', '/api/live/pnl', '/api/live/fills', '/api/live/books?site=aur', '/api/live/hunters?site=aur',
+    '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/access', '/api/live/heat?site=aur', '/api/incidents', '/api/incidents?open=true'];
+  let everything = '';
+  for (const path of views) {
+    const r = await call(`${path}${path.includes('?') ? '&' : '?'}at=${then}`);
+    assert.equal(r.status, 200, path);
+    assert.equal((r.json['replay'] as { at: number } | undefined)?.at, then, `${path} did not answer for the moment`);
+    everything += r.text;
+    assert.equal((await call(`${path}${path.includes('?') ? '&' : '?'}at=${then}`, { token: null })).status, 401, path);
+  }
+  for (const word of ['71.23', 'CLF7', '987.65', 'ACC-SAMPLE', 'sample-ledger-host', 'replay.token', 'replay-stand-in', '"raw"', '"bid"', '"ask"', '"mid"', '"mark"', 'last_price', '"body"']) assert.ok(!everything.includes(word), `${word} reached the page in a replay`);
+  const e = (await call(`/api/estate?at=${then}`)).json;
+  assert.equal(e['now'], then);
+  assert.equal((e['replay'] as { at: number; covered: boolean }).at, then);
+  assert.equal((e['replay'] as { at: number; covered: boolean }).covered, true);
+  assert.equal((await call('/api/estate')).json['replay'], undefined, 'now is not a replay');
+  // A moment that is not a plain whole number, twice, in the future, or older than what is kept.
+  for (const at of ['abc', '-1', '1e12', '1.5', '', `${then}%20`, `${then};`, '0x10', '9'.repeat(17), String(then + 3_600_000), String(then - 8 * 86_400_000), '0']) {
+    assert.equal((await call(`/api/estate?at=${at}`)).status, 400, `at=${at}`);
+    assert.equal((await call(`/api/live/heat?site=aur&at=${at}`)).status, 400, `heat at=${at}`);
+  }
+  assert.equal((await call(`/api/estate?at=${then}&at=${then}`)).status, 400);
+  assert.equal((await call(`/api/live/site?site=aur&at=${then}&x=1`)).status, 400);
+  // Routes that are always about now refuse a moment: it is not in their query.
+  for (const path of ['/api/settings', '/api/live/history', '/api/live/logins', '/api/me', '/api/accounts', '/api/sessions', '/api/ask', '/api/knowledge?q=guardian', '/api/hello']) {
+    assert.equal((await call(`${path}${path.includes('?') ? '&' : '?'}at=${then}`)).status, 400, path);
+  }
+  // A moment inside the kept days at which nothing was written: said so, never the view of now.
+  const none = await call(`/api/estate?at=${then - 86_400_000}`);
+  assert.equal(none.status, 400);
+  assert.match(String(none.json['error']), /nothing is kept/);
+  // The heat-map takes a site and a window and nothing else.
+  for (const path of ['/api/live/heat', '/api/live/heat?site=nowhere', '/api/live/heat?site=aur&minutes=abc', '/api/live/heat?site=aur&minutes=-5', '/api/live/heat?site=aur&x=1', '/api/live/heat?site=aur&site=ny51', '/api/live/history?site=aur']) assert.equal((await call(path)).status, 400, path);
+  const heat = (await call('/api/live/heat?site=aur&minutes=999999')).json;
+  assert.ok(JSON.stringify(heat).length < 400_000, 'a window is clamped');
+  const h = (await call('/api/live/history')).json;
+  assert.ok((h['runs'] as { from: number; to: number }[]).some((r) => r.from <= then && r.to >= then));
+});
+
+test('display: a person can set motion, rate and density to the offered values only', async (ctx) => {
+  if (!need(ctx)) return;
+  const good = { motion: false, fps: 15, density: 'low' };
+  assert.equal((await call('/api/settings/display', { body: { display: good }, token: null })).status, 401);
+  for (const display of [{ motion: 'no', fps: 15, density: 'low' }, { motion: true, fps: 60, density: 'low' }, { motion: true, fps: 31, density: 'low' }, { motion: true, fps: '30', density: 'low' }, { motion: true, fps: 30, density: 'huge' },
+    { motion: true, fps: 30 }, { fps: 30, density: 'low' }, 'off', 5, null, [true, 30, 'low']]) {
+    assert.equal((await call('/api/settings/display', { body: { display } })).status, 400, JSON.stringify(display));
+  }
+  assert.equal((await call('/api/settings/display', { body: {} })).status, 400);
+  const r = await call('/api/settings/display', { body: { display: { ...good, extra: 'x', webgl: true } } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json['display'], good, 'only the three named values are kept');
+  assert.deepEqual((await call('/api/estate')).json['display'], good);
+  const back = { motion: true, fps: 30, density: 'normal' };
+  assert.deepEqual((await call('/api/settings/display', { body: { display: back } })).json['display'], back);
+});
+
 test('rates: a person can set them only inside their bounds', async (ctx) => {
   if (!need(ctx)) return;
   assert.equal((await call('/api/settings/rates', { body: { rates: { fast: 1 } }, token: null })).status, 401);
@@ -435,6 +575,45 @@ test('knowledge: search and a document answer from the index, cleaned, and the q
     assert.ok(r.status === 400 || r.status === 404, `${bad} gave ${r.status}`);
   }
   for (const q of ['%22', '%22%20OR%201%3D1', 'body%3Ax*', 'NEAR(', '%00']) assert.equal((await call(`/api/knowledge?q=${q}`)).status, 200, q);
+});
+
+test('development: the clones are read from their files; no program is run, no link is followed, and what is not read is said', async (ctx) => {
+  if (!need(ctx)) return;
+  const sha = (c: string): string => c.repeat(40);
+  const git = join(clone, '.git');
+  mkdirSync(join(git, 'refs', 'heads'), { recursive: true }); mkdirSync(join(git, 'refs', 'remotes', 'origin'), { recursive: true });
+  writeFileSync(join(git, 'HEAD'), 'ref: refs/heads/master\n');
+  writeFileSync(join(git, 'refs', 'heads', 'master'), `${sha('a')}\n`);
+  writeFileSync(join(git, 'refs', 'remotes', 'origin', 'master'), `${sha('a')}\n`);
+  writeFileSync(join(git, 'refs', 'remotes', 'origin', 'deadman-1201'), `${sha('b')}\n`);
+  writeFileSync(join(git, 'refs', 'remotes', 'origin', 'not a branch;rm'), `${sha('c')}\n`);
+  writeFileSync(join(git, 'refs', 'remotes', 'origin', 'garbage-1202'), 'not a commit\n');
+  symlinkSync(join(dir, 'secret.txt'), join(git, 'refs', 'remotes', 'origin', 'linked-1203'));
+  writeFileSync(join(git, 'packed-refs'), `# pack-refs with: peeled fully-peeled sorted\n${sha('d')} refs/remotes/origin/packed-1204\n${sha('a')} refs/remotes/origin/merged-1205\n${sha('e')} refs/remotes/origin/../../HEAD\n${sha('f')} refs/tags/v1\n`);
+  writeFileSync(join(git, 'FETCH_HEAD'), '');
+  mkdirSync(join(clone, 'db', 'migrations'), { recursive: true });
+  for (const f of ['001_init.sql', '174_control_role.sql', '175_readonly_grants.sql', 'notes.txt', '9_x.sql', '176_Bad Name.sql']) writeFileSync(join(clone, 'db', 'migrations', f), '-- sample\n');
+  await call('/api/knowledge/rebuild', { body: {} });
+  for (let i = 0; i < 100 && !knowledge.status().ready; i++) await new Promise((r) => setTimeout(r, 30));
+  const d = (await call('/api/development')).json;
+  const [mm, own] = d['repos'] as { name: string; present: boolean; problem: string | null; branch: string | null; head: string | null; master: string | null; headAtMaster: boolean | null; fetchedAt: number | null; branches: { name: string; sha: string; atMaster: boolean }[] }[];
+  assert.ok(mm && own);
+  assert.equal(mm.name, 'MarketMaking'); assert.equal(mm.present, true); assert.equal(mm.branch, 'master'); assert.equal(mm.head, sha('a')); assert.equal(mm.master, sha('a')); assert.equal(mm.headAtMaster, true);
+  assert.equal(typeof mm.fetchedAt, 'number');
+  // A name that is not a plain branch name, a ref that is not a commit, a link and a ref that climbs out are all left out.
+  assert.deepEqual(mm.branches, [{ name: 'deadman-1201', sha: sha('b'), atMaster: false }, { name: 'merged-1205', sha: sha('a'), atMaster: true }, { name: 'packed-1204', sha: sha('d'), atMaster: false }]);
+  // The other clone of this test is a bare folder: said, not guessed.
+  assert.equal(own.present, false); assert.match(String(own.problem), /not a plain folder|no clone/);
+  assert.deepEqual(d['migrations'], { present: true, count: 3, newest: [{ n: 175, name: 'readonly_grants' }, { n: 174, name: 'control_role' }, { n: 1, name: 'init' }], highest: 175 });
+  // The build matrix is the Core's own reading of the boxes, beside master; the records come from the index.
+  const builds = d['builds'] as { sites: { site: string; services: { service: string; sha: string | null; stamp: { at: number | null; stale: boolean } }[] }[] };
+  assert.deepEqual(builds.sites.map((x) => x.site), ['aur', 'ny51', 'ny5']);
+  assert.equal(builds.sites[0]?.services[0]?.sha, '0123456789abcdef0123456789abcdef01234567');
+  assert.equal(builds.sites[2]?.services[0]?.sha, null);
+  assert.deepEqual((d['records'] as { path: string; title: string }[]).map((r) => r.path), ['docs/program_records/2026-12/DEADMAN-1201.md']);
+  assert.deepEqual((d['notRead'] as { what: string }[]).map((x) => x.what), ['Pull requests and their checks', 'Pending migrations per site', 'Last gate report']);
+  assert.ok(!JSON.stringify(d).includes('outside the interface folder') && !JSON.stringify(d).includes('hunter2'));
+  assert.equal(host.running(), 0, 'a program was started for the Development page');
 });
 
 test('ask: with no account connected a question is refused and nothing is started', async (ctx) => {

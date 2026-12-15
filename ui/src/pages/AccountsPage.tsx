@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api, effective, type Account, type Accounts, type SessionRec, type UsageWindow } from '../api';
 import { ago, pct, until } from '../format';
-import { useNow } from '../hooks';
+import { useRealNow } from '../hooks';
 import { Term } from '../Term';
 
 export function Gauge({ name, w, now, stop }: { name: string; w: UsageWindow; now: number; stop: number }): JSX.Element {
@@ -45,7 +45,7 @@ function Row({ a, recommended, stop, now, onConnect, onRename, busy }: { a: Acco
 }
 
 export function AccountsPage({ data, error, reload }: { data: Accounts | null; error: string | null; reload: () => void }): JSX.Element {
-  const now = useNow(5000);
+  const now = useRealNow(5000);
   const [conn, setConn] = useState<SessionRec | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

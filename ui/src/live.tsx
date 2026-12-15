@@ -1,5 +1,6 @@
 // Small parts every estate page uses: how old a value is, a state pill, a line chart, numbers.
 import type { ReactNode } from 'react';
+import { useReplay } from './hooks';
 import type { LoginView, Point, Stamp } from './api';
 
 export const SITE_NAME: Record<string, string> = { aur: 'AUR · Chicago', ny51: 'NY51 · New York main', ny5: 'NY5 · New York standby' };
@@ -84,7 +85,9 @@ export function Tabs<T extends string>({ value, options, onChange, label }: { va
 
 /** What to say instead of a page of empty tables when nothing is being read. */
 export function NoSource({ source, paused }: { source: string; paused: boolean }): JSX.Element | null {
+  const replay = useReplay();
   if (source === 'off') return <p className="banner2">The Core was started without a source, so nothing is read. Start it with <span className="mono">--live</span>, or with <span className="mono">--replay fixtures/live-sample.json</span> to see made-up data.</p>;
+  if (paused && replay !== null) return <p className="banner2 warn">At the moment shown, collection was paused: nothing was being read then. What is shown is what had last been read before it.</p>;
   if (paused) return <p className="banner2 warn">Collection is paused: nothing is being read and every link is closed. What is shown is what was last read. Press Resume in the top bar to read again.</p>;
   if (source === 'replay') return <p className="banner2">This is a recorded fixture, not the estate. The numbers do not change.</p>;
   return null;

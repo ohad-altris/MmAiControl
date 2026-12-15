@@ -19,7 +19,10 @@ import { Guard } from '../guard/guard.js';
 import { LiveTransport, type Transport } from '../guard/transport.js';
 import { LinkManager } from '../link/manager.js';
 import { CONTROL_USER, NON_DISPLAY_IDS, SEAT_GROUPS, SEAT_LABEL, SERVICES, SITES, isSeatGroup, isSite, type SeatGroup, type Service, type Site } from '../sites.js';
-import { Store, type AccessFilter } from '../store/db.js';
+import { RETENTION, SNAPSHOT_KEY_MS, Store, type AccessFilter, type IncidentRow } from '../store/db.js';
+import { applyTo, compact, diff, expand, isOps, type Json } from './history.js';
+import { WATCHER, type SeatFacts, type SiteFacts, type WatchFacts } from '../watch/rules.js';
+import type { WatchStore } from '../watch/watcher.js';
 import { Collector, RATE_BOUNDS, TIERS, cleanRates, mergeRates, type DbTask, type HttpTask, type LinkPhase, type Rates, type Task, type Tier } from './collector.js';
 import {
   emptyTrading, readAutoCenter, readBlackoutSeats, readBreakdown, readCalendar, readCarry, readCarryChecks, readCarryDaily, readCatalogue, readConfigRows, readCreditLine, readForward,
@@ -67,6 +70,24 @@ const MAINTAIN_MORE_MS = 5000;
 const FUTURE_MS = 5000;
 const THE_CORE = 'the Core';
 const LOGIN_EVERY_MS = 5000;
+/** How often what the views say is written down for the time scrubber. */
+export const SNAP_EVERY_MS = 10_000;
+/** After this many rows of changes a whole copy is written again. */
+const SNAP_MAX_CHANGES = 400;
+/** How many instruments with resting orders are written down per site. */
+const RESTING_KEPT = 400;
+/** A look counts for the moments up to this long after it: one and a half times the pace of the looks. After that the application was not looking. */
+const LOOK_GRACE_MS = 1.5 * SNAP_EVERY_MS;
+/** Parts of a view that are not kept with it: charts and lists that are read from their own tables for the moment shown. */
+const SNAP_DROP: ReadonlySet<string> = new Set(['series', 'latency', 'linkSeries', 'tasks', 'pulses', 'display']);
+/** A fill is drawn on the map for this long after it happened. */
+const PULSE_MS = 60_000;
+const HEAT_STEP_MS = 30_000;
+export interface Display { readonly motion: boolean; readonly fps: number; readonly density: 'low' | 'normal' | 'high' }
+const DISPLAY_DEFAULT: Display = { motion: true, fps: 30, density: 'normal' };
+const FPS_CHOICES: readonly number[] = [10, 15, 20, 30];
+/** A name from a box that is shown as one: it has a letter, so a number cannot pass as a name. */
+const nameOk = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_. -]{1,24}$/.test(v) && /[A-Za-z]/.test(v);
 /** A route of Sentinel that answered with an error status is not asked again for this long: each such answer writes an audit row there. */
 const ERROR_HOLD_MS = 600_000;
 const DAY_MS = 86_400_000;
@@ -107,10 +128,22 @@ export class LiveEstate {
   private readonly model: Record<Site, SiteModel>;
   private readonly lastSample = new Map<string, number>();
   private readonly linkRtt = new Map<Site, number | null>();
+  /** The sites of which a service answered its health check since this Core started. A site that never did is "not read", not a failure the Watcher opens. */
+  private readonly reachedSites = new Set<Site>();
+  /** Since when the link to a site has failed without having been up again, and what it said. A pause closes the links on purpose and empties this. */
+  private readonly linkFailed = new Map<Site, { since: number; detail: string }>();
   private maintainTimer: NodeJS.Timeout | null = null;
   private pausedBy: string | null = null;
   private pausedAt: number | null = null;
   private startedAt: number | null = null;
+  private snapTimer: NodeJS.Timeout | null = null;
+  private readonly snapLast = new Map<string, { kept: Json; keyTs: number; n: number }>();
+  private snapTs = 0;
+  /** The last look of this run that was written down. */
+  private snapLooked = 0;
+  /** When this run of the Core first wrote the views down: the name of its stretch in the history. */
+  private snapRun: number | null = null;
+  private readonly rebuiltCache = new Map<string, { view: Json; ts: number } | null>();
 
   constructor(private readonly o: LiveOptions) {
     this.now = o.now ?? Date.now;
@@ -162,7 +195,11 @@ export class LiveEstate {
         openLink: async (site: Site) => { const st = await links.up(site); return { up: st.state === 'up', detail: st.detail }; },
         linkAlive: (site: Site) => links.status(site).state === 'up',
       } : {}),
-      onLink: (site, phase) => { if (phase !== 'up') { this.linkRtt.set(site, null); if (phase === 'failed') this.store.link(site, false, null); } },
+      onLink: (site, phase, detail) => {
+        if (phase !== 'up') { this.linkRtt.set(site, null); if (phase === 'failed') this.store.link(site, false, null); }
+        if (phase === 'failed') this.linkFailed.set(site, { since: this.linkFailed.get(site)?.since ?? this.now(), detail });
+        else if (phase === 'up' || phase === 'off') this.linkFailed.delete(site);
+      },
     });
     if (damaged) { this.fault = 'the database could not be opened and was put aside; a new one was started'; this.applyPause(true, THE_CORE); this.store.setSetting('paused', '1'); this.store.setSetting('pausedBy', THE_CORE); }
     else if (this.store.setting('paused') === '1') this.applyPause(true, this.store.setting('pausedBy') ?? 'an earlier run');
@@ -185,6 +222,8 @@ export class LiveEstate {
     this.loginTick();
     this.loginTimer = setInterval(() => { this.loginTick(); }, LOGIN_EVERY_MS);
     this.loginTimer.unref();
+    this.snapTimer = setInterval(() => { this.snapshot(); }, SNAP_EVERY_MS);
+    this.snapTimer.unref();
   }
 
   /**
@@ -229,6 +268,7 @@ export class LiveEstate {
     this.collector?.stop();
     if (this.maintainTimer) clearTimeout(this.maintainTimer);
     if (this.loginTimer) clearInterval(this.loginTimer);
+    if (this.snapTimer) clearInterval(this.snapTimer);
     this.guard?.pause();
     this.box?.pause();
     this.db?.pause();
@@ -241,7 +281,7 @@ export class LiveEstate {
   private applyPause(paused: boolean, by: string): void {
     if (!this.collector || !this.guard || !this.box) return;
     this.collector.setPaused(paused);
-    if (paused) { this.guard.pause(); this.box.pause(); this.db?.pause(); this.links?.downAll(); this.pausedBy = by; this.pausedAt = this.now(); }
+    if (paused) { this.guard.pause(); this.box.pause(); this.db?.pause(); this.links?.downAll(); this.linkFailed.clear(); this.pausedBy = by; this.pausedAt = this.now(); }
     else { this.guard.resume(); this.box.resume(); this.db?.resume(); this.pausedBy = null; this.pausedAt = null; }
   }
 
@@ -412,6 +452,7 @@ export class LiveEstate {
         done: (r, failure) => {
           const state = r ? r.status : failure === 'timeout' ? 'timeout' : failure === 'unreachable' ? 'no answer' : 'error';
           if (this.stopped) return;
+          if (state === 200) this.reachedSites.add(site);
           m.health[service] = { state, ms: r ? r.ms : null, at: this.now(), checks: r && r.ok ? readHealthChecks(r.text) : {} };
           if (service === 'conduitAdmin') {
             // The dead-man is read with Conduit's health. When that read fails the last value stays,
@@ -583,6 +624,7 @@ export class LiveEstate {
         openPositions: mine.filter(hasNet).length, positionsStamp: this.stamp(m.positions, 'normal'),
         quoting: { both: quoted.filter((r) => r.bidQty !== null && r.askQty !== null).length, one: quoted.filter((r) => (r.bidQty === null) !== (r.askQty === null)).length },
         fills: filled.get(g)?.n ?? 0, lastFillAt: filled.get(g)?.last ?? null,
+        ...this.cardsOf(site, g, quoted),
         ...this.seatMore(site, g, (() => {
           // What a reason may be built on: only what was read just now. An old reading explains nothing about now.
           const conduit = this.fresh(m.conduit, 'metrics');
@@ -598,6 +640,27 @@ export class LiveEstate {
         })()),
       };
     });
+  }
+
+  /**
+   * The quoter cards of a seat for the map: one entry per instrument the seat has orders resting on, and, where the
+   * login read the cards, one per card that rests nothing (held when it is enabled, off when it is not).
+   * Sizes are the desk's own resting quantities. Null when the resting orders were not read just now.
+   */
+  private cardsOf(site: Site, g: SeatGroup, quoted: readonly { instrumentId: number; bidQty: number | null; askQty: number | null }[]): { cards: { name: string; state: 'both' | 'one' | 'held' | 'off'; size: number }[] | null; cardsRead: boolean; cardsLeftOut: number } {
+    if (this.fresh(this.model[site].working, 'fast') === null) return { cards: null, cardsRead: false, cardsLeftOut: 0 };
+    const out: { name: string; state: 'both' | 'one' | 'held' | 'off'; size: number }[] = quoted.map((r) => ({
+      name: this.symbol(site, r.instrumentId), state: r.bidQty !== null && r.askQty !== null ? 'both' as const : 'one' as const, size: Math.max(0, r.bidQty ?? 0) + Math.max(0, r.askQty ?? 0),
+    })).sort((a, b) => b.size - a.size);
+    const cards = this.fresh(this.trading[site].quoters, 'health');
+    // An instrument that rests orders is not "held", whichever seat its orders were counted under: a new instrument has no
+    // position, fill or allocation yet, so the site's own data does not say whose it is, while Sentinel's card does.
+    const resting = new Set([...quoted.map((r) => r.instrumentId), ...(this.model[site].working.value?.rows ?? []).filter((r) => r.orders > 0).map((r) => r.instrumentId)]);
+    for (const c of cards ?? []) {
+      if (c.instrumentId === null || resting.has(c.instrumentId) || this.ownerOf(site, c.instrumentId, c.id) !== g) continue;
+      out.push({ name: this.symbol(site, c.instrumentId), state: c.enabled ? 'held' : 'off', size: 0 });
+    }
+    return { cards: out.slice(0, 24), cardsRead: cards !== null, cardsLeftOut: Math.max(0, out.length - 24) };
   }
 
   /** What the read-only login adds to a seat: TRADER, blackout, its Guardian watchdog, its own book, and why it is dark when it is. */
@@ -657,6 +720,9 @@ export class LiveEstate {
       quoting: this.quoting(site),
       flags: engine ? { trader: engine.traderEnabled, quoter: engine.quoterEnabled, submitReady: engine.submitReady, coverHaltInstruments: engine.coverHaltInstruments } : null,
       staleFeeds: engine?.staleFeeds ?? null,
+      // How late the relay of New York books runs into this engine, where it takes one. Milliseconds, read with the engine's metrics.
+      relay: engine?.relay ?? null, relayStamp: this.stamp(m.engine, 'metrics'),
+      venues: [...new Set(m.recentFills.map((f) => f.venue).filter(nameOk))].sort().slice(0, 6),
       windows: m.conduit.value?.sessions ?? null, windowsStamp: this.stamp(m.conduit, 'metrics'),
       // Armed means the gateway is closed when the windows are lost. Disabling every quoter as well is a second, separate setting.
       deadman: m.deadman.value ? { enabled: m.deadman.value.enabled, armed: m.deadman.value.armed, disableAll: m.deadman.value.disableAll } : null, deadmanStamp: this.stamp(m.deadman, 'health'),
@@ -677,7 +743,34 @@ export class LiveEstate {
       sites: SITES.map((s) => this.siteSummary(s)),
       lastMinute: Object.fromEntries(SITES.map((s) => { const t = perMin.find((x) => x.site === s); return [s, { sent: t?.sent ?? 0, failed: t?.failed ?? 0, refused: t?.refused ?? 0 }]; })),
       master: this.master(),
+      pulses: this.pulses(this.now()), display: this.display(),
     };
+  }
+
+  /** The desk's own fills of the last minute, for the map: who, which side, how many, where. No price. */
+  private pulses(at: number): { id: string; site: Site; seat: SeatGroup | null; side: string; qty: number; venue: string | null; ts: number }[] {
+    const live = at >= this.now() - 1000;
+    const rows = live
+      ? SITES.flatMap((site) => this.model[site].recentFills.filter((f) => f.ts > at - PULSE_MS && f.ts <= at + FUTURE_MS).map((f) => ({ site, f })))
+      : this.store.fills({ beforeTs: at + 1, limit: 200 }).filter((r) => r.ts > at - PULSE_MS && isSite(r.site)).map((r) => ({ site: r.site as Site, f: r.fill as Fill }));
+    return rows.slice(-120).map(({ site, f }) => ({ id: String(f.id).slice(0, 80), site, seat: isSeatGroup(f.seat) ? f.seat : null, side: f.side === 'BUY' || f.side === 'SELL' ? f.side : '?', qty: Number.isFinite(f.qty) ? f.qty : 0, venue: nameOk(f.venue) ? f.venue : null, ts: f.ts }));
+  }
+
+  /** How the map moves: a person's choice, kept in the database. */
+  display(): Display {
+    try {
+      const v = JSON.parse(this.store.setting('display') ?? 'null') as Partial<Display> | null;
+      if (v && typeof v.motion === 'boolean' && FPS_CHOICES.includes(v.fps as number) && (v.density === 'low' || v.density === 'normal' || v.density === 'high')) return { motion: v.motion, fps: v.fps as number, density: v.density };
+    } catch { /* not a setting this version wrote */ }
+    return DISPLAY_DEFAULT;
+  }
+
+  setDisplay(input: unknown): Display {
+    const v = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+    if (typeof v['motion'] !== 'boolean' || !FPS_CHOICES.includes(v['fps'] as number) || (v['density'] !== 'low' && v['density'] !== 'normal' && v['density'] !== 'high')) throw new ViewError('not a display setting');
+    const d: Display = { motion: v['motion'], fps: v['fps'] as number, density: v['density'] };
+    if (!this.store.setSetting('display', JSON.stringify(d))) throw new ViewError('the setting could not be saved');
+    return d;
   }
 
   /** The commit master pointed at when the local MarketMaking clone was last fetched. A file read; git is not run. */
@@ -745,7 +838,7 @@ export class LiveEstate {
     };
   }
 
-  fills(q: { site?: unknown; seat?: unknown; strategy?: unknown; beforeTs?: unknown; beforeId?: unknown; limit?: unknown }): Record<string, unknown> {
+  fills(q: { site?: unknown; seat?: unknown; strategy?: unknown; beforeTs?: unknown; beforeId?: unknown; limit?: unknown }, asOf?: number): Record<string, unknown> {
     if (q.site !== undefined && !isSite(q.site)) throw new ViewError('unknown site');
     if (q.seat !== undefined && !isSeatGroup(q.seat)) throw new ViewError('unknown seat');
     if (q.strategy !== undefined && (typeof q.strategy !== 'string' || !/^[\w.:-]{1,40}$/.test(q.strategy))) throw new ViewError('bad strategy');
@@ -757,17 +850,17 @@ export class LiveEstate {
       ...(q.site !== undefined ? { site: q.site } : {}), ...(q.seat !== undefined ? { seat: q.seat } : {}), ...(q.strategy !== undefined ? { strategy: q.strategy } : {}),
       ...(q.beforeTs !== undefined ? { beforeTs: q.beforeTs } : {}), ...(q.beforeId !== undefined ? { beforeId: q.beforeId } : {}), limit: limit + 1,
     }).map((r) => ({ site: r.site as Site, ...(r.fill as Fill) }));
-    const strategies = this.store.fillStrategies(this.now() - 7 * 86_400_000, q.site);
+    const strategies = this.store.fillStrategies((asOf ?? this.now()) - 7 * 86_400_000, q.site, asOf);
     return {
       now: this.now(), rows: rows.slice(0, limit).map((f) => ({ ...f, symbol: this.symbol(f.site, f.instrumentId) })), more: rows.length > limit, strategies,
       sites: SITES.map((s) => ({ site: s, sessionDate: this.model[s].fills.value?.sessionDate ?? null, total: this.model[s].fills.value?.total ?? null, stamp: this.stamp(this.model[s].fills, 'normal'), error: this.model[s].fills.error })),
     };
   }
 
-  access(f: AccessFilter): Record<string, unknown> {
+  access(f: AccessFilter, asOf?: number): Record<string, unknown> {
     if (f.site !== undefined && !isSite(f.site)) throw new ViewError('unknown site');
-    const t = this.now();
-    return { now: t, rows: this.store.access(f), totals: this.store.accessTotals(t - 3_600_000), routes: this.store.accessByRoute(t - 3_600_000) };
+    const t = asOf ?? this.now();
+    return { now: t, rows: this.store.access(asOf === undefined ? f : { ...f, untilTs: asOf }), totals: this.store.accessTotals(t - 3_600_000, asOf), routes: this.store.accessByRoute(t - 3_600_000, asOf) };
   }
 
   // ---------------------------------------------------------------- views of what the read-only login reads
@@ -859,7 +952,7 @@ export class LiveEstate {
   }
 
   /** One stream of events from every site: operator messages, executed hunts, configuration versions. From the local database. */
-  timeline(q: { site?: unknown; kind?: unknown; seat?: unknown; severity?: unknown; beforeTs?: unknown; beforeId?: unknown; beforeSite?: unknown; beforeKind?: unknown; limit?: unknown; hours?: unknown }): Record<string, unknown> {
+  timeline(q: { site?: unknown; kind?: unknown; seat?: unknown; severity?: unknown; beforeTs?: unknown; beforeId?: unknown; beforeSite?: unknown; beforeKind?: unknown; limit?: unknown; hours?: unknown }, asOf?: number): Record<string, unknown> {
     if (q.site !== undefined && !isSite(q.site)) throw new ViewError('unknown site');
     if (q.kind !== undefined && q.kind !== 'message' && q.kind !== 'hunt' && q.kind !== 'config') throw new ViewError('unknown kind of event');
     if (q.seat !== undefined && !isSeatGroup(q.seat)) throw new ViewError('unknown seat');
@@ -872,14 +965,323 @@ export class LiveEstate {
     if (q.beforeKind !== undefined && q.beforeKind !== 'message' && q.beforeKind !== 'hunt' && q.beforeKind !== 'config') throw new ViewError('bad event id');
     const limit = typeof q.limit === 'number' && Number.isInteger(q.limit) ? Math.min(500, Math.max(1, q.limit)) : 200;
     const hours = typeof q.hours === 'number' && Number.isInteger(q.hours) ? Math.min(24 * 90, Math.max(1, q.hours)) : 24;
-    const t = this.now();
+    const t = asOf ?? this.now();
     const rows = this.store.events({
       ...(q.site !== undefined ? { site: q.site } : {}), ...(q.kind !== undefined ? { kind: q.kind } : {}), ...(q.seat !== undefined ? { seat: q.seat } : {}), ...(q.severity !== undefined ? { severity: q.severity } : {}),
-      ...(q.beforeTs !== undefined ? { beforeTs: q.beforeTs } : {}), ...(q.beforeId !== undefined ? { beforeId: q.beforeId, beforeSite: q.beforeSite as string, beforeKind: q.beforeKind as string } : {}), sinceTs: t - hours * 3_600_000, limit: limit + 1,
+      ...(q.beforeTs !== undefined ? { beforeTs: q.beforeTs } : asOf !== undefined ? { beforeTs: asOf + 1 } : {}), ...(q.beforeId !== undefined ? { beforeId: q.beforeId, beforeSite: q.beforeSite as string, beforeKind: q.beforeKind as string } : {}), sinceTs: t - hours * 3_600_000, limit: limit + 1,
     }).map((r) => ({ site: r.site as Site, ...(r.event as TimelineEvent) }));
     return {
-      now: t, hours, rows: rows.slice(0, limit), more: rows.length > limit, counts: this.store.eventCounts(t - hours * 3_600_000, q.site),
+      now: t, hours, rows: rows.slice(0, limit), more: rows.length > limit, counts: this.store.eventCounts(t - hours * 3_600_000, q.site, asOf),
       sites: SITES.map((s) => { const tr = this.trading[s]; return { site: s, verdict: this.verdict(s), login: this.loginOf(s), messages: { stamp: this.stampEvery(tr.messages, 'health', 20_000), error: tr.messages.error }, hunts: { stamp: this.stamp(tr.hunts, 'slow'), error: tr.hunts.error }, configs: { stamp: this.stamp(tr.configs, 'slow'), error: tr.configs.error } }; }),
+    };
+  }
+
+  // ---------------------------------------------------------------- the time scrubber: what the views said
+
+  /** Our own resting size per instrument, at the top of each side. It is what the quote heat-map is drawn from. No market data. */
+  resting(siteIn: unknown): Record<string, unknown> {
+    const site = this.site(siteIn); const m = this.model[site]; const seatOf = this.seatOf(site);
+    const rows = (m.working.value?.rows ?? []).filter((r) => r.orders > 0).map((r) => ({ id: r.instrumentId, symbol: this.symbol(site, r.instrumentId), seat: seatOf.get(r.instrumentId) ?? null, size: Math.max(0, r.bidQty ?? 0) + Math.max(0, r.askQty ?? 0), sides: (r.bidQty !== null ? 1 : 0) + (r.askQty !== null ? 1 : 0) }))
+      .sort((a, b) => a.id - b.id);
+    return { site, now: this.now(), stamp: this.stamp(m.working, 'fast'), error: m.working.error, rows: rows.slice(0, RESTING_KEPT), leftOut: Math.max(0, rows.length - RESTING_KEPT) };
+  }
+
+  /** Every view that is written down, by the name it is kept under. */
+  private snapViews(): [name: string, make: () => unknown][] {
+    const out: [string, () => unknown][] = [['overview', () => this.overview()], ['seats', () => this.seats()], ['pnl', () => this.pnl()]];
+    for (const site of SITES) {
+      out.push([`site:${site}`, () => this.siteDetail(site)], [`positions:${site}`, () => this.positions(site, 'physical')], [`books:${site}`, () => this.books(site)],
+        // The hunts of a moment are read from the events table when it is shown again.
+        [`hunters:${site}`, () => { const h = this.hunters(site); return { ...h, hunts: { ...(h['hunts'] as Record<string, unknown>), rows: [] } }; }],
+        [`rolls:${site}`, () => this.rolls(site)], [`volbot:${site}`, () => this.volbot(site)], [`reference:${site}`, () => this.reference(site)], [`resting:${site}`, () => this.resting(site)]);
+    }
+    return out;
+  }
+
+  /**
+   * Writes down what every view says now, as the changes since the time before. Called every SNAP_EVERY_MS while the
+   * Core has a source. It reads nothing from the estate: the views are made from what was already read.
+   */
+  snapshot(): void {
+    if (!this.collector || this.stopped) return;
+    const t = this.now();
+    // A clock that went back, in this run or since an earlier one: a row with an earlier time would be applied before the ones already written.
+    if (this.snapTs === 0) this.snapTs = Math.max(0, ...this.store.snapRuns(t - RETENTION.snapshotMs - SNAPSHOT_KEY_MS).map((r) => r.to));
+    if (t <= this.snapTs) return;
+    // A stretch without a look inside one run (writes that failed, a frozen machine, a clock set forward) is a gap like
+    // the one between two runs: the looks after it are a new stretch, and begin with whole copies.
+    if (this.snapRun === null || (this.snapLooked !== 0 && t - this.snapLooked > LOOK_GRACE_MS)) { this.snapRun = t; this.snapLast.clear(); }
+    for (const [name, make] of this.snapViews()) {
+      let kept: Json;
+      try { kept = compact(make(), SNAP_DROP); } catch { continue; }
+      const last = this.snapLast.get(name);
+      const ops = last ? diff(last.kept, kept) : null;
+      if (ops !== null && ops.length === 0 && last && t - last.keyTs < SNAPSHOT_KEY_MS) continue;
+      const changes = ops === null ? null : JSON.stringify(ops);
+      const whole = !last || changes === null || t - last.keyTs >= SNAPSHOT_KEY_MS || last.n >= SNAP_MAX_CHANGES || changes.length > 100_000;
+      if (!this.store.snapKeep(name, t, whole, whole ? JSON.stringify(kept) : changes)) return;
+      this.snapLast.set(name, whole || !last ? { kept, keyTs: t, n: 0 } : { kept, keyTs: last.keyTs, n: last.n + 1 });
+    }
+    if (this.store.snapBeat(this.snapRun, t)) { this.snapTs = t; this.snapLooked = t; }
+    this.rebuiltCache.clear();
+  }
+
+  /** What a view said at a moment, as it was kept; null when nothing that old or that recent is kept. */
+  private rebuilt(name: string, at: number): { view: Json; ts: number } | null {
+    const key = `${name}@${at}`;
+    const hit = this.rebuiltCache.get(key);
+    if (hit !== undefined) return hit;
+    let out: { view: Json; ts: number } | null = null;
+    try {
+      const rows = this.store.snapAt(name, at);
+      const from = rows.map((r) => r.whole).lastIndexOf(true);
+      if (from >= 0) {
+        let v = JSON.parse((rows[from] as { json: string }).json) as Json;
+        for (const r of rows.slice(from + 1)) { const ops: unknown = JSON.parse(r.json); if (!isOps(ops)) throw new Error('not a list of changes'); v = applyTo(v, ops); }
+        out = { view: v, ts: (rows[rows.length - 1] as { ts: number }).ts };
+      }
+    } catch { out = null; /* a row that cannot be read: that moment is not shown, rather than shown wrong */ }
+    if (this.rebuiltCache.size > 64) this.rebuiltCache.clear();
+    this.rebuiltCache.set(key, out);
+    return out;
+  }
+
+  /** Whether the application was looking at a moment, and the last time it looked at or before it. */
+  private lookedAt(at: number): { covered: boolean; beat: number | null } {
+    const runs = this.store.snapRuns(at - RETENTION.snapshotMs - SNAPSHOT_KEY_MS).filter((r) => r.from <= at);
+    const run = runs[runs.length - 1];
+    if (!run) return { covered: false, beat: null };
+    return { covered: at <= run.to + LOOK_GRACE_MS, beat: Math.min(at, run.to) };
+  }
+
+  /** A moment the scrubber may name, for a view that keeps its own history (the incidents): checked like any other. */
+  momentOf(atIn: unknown): number { return this.moment(atIn); }
+
+  private moment(atIn: unknown): number {
+    const t = this.now();
+    if (typeof atIn !== 'number' || !Number.isInteger(atIn) || atIn > t + FUTURE_MS || atIn < t - RETENTION.snapshotMs) throw new ViewError('that moment is not kept: the scrubber goes back seven days');
+    return Math.min(atIn, t);
+  }
+
+  /** What the scrubber can go to: the stretches of time the application was looking in, within the last seven days. */
+  history(): Record<string, unknown> {
+    // Seven days, or less: when the database reached its cap the oldest history went first, and what is gone is not offered.
+    const t = this.now(); const from = Math.max(t - RETENTION.snapshotMs, this.store.snapOldest() ?? t);
+    return { now: t, from, every: SNAP_EVERY_MS, keptMs: RETENTION.snapshotMs, source: this.source, runs: this.store.snapRuns(from).filter((r) => r.to >= from).map((r) => ({ from: Math.max(from, r.from), to: r.to })).slice(-500) };
+  }
+
+  /**
+   * A view as it was at a moment. It is made from what was written down then and from the tables of history,
+   * and never from the model of now. Every reading on it carries the time of then; when the application was not
+   * running at that moment, every reading is marked old. `replay` on the answer says which it is.
+   */
+  replay(name: string, q: Record<string, unknown>, atIn: unknown): Record<string, unknown> {
+    const at = this.moment(atIn);
+    const look = this.lookedAt(at);
+    const note = (kept: number | null): Record<string, unknown> => ({ at, covered: look.covered, lookedAt: look.beat, keptAt: kept });
+    const kept = (view: string): Record<string, unknown> => {
+      const r = this.rebuilt(view, at);
+      if (r === null || look.beat === null) throw new ViewError('nothing is kept for that moment');
+      // The states of a view (a verdict, a link, a count) are not readings with a time of their own: for a moment nobody
+      // was looking they cannot be marked old one by one, so the view is not shown at all. The scrubber says where the last look was.
+      if (!look.covered) throw new ViewError('the application was not looking at that moment');
+      const v = expand(r.view, look.beat, look.covered) as Record<string, unknown>;
+      return { ...v, now: at, replay: note(r.ts) };
+    };
+    // A list at a moment ends there, whatever place in it the caller names.
+    const until = (f: Record<string, unknown>): Record<string, unknown> => (typeof f['beforeTs'] === 'number' && f['beforeTs'] <= at + 1 ? f
+      : Object.fromEntries([...Object.entries(f).filter(([k]) => !k.startsWith('before')), ['beforeTs', at + 1]]));
+    switch (name) {
+      case 'overview': return { ...kept('overview'), pulses: this.pulses(at), display: this.display() };
+      case 'seats': return kept('seats');
+      case 'pnl': { const v = kept('pnl'); return { ...v, sites: (v['sites'] as Record<string, unknown>[]).map((s) => ({ ...s, series: this.store.metricSeries(String(s['site']), 'pnl.total', at - 12 * 3_600_000, 240, at) })) }; }
+      case 'site': {
+        const site = this.site(q['site']); const v = kept(`site:${site}`);
+        return { ...v, tasks: [], linkSeries: this.store.linkSeries(site, at - 6 * 3_600_000, 240, at),
+          services: (v['services'] as Record<string, unknown>[]).map((x) => ({ ...x, latency: this.store.metricSeries(site, `health.${String(x['service'])}.ms`, at - 3_600_000, 120, at) })) };
+      }
+      case 'positions': {
+        const site = this.site(q['site']); const book = q['book'] ?? 'physical';
+        if (book !== 'physical' && !isSeatGroup(book)) throw new ViewError('unknown book');
+        const v = kept(`positions:${site}`);
+        if (book === 'physical') return v;
+        const rows = (v['rows'] as (Position & { markStale?: boolean })[]).filter((p) => p.seat === book);
+        return { ...v, book, rows, totals: pnlOf(rows), staleMarks: rows.filter((p) => p.markStale).length };
+      }
+      case 'books': return kept(`books:${this.site(q['site'])}`);
+      case 'hunters': {
+        const site = this.site(q['site']); const v = kept(`hunters:${site}`);
+        return { ...v, hunts: { ...(v['hunts'] as Record<string, unknown>), rows: this.store.events({ site, kind: 'hunt', beforeTs: at + 1, limit: 60 }).map((r) => r.event) }, series: this.store.metricSeries(site, 'hunters.armed', at - 12 * 3_600_000, 240, at) };
+      }
+      case 'rolls': return kept(`rolls:${this.site(q['site'])}`);
+      case 'volbot': return kept(`volbot:${this.site(q['site'])}`);
+      case 'reference': return kept(`reference:${this.site(q['site'])}`);
+      // These three are lists from their own tables: at a moment they end there. What they say of "now" (how fresh the read was) is not kept.
+      case 'fills': { const v = this.fills(until(q), at); return { ...v, now: at, replay: note(null), sites: SITES.map((s) => ({ site: s, sessionDate: null, total: null, error: null, stamp: { at: null, stale: true } })) }; }
+      // The state of a site and of its login beside the list are those of now: they are not given for another moment.
+      case 'timeline': return { ...this.timeline(until(q), at), replay: note(null), sites: [] };
+      case 'access': return { ...this.access(q, at), replay: note(null) };
+      default: throw new ViewError('this view has no history');
+    }
+  }
+
+  /**
+   * The quote heat-map: our own resting size per instrument over the last minutes before a moment (or before now),
+   * one column every 30 seconds, from what was written down. A cell is null where the orders were not read on time
+   * or the application was not looking. No market data: sizes are the desk's own orders.
+   */
+  heat(siteIn: unknown, atIn?: unknown, minutesIn?: unknown): Record<string, unknown> {
+    const site = this.site(siteIn);
+    const to = atIn === undefined ? this.now() : this.moment(atIn);
+    const minutes = typeof minutesIn === 'number' && Number.isInteger(minutesIn) ? Math.min(120, Math.max(5, minutesIn)) : 30;
+    const from = to - minutes * 60_000; const view = `resting:${site}`;
+    // Every row from the last whole copy before the window to its end, in order.
+    let rows = this.store.snapAt(view, to);
+    for (let i = 0; i < 4 && rows.length > 0 && (rows[0] as { ts: number }).ts > from; i++) {
+      const before = this.store.snapAt(view, (rows[0] as { ts: number }).ts - 1);
+      if (before.length === 0) break;
+      rows = [...before, ...rows];
+    }
+    const runs = this.store.snapRuns(from - SNAPSHOT_KEY_MS);
+    const looked = (t: number): boolean => runs.some((r) => r.from <= t && t <= r.to + LOOK_GRACE_MS);
+    const columns: number[] = []; for (let t = from + HEAT_STEP_MS; t <= to; t += HEAT_STEP_MS) columns.push(t);
+    const cells = new Map<number, { symbol: string; seat: string | null; sizes: (number | null)[]; max: number }>();
+    const read: boolean[] = []; const cut = new Set<number>();
+    let state: Json = null; let next = 0; let broken = false;
+    columns.forEach((c, ci) => {
+      for (; next < rows.length && (rows[next] as { ts: number }).ts <= c; next++) {
+        const r = rows[next] as { whole: boolean; json: string };
+        try { const j: unknown = JSON.parse(r.json); if (r.whole) { state = j as Json; broken = false; } else if (!broken && state !== null && isOps(j)) state = applyTo(state, j); else broken = true; } catch { broken = true; }
+      }
+      const st = state as { stamp?: unknown; rows?: unknown; leftOut?: unknown } | null;
+      // On time then: the stamp is the mark compact() leaves, not an old reading.
+      const ok = !broken && st !== null && typeof st === 'object' && looked(c) && typeof st.stamp === 'object' && st.stamp !== null && !Object.hasOwn(st.stamp, 'stale') && Array.isArray(st.rows);
+      read.push(ok);
+      if (!ok) return;
+      // More instruments rested orders than are written down: one that is not in the list is then not known to rest nothing.
+      if (typeof st.leftOut === 'number' && st.leftOut > 0) cut.add(ci);
+      for (const x of (st as { rows: { id?: unknown; symbol?: unknown; seat?: unknown; size?: unknown }[] }).rows) {
+        if (typeof x.id !== 'number' || typeof x.size !== 'number') continue;
+        let cell = cells.get(x.id);
+        if (!cell) { cell = { symbol: typeof x.symbol === 'string' ? x.symbol : `#${x.id}`, seat: typeof x.seat === 'string' ? x.seat : null, sizes: columns.map(() => null), max: 0 }; cells.set(x.id, cell); }
+        cell.sizes[ci] = x.size; cell.max = Math.max(cell.max, x.size);
+      }
+    });
+    // An instrument with nothing resting in a column that was read rests nothing there: that is a zero, not a gap.
+    const all = [...cells.entries()].map(([id, c]) => ({ id, symbol: c.symbol, seat: c.seat, max: c.max, sizes: c.sizes.map((v, i) => (read[i] ? v ?? (cut.has(i) ? null : 0) : null)) })).sort((a, b) => b.max - a.max);
+    return { site, now: this.now(), from, to, stepMs: HEAT_STEP_MS, columns, read, rows: all.slice(0, 60), leftOut: Math.max(0, all.length - 60), ...(atIn === undefined ? {} : { replay: { at: to, ...this.lookedAt(to) } }) };
+  }
+
+  /**
+   * The incidents the Watcher keeps, as a reading for Ask and the chats: those open now and those that closed in the
+   * last day. From the local database only; whether each is still being checked is said with it.
+   */
+  incidents(): Record<string, unknown> {
+    const t = this.now();
+    const row = (r: IncidentRow): Record<string, unknown> => ({ rule: r.rule, severity: r.severity, title: r.title, site: r.site, seat: r.seat, opened: r.opened, closed: r.closed,
+      // Who closed it, as a kind: a person's name is not part of a reading.
+      closedBy: r.closedBy === null ? null : r.closedBy === WATCHER ? 'the Watcher (the condition cleared)' : r.closedBy === 'rule switched off' ? 'its rule was switched off' : 'a person, by hand',
+      acked: r.acked, lastSeen: r.lastSeen, unknownSince: r.closed === null ? r.unknownSince : null, evidence: r.evidence.slice(0, 8) });
+    const open = this.store.incidents({ open: true, limit: 60 });
+    const closed = this.store.incidents({ open: false, sinceTs: t - 86_400_000, limit: 30 });
+    return { now: t, source: this.source, paused: this.paused, open: open.map(row), closed: closed.map(row) };
+  }
+
+  /** The part of the local database the Watcher keeps its incidents and its two settings in. Nothing else of the store is handed out. */
+  watchStore(): WatchStore {
+    const s = this.store;
+    return {
+      incidentOpen: (i) => s.incidentOpen(i), incidentSeen: (id, ts, title, ev) => s.incidentSeen(id, ts, title, ev), incidentUnknown: (id, since) => s.incidentUnknown(id, since),
+      incidentClose: (id, ts, by) => s.incidentClose(id, ts, by), incidentAck: (id, ts, by) => s.incidentAck(id, ts, by), incidentDiagnosis: (id, json) => s.incidentDiagnosis(id, json),
+      incidentNote: (id, ts, by, text) => s.incidentNote(id, ts, by, text), incidentNotes: (id) => s.incidentNotes(id), incident: (id) => s.incident(id), incidents: (f) => s.incidents(f),
+      incidentNoteCounts: (ids, at) => s.incidentNoteCounts(ids, at),
+      getSetting: (key) => s.setting(key), setSetting: (key, value) => s.setSetting(key, value),
+    };
+  }
+
+  /**
+   * What the Watcher's rules judge: the readings they rest on, each with whether it was made on time. Made from the
+   * model the views are made from; it reads nothing. No price is in it: a lot is a count and a time, a message a type.
+   */
+  watchFacts(accounts: { connected: number; usable: number } | null = null): WatchFacts {
+    const t = this.now();
+    const sites = SITES.map((site): SiteFacts => {
+      const m = this.model[site]; const tr = this.trading[site];
+      const tasks = this.collector?.tasks(site) ?? [];
+      const count = (state: string): number => tasks.filter((x) => x.state === state).length;
+      // "On time" for a rule: read within three of its tier's rates, as on the pages. A read the collector slowed down
+      // (a slow or failing box) arrives once a minute at most: while it arrives on that schedule it is still the reading of
+      // now, or a rule could never hold for its time exactly when a box is in trouble. A reading that stopped arriving is old.
+      const slowed = (tier: Tier): number => Math.max(0, ...tasks.filter((x) => x.tier === tier && x.state === 'backed off').map((x) => x.intervalMs));
+      const onTime = (p: { at: number | null }, tier: Tier): boolean => {
+        if (!this.stamp(p, tier).stale) return true;
+        const every = slowed(tier); const age = p.at === null ? null : t - p.at;
+        return every > 0 && age !== null && age >= -FUTURE_MS && age <= every + 10_000;
+      };
+      const val = <T>(p: Piece<T>, tier: Tier): T | null => (onTime(p, tier) ? p.value : null);
+      const engine = val(m.engine, 'metrics');
+      const working = val(m.working, 'fast'); const instruments = val(m.instruments, 'normal');
+      const unhedged = val(m.unhedged, 'slow');
+      const seatOf = this.seatOf(site);
+      const messagesFresh = !this.stampEvery(tr.messages, 'health', 20_000).stale || onTime(tr.messages, 'health');
+      const trader = val(tr.trader, 'health'); const blackout = val(tr.blackout, 'health'); const guardian = val(tr.guardian, 'health');
+      const cards = val(tr.quoters, 'health');
+      const siteGw = val(m.gateway, 'fast');
+      const login = this.loginOf(site);
+      const link = this.linkOf(site); const failed = this.linkFailed.get(site) ?? null;
+      // Whose an instrument is: Sentinel's own table first (it knows a card before its first fill), then the site's data.
+      const owner = (id: number): SeatGroup | null => this.ownerOf(site, id, null) ?? seatOf.get(id) ?? null;
+      const restingIds = new Set((working?.rows ?? []).filter((r) => r.orders > 0).map((r) => r.instrumentId));
+      return {
+        site, reached: this.reachedSites.has(site), link: { phase: link.phase, detail: link.phase === 'up' ? link.detail : failed?.detail ?? link.detail, failedSince: link.phase === 'up' ? null : failed?.since ?? null },
+        services: HEALTH_SERVICES.map((s) => ({ service: s, label: SERVICES[s].label, state: m.health[s] ? String(m.health[s]?.state) : 'not read', fresh: onTime({ at: m.health[s]?.at ?? null }, 'health') })),
+        builds: BUILD_SERVICES.map((s) => { const b = m.builds[s]; return { service: s, sha: b?.value?.sha ?? null, dirty: b?.value?.dirty ?? null, fresh: b !== undefined && onTime(b, 'slow') }; }),
+        clockLocked: { value: m.clock.value?.locked ?? null, fresh: onTime(m.clock, 'box') },
+        engine: { value: engine ? { coverHalt: engine.coverHaltInstruments, tpsHeld: engine.tpsHeld, relay: engine.relay ? { srcP99Ms: engine.relay.srcP99Ms, clockLocked: engine.relay.clockLocked, fed: engine.relay.fed } : null } : null, fresh: engine !== null },
+        staleQuoted: working === null || instruments === null ? null
+          : working.rows.filter((r) => r.orders > 0).flatMap((r) => { const i = instruments.get(r.instrumentId); return i?.stale ? [{ name: this.symbol(site, r.instrumentId), ageS: i.tickAgeMs === null ? null : i.tickAgeMs / 1000 }] : []; }).slice(0, 60),
+        unhedged: unhedged === null || m.unhedged.at === null ? null : { count: unhedged.length, readAt: m.unhedged.at, oldestAt: unhedged.reduce<number | null>((a, u) => (u.openedAt === null ? a : a === null ? u.openedAt : Math.min(a, u.openedAt)), null) },
+        critical: !messagesFresh ? null : this.store.events({ site, kind: 'message', severity: 'CRITICAL', sinceTs: t - 600_000, limit: 50 }).map((r) => r.event as TimelineEvent).filter((e) => nameOk(e.type)).map((e) => ({ type: e.type, ts: e.ts, seat: e.seat })),
+        login: { state: String(login['state']), hasPassword: login['state'] !== 'no password' },
+        collectors: { total: tasks.length, failing: count('failing'), backedOff: count('backed off') },
+        seats: SEAT_GROUPS.filter((g) => this.aliveSeats(site).has(g)).map((g): SeatFacts => {
+          const gw = val(m.groupGateway[g], 'health');
+          const tg = trader?.groups[g] ?? null; const bs = blackout?.seats.find((x) => x.group === g) ?? null;
+          const watch = (guardian?.sessions ?? []).filter((x) => x.seat === g && !x.killOnly);
+          const ages = watch.map((x) => x.heartbeatAgeMs).filter((x): x is number => x !== null);
+          // Enabled cards of the seat on instruments that rest no order of ours, at any seat. More cards than can be named: not told.
+          const held = working === null || cards === null ? null : cards.filter((c) => c.enabled && c.instrumentId !== null && !restingIds.has(c.instrumentId) && this.ownerOf(site, c.instrumentId, c.id) === g).map((c) => this.symbol(site, c.instrumentId as number));
+          return {
+            group: g, label: SEAT_LABEL[g],
+            gatewayOpen: gw === null ? null : siteGw === false ? false : gw.siteDisabled ? siteGw : gw.open === false ? false : siteGw === null ? null : gw.open,
+            // Off when either switch is off; on only when the seat's own switch was read on. The site's switch alone does not say it.
+            traderOn: trader === null ? null : trader.enabled === false || tg?.enabled === false ? false : tg?.enabled === true ? (trader.enabled === null ? null : true) : null,
+            // A window is on for the seat when the schedule is in force and the seat's row is enabled. Whether it is in force, when not told, is not guessed.
+            blackout: blackout === null ? null : blackout.locked === false ? false : blackout.locked === null ? null : bs?.enabled === true,
+            held,
+            resting: working === null ? null : [...restingIds].filter((id) => owner(id) === g).length,
+            // Seen when a watchdog with a fresh heartbeat does not say "absent"; not seen only when every watchdog told whether its heartbeat is fresh.
+            guardian: guardian === null || watch.length === 0 ? null : { sees: watch.some((x) => x.fresh === true && x.presence !== 'absent') ? true : watch.every((x) => x.fresh !== null) ? false : null, killed: watch.some((x) => x.state === 'killed'), quoteStop: watch.some((x) => x.quoteStopFired), heartbeatAgeMs: ages.length ? Math.min(...ages) : null },
+          };
+        }),
+      };
+    });
+    // A pause the Core made itself in an earlier run (its database was damaged) is still the Core's own stop after a restart.
+    const fault = this.fault ?? (this.paused && this.pausedBy === THE_CORE ? 'collection was paused by the Core itself in an earlier run and nobody has resumed it' : null);
+    return { now: t, source: this.source, paused: this.paused, fault, master: this.master()?.sha ?? null, sites, accounts };
+  }
+
+  /** Whether the application was looking at a moment (H3): the Watcher judged nothing at a moment it was not. */
+  wasLooking(at: number): boolean { return this.lookedAt(at).covered; }
+
+  /** The build every service of every box reports, beside the commit master pointed at when the local clone was last fetched. For the Development page. */
+  builds(): Record<string, unknown> {
+    return {
+      now: this.now(), source: this.source, paused: this.paused, master: this.master(),
+      sites: SITES.map((site) => ({
+        site, verdict: this.verdict(site),
+        services: BUILD_SERVICES.map((s) => { const b = this.model[site].builds[s]; return { service: s, label: SERVICES[s].label, sha: b?.value?.sha ?? null, dirty: b?.value?.dirty ?? null, builtAt: b?.value?.builtAt ?? null, stamp: b ? this.stamp(b, 'slow') : { at: null, stale: true }, error: b?.error ?? null }; }),
+      })),
     };
   }
 
@@ -889,7 +1291,7 @@ export class LiveEstate {
       source: this.source, paused: this.paused, pausedBy: this.pausedBy, fault: this.fault, pauseSaved: this.pauseSaved,
       rates: TIERS.map((t) => ({ tier: t, ms: rates[t], ...RATE_BOUNDS[t] })),
       nonDisplay: SITES.map((s) => ({ site: s, ids: NON_DISPLAY_IDS[s] })),
-      store: this.store.stats(),
+      store: this.store.stats(), display: this.display(), history: { every: SNAP_EVERY_MS, keptMs: RETENTION.snapshotMs },
       sites: SITES.map((s) => ({ site: s, link: this.linkOf(s), reads: this.collector?.tasks(s).length ?? 0, login: this.loginOf(s) })),
     };
   }

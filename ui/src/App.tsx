@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, api, effective, getToken, onLocked, type Accounts, type Estate, type Me } from './api';
+import { ApiError, api, effective, getToken, onLocked, type Accounts, type Estate, type IncidentSummary, type Me } from './api';
+import { SEV_MARK, noneOpen, watchNote } from './incidents';
 import { clock, curfewIn } from './format';
-import { useHash, useNow, usePoll } from './hooks';
+import { useHash, usePoll, useRealNow, useReplay } from './hooks';
+import { Scrubber } from './Scrubber';
 import { AccountsPage } from './pages/AccountsPage';
 import { ChatPage } from './pages/ChatPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { EstatePage } from './pages/EstatePage';
 import { AccessPage } from './pages/AccessPage';
+import { DevelopmentPage } from './pages/DevelopmentPage';
+import { IncidentsPage } from './pages/IncidentsPage';
 import { PlannedPage } from './pages/PlannedPage';
 import { ReferencePage } from './pages/ReferencePage';
 import { SeatsPage } from './pages/SeatsPage';
@@ -27,12 +31,12 @@ const PAGES: (PageDef | 'sep')[] = [
   { id: 'trading', label: 'Trading', icon: 'M2 12l3.5-4 3 2.5L14 4 M10.5 4H14v3.5' },
   { id: 'reference', label: 'Reference', icon: 'M3 2.5h10v11H3z M5.5 5.5h5 M5.5 8h5 M5.5 10.5h3' },
   { id: 'timeline', label: 'Timeline', icon: 'M2 8h12 M5 5v6 M9 3v10 M12 6v4' },
-  { id: 'incidents', label: 'Incidents', icon: 'M8 2 14.5 13.5h-13z M8 6.5v3.2 M8 11.6v.2', iteration: 6, plan: 'The Watcher: fixed rules over the live model, incidents and a first AI diagnosis.' },
+  { id: 'incidents', label: 'Incidents', icon: 'M8 2 14.5 13.5h-13z M8 6.5v3.2 M8 11.6v.2' },
   { id: 'ask', label: 'Ask', icon: 'M2.5 3h11v8h-6l-3 2.5V11h-2z' },
   'sep',
   { id: 'code', label: 'Workbench', icon: 'M2 3h12v10H2z M4.5 6.5l2 1.8-2 1.8 M8.5 10.5h3' },
   { id: 'workbench', label: 'Terminal', icon: 'M1.5 3h13v10h-13z M4 6l2.5 2L4 10 M8 10.5h4' },
-  { id: 'development', label: 'Development', icon: 'M5 4 1.5 8 5 12 M11 4l3.5 4L11 12 M9 3 7 13', iteration: 6, plan: 'Pull requests, the build matrix, pending migrations and the record browser.' },
+  { id: 'development', label: 'Development', icon: 'M5 4 1.5 8 5 12 M11 4l3.5 4L11 12 M9 3 7 13' },
   { id: 'accounts', label: 'Accounts', icon: 'M2 12.5h12 M4 12.5V8 M8 12.5V4 M12 12.5V6.5' },
   'sep',
   { id: 'knowledge', label: 'Knowledge', icon: 'M3 2.5h7l3 3v8H3z M10 2.5v3h3 M5.5 8h5 M5.5 10.5h5' },
@@ -67,7 +71,7 @@ function Login({ onDone }: { onDone: (me: Me) => void }): JSX.Element {
   );
 }
 
-function Rail({ page }: { page: string }): JSX.Element {
+function Rail({ page, incidents }: { page: string; incidents: IncidentSummary | null }): JSX.Element {
   const nav = useRef<HTMLElement>(null);
   useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [page]);
   return (
@@ -75,6 +79,7 @@ function Rail({ page }: { page: string }): JSX.Element {
       {PAGES.map((p, i) => p === 'sep' ? <div className="sep" key={`s${i}`} /> : (
         <a key={p.id} href={`#/${p.id}`} aria-current={p.id === page ? 'page' : undefined} className={p.iteration ? 'later' : undefined}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d={p.icon} /></svg><span>{p.label}</span>{p.iteration && <span className="it" title={`Arrives in iteration ${p.iteration}`}>{p.iteration}</span>}
+          {p.id === 'incidents' && incidents && incidents.open > 0 ? <span className={`it open sev-${incidents.worst ?? 'low'}`} title={`${incidents.open} open when the Watcher last judged, the worst ${incidents.worst ?? ''}`} aria-label={`${incidents.open} open, the worst ${incidents.worst ?? ''}`}><span aria-hidden="true">{SEV_MARK[incidents.worst ?? 'low']}</span>{incidents.open}</span> : null}
         </a>
       ))}
     </nav>
@@ -103,8 +108,24 @@ function Collection({ estate, reload }: { estate: Estate; reload: () => void }):
     : <><span className="chip lg" style={{ color: 'var(--mut)' }} title="Reads sent to the estate in the last full minute">{estate.source === 'replay' ? 'fixture' : 'reading'} · {sent}/min</span><button className="tbtn danger" disabled={busy} title="Stop every read and close every link, at once" onClick={() => { set(true); }}>Pause all collection</button></>;
 }
 
-function TopBar({ me, estate, accounts, onLock, reloadEstate }: { me: Me; estate: Estate | null; accounts: Accounts | null; onLock: () => void; reloadEstate: () => void }): JSX.Element {
-  const now = useNow();
+/** The open incidents, always as they are now. While the Watcher cannot judge, the count is of what was open when it last could, and says so. */
+function IncidentChip({ s, error }: { s: IncidentSummary | null; error: string | null }): JSX.Element | null {
+  const real = useRealNow(5000);
+  if (!s || s.source === 'off') return null;
+  const note = watchNote(s, real, error);
+  const blind = note !== null;
+  if (s.open === 0) return <a href="#/incidents" className="chip lg" data-incidents="0" style={{ textDecoration: 'none', color: 'var(--mut)' }} title={noneOpen(s, note)}>{blind ? (s.blind !== null ? 'Watcher not judging' : 'Watcher: not checked now') : s.notJudged > 0 ? `no open incident · ${s.notJudged} not judged` : 'no open incident'}</a>;
+  const worst = s.worst ?? 'low';
+  return (
+    <a href={`#/incidents${s.open === 1 && s.top[0] ? `/${s.top[0].id}` : ''}`} className={`chip sev-${worst}`} data-incidents={s.open} style={{ textDecoration: 'none' }}
+      title={`${s.unacked} of ${s.open} not acknowledged by a person\n${s.top.slice(0, 6).map((i) => i.title).join('\n')}${blind ? `\nNot checked now (${note}): these were open when the Watcher last could.` : ''}`}>
+      <span aria-hidden="true">{SEV_MARK[worst]}</span> {s.open} incident{s.open === 1 ? '' : 's'}{s.unacked > 0 ? <span className="xl"> · {s.unacked} new</span> : null}{blind ? <span> · not checked now</span> : null}
+    </a>
+  );
+}
+
+function TopBar({ me, estate, accounts, incidents, incidentsError, onLock, reloadEstate }: { me: Me; estate: Estate | null; accounts: Accounts | null; incidents: IncidentSummary | null; incidentsError: string | null; onLock: () => void; reloadEstate: () => void }): JSX.Element {
+  const now = useRealNow();
   const rec = accounts?.accounts.find((a) => a.id === accounts.recommended);
   return (
     <header className="top">
@@ -112,6 +133,8 @@ function TopBar({ me, estate, accounts, onLock, reloadEstate }: { me: Me; estate
       {(estate?.sites ?? []).map((s) => (
         <a key={s.site} href={`#/sites/${s.site}`} className={`chip ${s.site} ${chipClass(s.verdict)}`} style={{ textDecoration: 'none' }} title={s.link.phase === 'up' ? s.host ?? '' : s.link.detail}><b />{s.site.toUpperCase()} · {s.verdict}</a>
       ))}
+      {/* Before the clocks: when the bar is too narrow for everything, it is a clock that is covered, not an incident. */}
+      <IncidentChip s={incidents} error={incidentsError} />
       <span className="clk lg">Israel <span>{clock(now, 'Asia/Jerusalem')}</span> · UTC <span>{clock(now, 'UTC')}</span><span className="xl"> · Chicago <span>{clock(now, 'America/Chicago')}</span> · New York <span>{clock(now, 'America/New_York')}</span></span></span>
       <span className="clk xl" title="The New York quoter curfew is 22:49 Israel time (record QUOTECURFEW-0917). This is a clock, not a reading from the estate.">NY curfew in <span>{curfewIn(now)}</span></span>
       <span className="sp" />
@@ -149,9 +172,16 @@ export function App(): JSX.Element {
   }, [me]);
 
   const loggedIn = me !== null;
-  const estate = usePoll(api.estate, 2000, loggedIn);
-  const accounts = usePoll(api.accounts, 8000, loggedIn);
-  usePoll(api.me, 30_000, loggedIn);
+  // Two readings of the estate: as it is now, for the top bar and the pause button, which are always about now;
+  // and as it is at the moment the scrubber shows, for the pages. While the scrubber is at now they are the same call.
+  const replay = useReplay();
+  const estateNow = usePoll(api.estateNow, 2000, loggedIn, '', false);
+  const estateThen = usePoll(api.estate, 2000, loggedIn && replay !== null);
+  const estate = replay === null ? estateNow : estateThen;
+  const accounts = usePoll(api.accounts, 8000, loggedIn, '', false);
+  // What is open is always about now, like the rest of the top bar.
+  const incidents = usePoll(api.incidentSummary, 3000, loggedIn, '', false);
+  usePoll(api.me, 30_000, loggedIn, '', false);
   const lock = useCallback(() => { void api.logout().catch(() => { /* the login ends on this page whatever the Core says */ }).finally(() => { setMe(null); }); }, []);
 
   if (!checked) return <div className="login" />;
@@ -161,9 +191,9 @@ export function App(): JSX.Element {
   // On a phone the rail is a scrolling bar: keep the current page's entry in view.
   // (Declared before the early returns above would break the hook order, so it lives in Rail.)
   return (
-    <div className="app">
-      <TopBar me={me} estate={estate.data} accounts={accounts.data} onLock={lock} reloadEstate={estate.reload} />
-      <Rail page={page} />
+    <div className={`app ${replay === null ? '' : 'replaying'}`}>
+      <TopBar me={me} estate={estateNow.data} accounts={accounts.data} incidents={incidents.data} incidentsError={incidents.error} onLock={lock} reloadEstate={estateNow.reload} />
+      <Rail page={page} incidents={incidents.data} />
       {page === 'workbench' ? <main className="flush"><WorkbenchPage accounts={accounts.data} reloadAccounts={accounts.reload} selected={hash.split('/')[1] ?? null} /></main>
         : page === 'accounts' ? <main><AccountsPage data={accounts.data} error={accounts.error} reload={accounts.reload} /></main>
         : page === 'estate' ? <main><EstatePage estate={estate.data} error={estate.error} /></main>
@@ -172,12 +202,15 @@ export function App(): JSX.Element {
         : page === 'trading' ? <main><TradingPage estate={estate.data} parts={parts.slice(1)} /></main>
         : page === 'reference' ? <main><ReferencePage estate={estate.data} parts={parts.slice(1)} /></main>
         : page === 'timeline' ? <main><TimelinePage estate={estate.data} /></main>
+        : page === 'incidents' ? <main><IncidentsPage estate={estate.data} selected={parts[1] ?? null} /></main>
+        : page === 'development' ? <main><DevelopmentPage /></main>
         : page === 'access' ? <main><AccessPage estate={estate.data} /></main>
         : page === 'settings' ? <main><SettingsPage /></main>
         : page === 'ask' ? <main className="flush"><ChatPage key="trading" mode="trading" accounts={accounts.data} selected={parts[1] ?? null} /></main>
         : page === 'code' ? <main className="flush"><ChatPage key="dev" mode="dev" accounts={accounts.data} selected={parts[1] ?? null} /></main>
         : page === 'knowledge' ? <main><KnowledgePage parts={parts.slice(1)} /></main>
         : <main><PlannedPage label={def?.label ?? 'Not a page'} iteration={def?.iteration ?? null} plan={def?.plan ?? 'There is no page with this name.'} /></main>}
+      <Scrubber page={page} />
     </div>
   );
 }

@@ -1,8 +1,9 @@
-import { Fragment, useState } from 'react';
-import type { Estate, SeatView, SiteView } from '../api';
-import { EstateMap, type Picked } from '../EstateMap';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { api, type Estate, type Incident, type SeatView, type SiteView } from '../api';
+import { EstateMap, fillCount, relayWords, type MapMark, type Picked } from '../EstateMap';
+import { IncidentState, SEVERITIES, Sev, noneOpen, pickOf, watchNote } from '../incidents';
 import { Money, NoSource, OnOff, SITE_NAME, V, Verdict, age, n0 } from '../live';
-import { useNow } from '../hooks';
+import { useNow, usePoll, useRealNow, useReplay } from '../hooks';
 
 function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string | null }): JSX.Element {
   const read = s.verdict !== 'not read' && s.verdict !== 'link failed' && s.verdict !== 'paused';
@@ -34,7 +35,46 @@ function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string
   );
 }
 
+/** "Ask about this": the object goes to the desk chat as a question a person can change before sending. Nothing is sent by itself. */
+function AskAbout({ what }: { what: string }): JSX.Element | null {
+  // A chat reads the estate as it is now: a question about a moment shown again would be answered about another time.
+  if (useReplay() !== null) return null;
+  return <button className="tbtn" onClick={() => { sessionStorage.setItem('mmctl.askDraft', `What is the state of ${what} right now, and is anything about it unusual?`); location.hash = '#/ask'; }}>Ask about this</button>;
+}
+
 function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: number }): JSX.Element {
+  if (picked.kind === 'relay') {
+    const aur = estate.sites.find((s) => s.site === 'aur');
+    const rw = relayWords(aur);
+    return (
+      <>
+        <div className="hd"><h2>Relay · New York books to Chicago</h2></div>
+        <div className="bd"><dl className="kv">
+          <dt>State</dt><dd>{aur ? <V stamp={aur.relayStamp} now={now}>{rw.state === 'none' ? rw.text : rw.state === 'bad' ? <span className="pill bad">✕ very late</span> : rw.state === 'late' ? <span className="pill warn">▲ late</span> : <span className="pill ok">● on time</span>}</V> : 'not read'}</dd>
+          <dt>Source lag</dt><dd>{aur?.relay ? `${aur.relay.srcP99Ms} ms (p99 of the last second)` : '—'}</dd>
+          <dt>On the wire</dt><dd>{aur?.relay?.transportP99Ms === null || !aur?.relay ? '—' : `${aur.relay.transportP99Ms} ms (p99)`}</dd>
+          <dt>Books</dt><dd>{aur?.relay ? `${aur.relay.fed} relay-fed` : '—'}</dd>
+          <dt>Clock at AUR</dt><dd><OnOff on={aur?.relay?.clockLocked} yes="locked" no="not locked" /></dd>
+        </dl><p className="note">Read with the metrics of the engine at AUR. Lag is a time, in milliseconds; no price is read. <a href="#/sites/aur">Open AUR</a></p><AskAbout what="the relay of New York books to Chicago" /></div>
+      </>
+    );
+  }
+  if (picked.kind === 'venue') {
+    const s = estate.sites.find((x) => x.site === picked.site);
+    if (!s) return <div className="bd">Not read.</div>;
+    const f = fillCount(estate.pulses, s.site, null);
+    return (
+      <>
+        <div className="hd"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><h2>Venues</h2></div>
+        <div className="bd"><dl className="kv">
+          <dt>Fills through</dt><dd>{s.venues.length ? s.venues.join(', ') : 'no fill read'}</dd>
+          <dt>Feeds</dt><dd>{s.staleFeeds === null ? <span className="pill off">not read</span> : s.staleFeeds > 0 ? <span className="pill warn">▲ {s.staleFeeds} without a tick for a minute</span> : <span className="pill ok">● every line ticks</span>}</dd>
+          <dt>Last minute</dt><dd>{f.buys} buys · {f.sells} sells</dd>
+          <dt>Order sessions</dt><dd className="note">not read by this application</dd>
+        </dl><p className="note"><a href="#/trading/fills">Open the fills</a></p><AskAbout what={`the venues and market-data feeds at ${s.site.toUpperCase()}`} /></div>
+      </>
+    );
+  }
   if (picked.kind === 'control') {
     return (
       <>
@@ -62,7 +102,8 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
           <dt>Positions</dt><dd>{seat.openPositions} open</dd>
           <dt>Quoting</dt><dd>{seat.quoting.both} both sides · {seat.quoting.one} one side</dd>
           <dt>Fills</dt><dd>{seat.fills} in the last day{seat.lastFillAt ? ` · last ${age(seat.lastFillAt, now)}` : ''}</dd>
-        </dl><p className="note"><a href="#/seats">Open the seats page</a></p></div>
+          <dt>Cards</dt><dd>{seat.cards === null ? <span className="pill off">not read</span> : `${seat.cards.filter((c) => c.state === 'both').length} both sides · ${seat.cards.filter((c) => c.state === 'one').length} one side${seat.cardsRead ? ` · ${seat.cards.filter((c) => c.state === 'held').length} held · ${seat.cards.filter((c) => c.state === 'off').length} off` : ''}`}</dd>
+        </dl><p className="note"><a href="#/seats">Open the seats page</a></p><AskAbout what={`the ${seat.label} seat at ${site.site.toUpperCase()}`} /></div>
       </>
     );
   }
@@ -72,25 +113,67 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
       <div className="bd"><dl className="kv">
         <dt>Engine</dt><dd>{site.engine}</dd><dt>Gateway</dt><dd>{site.gateway ?? '—'}</dd><dt>Build</dt><dd>{site.build ?? '—'}</dd><dt>Clock</dt><dd>{site.clock ?? '—'}</dd>
         <dt>Session</dt><dd>{site.session ?? '—'}</dd><dt>Uptime</dt><dd>{site.uptime ?? '—'}</dd>
-      </dl><p className="note"><a href={`#/sites/${site.site}`}>Open this site's page</a></p></div>
+      </dl><p className="note"><a href={`#/sites/${site.site}`}>Open this site's page</a></p><AskAbout what={`the box at ${site.site.toUpperCase()}`} /></div>
     </>
   );
 }
 
 export function EstatePage({ estate, error }: { estate: Estate | null; error: string | null }): JSX.Element {
   const now = useNow(1000);
+  const real = useRealNow(5000);
+  const replay = useReplay();
   const [picked, setPicked] = useState<Picked | null>(null);
+  // The incidents open at the moment shown: marks on the map and a strip of text under it.
+  const inc = usePoll(() => api.incidents({ open: 'true', limit: '200' }), 3000);
+  const open: Incident[] = inc.data?.rows ?? [];
+  // "Follow": the object of each incident that is new since the page last looked is selected. Off until a person switches it on.
+  const [follow, setFollow] = useState(() => sessionStorage.getItem('mmctl.follow') === '1');
+  const known = useRef<Set<number> | null>(null);
+  // Follow is about what the Watcher opens now. While a past moment is shown nothing is new, and the first answer after coming back is where it starts again.
+  useEffect(() => { known.current = null; }, [replay]);
+  useEffect(() => {
+    if (!inc.data || replay !== null || inc.data.replay) return;
+    const ids = new Set(inc.data.rows.map((i) => i.id));
+    const fresh = known.current === null ? [] : inc.data.rows.filter((i) => !known.current?.has(i.id));
+    known.current = ids;
+    // The newest first in the list: of several new ones the worst is selected.
+    const worst = [...fresh].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity))[0];
+    if (follow && worst) setPicked(pickOf(worst));
+  }, [inc.data, follow, replay]);
+  const marks: MapMark[] = [];
+  // Worst first, for the marks and for the strip: of more than twelve, the ones left to the Incidents page are the least severe.
+  const worstFirst = [...open].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || b.id - a.id);
+  const note = inc.data?.replay ? null : watchNote(inc.data, real, inc.error);
+  for (const i of worstFirst) {
+    const pick = pickOf(i);
+    const at = marks.find((m) => JSON.stringify(m.pick) === JSON.stringify(pick));
+    if (at) at.count += 1; else marks.push({ pick, severity: i.severity, count: 1 });
+  }
   if (!estate) return <><h1>Estate</h1><p className="sub">{error ?? 'Loading…'}</p></>;
   return (
     <>
       <h1>Estate</h1>
-      <p className="sub">The three boxes and the seats, as last read through the Guard. Click an object for its values, double-click for its page.</p>
+      <p className="sub">The three boxes, the seats, the venues and the relay, as last read through the Guard. Click an object for its values, double-click for its page. What moves is traffic: reads on a link, books on the relay, a fill on its way to a seat.</p>
       <NoSource source={estate.source} paused={estate.paused} />
       {error && <p className="err" role="alert">{error}</p>}
       <div className="mapgrid">
-        <div className="card"><EstateMap estate={estate} selected={picked} onSelect={setPicked} /></div>
-        <aside className="card side" aria-live="polite">{picked ? <Side picked={picked} estate={estate} now={now} /> : <div className="bd note">Nothing selected. Click a box, a seat or the control PC on the map.</div>}</aside>
+        <div className="card"><EstateMap estate={estate} selected={picked} onSelect={setPicked} marks={marks} /></div>
+        <aside className="card side" aria-live="polite">{picked ? <Side picked={picked} estate={estate} now={now} /> : <div className="bd note">Nothing selected. Click a box, a seat, a venue gate, the relay or the control PC on the map.</div>}
+          <div className="bd row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Select on the map">
+            <button className="tbtn" aria-pressed={picked?.kind === 'relay'} onClick={() => { setPicked({ kind: 'relay' }); }}>Relay</button>
+            {estate.sites.filter((s) => s.site !== 'ny5').map((s) => <button key={s.site} className="tbtn" aria-pressed={picked?.kind === 'venue' && picked.site === s.site} onClick={() => { setPicked({ kind: 'venue', site: s.site }); }}>Venues {s.site.toUpperCase()}</button>)}
+            {estate.sites.map((s) => <button key={s.site} className="tbtn" aria-pressed={picked?.kind === 'site' && picked.site === s.site} onClick={() => { setPicked({ kind: 'site', site: s.site }); }}>{s.site.toUpperCase()}</button>)}
+          </div>
+          <div className="bd"><label className="row" style={{ gap: 6 }} title="When the Watcher opens an incident, its object is selected on the map"><input type="checkbox" checked={follow} onChange={(e) => { setFollow(e.target.checked); sessionStorage.setItem('mmctl.follow', e.target.checked ? '1' : '0'); }} />Follow new incidents</label></div></aside>
       </div>
+      <section className="card incstrip" data-strip="incidents" aria-label="Open incidents">
+        <div className="hd"><h2>Open incidents</h2><span className="sp" />{note !== null ? <span className="pill warn" title="What is listed is what was open when the Watcher last judged the estate">{note}</span> : null}<a href="#/incidents" className="note">all incidents</a></div>
+        {!inc.data ? <div className={`bd ${inc.error ? 'err' : 'note'}`} role={inc.error ? 'alert' : undefined}>{inc.error ?? 'Reading…'}</div> : open.length === 0 ? <div className="bd note">{inc.data.replay ? `No incident was open at the moment shown${inc.data.replay.covered ? '' : ' (the application was not looking then: nothing was judged)'}.` : noneOpen(inc.data, note)}</div> : (
+          <ul>{worstFirst.slice(0, 12).map((i) => (
+            <li key={i.id}><Sev s={i.severity} /> <button className="linkbtn" title="Select its object on the map" onClick={() => { setPicked(pickOf(i)); }}>{i.title}</button> <IncidentState i={i} now={now} replay={replay !== null} /> <a href={`#/incidents/${i.id}`} className="note">details</a></li>
+          ))}{open.length > 12 ? <li className="note">and {open.length - 12} more on the Incidents page</li> : null}</ul>
+        )}
+      </section>
       <div className="grid3" style={{ marginTop: 14 }}>{estate.sites.map((s) => <SiteCard key={s.site} s={s} now={now} master={estate.master?.sha ?? null} />)}</div>
     </>
   );

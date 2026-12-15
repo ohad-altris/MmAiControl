@@ -89,8 +89,8 @@ test('the interface server only serves, and only on this PC\'s loopback', () => 
 });
 
 test('the interface code reaches the estate only through the live estate', () => {
-  const allowedOutside = ['../collect/live.js', '../sites.js', '../ask/engine.js', '../store/knowledge.js'];
-  const inside = ['collect/live.js', 'sites.js', 'ask/engine.js', 'store/knowledge.js'];
+  const allowedOutside = ['../collect/live.js', '../sites.js', '../ask/engine.js', '../store/knowledge.js', '../watch/watcher.js', '../watch/rules.js'];
+  const inside = ['collect/live.js', 'sites.js', 'ask/engine.js', 'store/knowledge.js', 'watch/watcher.js', 'watch/rules.js'];
   assert.deepEqual(allowedOutside.map((p) => posix.normalize(posix.join('local', p))), inside);
   for (const f of all.filter((x) => x.rel.startsWith('local/'))) {
     // Every relative import, however it is spelled, is followed to the file it names.
@@ -142,7 +142,7 @@ test('the collectors and the database have no way out of their own', () => {
   for (const f of inner.filter((x) => x.rel.startsWith('collect/'))) {
     const asks = [...f.text.matchAll(/\.\s*(get|read|run)\s*\(/g)].length;
     const known = f.rel === 'collect/collector.ts' ? [...f.text.matchAll(/this\.o\.guard\.get\(|this\.o\.box\.read\(|this\.o\.db\.read\(|this\.run\(s, sl\)/g)].length
-      : [...f.text.matchAll(/(?:\?|\b(?:lastSample|linkRtt|filled|seatOf))\.get\(/g)].length; // look-ups in a Map
+      : [...f.text.matchAll(/(?:\?|\b(?:lastSample|linkRtt|linkFailed|filled|seatOf|snapLast|rebuiltCache|cells|instruments))\.get\(/g)].length; // look-ups in a Map
     assert.equal(asks, known, `${f.rel} calls get, read or run on something this test does not know`);
   }
   // The database runner and the passwords are handed over the same way: made here, given to the Guard and the database reader, never called.
@@ -160,8 +160,43 @@ test('the collectors and the database have no way out of their own', () => {
   const db = all.find((x) => x.rel === 'store/db.ts');
   assert.ok(db, 'store/db.ts is missing');
   const built = [...db.text.matchAll(/\$\{(\w+)[^}]*\}/g)].map((m) => m[1]).filter((n) => !['file', 'MIN_CAP_BYTES'].includes(n as string));
-  for (const n of built) assert.ok(['where', 't', 'table', 'col', 'name', 'extra', 'SCHEMA_VERSION'].includes(n as string), `store/db.ts builds SQL from ${n}`);
+  for (const n of built) assert.ok(['where', 't', 'table', 'col', 'name', 'extra', 'SCHEMA_VERSION', 'INCIDENT_COLS'].includes(n as string), `store/db.ts builds SQL from ${n}`);
+  assert.ok(/^const INCIDENT_COLS = '[a-z_, ]+';$/m.test(db.text), 'the columns of an incident are not a fixed list of names');
   assert.ok(!/ATTACH|load_?extension|allowExtension/i.test(db.text), 'the database can load something from outside');
+});
+
+test('the Watcher judges what the Core already holds: it reaches nothing and starts nothing', () => {
+  // Since iteration 6. The rules are functions over plain facts; the Watcher asks the live estate for
+  // the facts, keeps incidents through the store it is handed, and can ask one thing of the AI: the
+  // one-shot question with no tool (A1). It has no Guard, no box reader, no socket, no program.
+  const files = all.filter((x) => x.rel.startsWith('watch/'));
+  assert.deepEqual(files.map((x) => x.rel).sort(), ['watch/rules.ts', 'watch/watcher.ts']);
+  const importsOf = (text: string): string[] => {
+    const found = [...text.matchAll(/^[ \t]*import\b[^'"]*?['"]([^'"]+)['"]/gm)].map((m) => m[1] as string);
+    assert.equal(found.length, text.match(/^[ \t]*import\b/gm)?.length ?? 0, 'an import this test cannot read');
+    return [...new Set(found)].sort();
+  };
+  const rules = files.find((x) => x.rel === 'watch/rules.ts');
+  const watcher = files.find((x) => x.rel === 'watch/watcher.ts');
+  assert.ok(rules && watcher);
+  assert.deepEqual(importsOf(rules.text), ['../sites.js']);
+  assert.ok(/^import type \{[^}]*\} from '\.\.\/sites\.js';$/m.test(rules.text), 'the rules import more than types');
+  assert.deepEqual(importsOf(watcher.text), ['../ask/engine.js', '../collect/live.js', '../sites.js', '../store/db.js', './rules.js']);
+  assert.ok(/^import type \{[^}]*\} from '\.\.\/store\/db\.js';$/m.test(watcher.text), 'the Watcher imports more than types from the database');
+  for (const f of files) {
+    assert.ok(!/\brequire\s*\(|import\s*\(|process\.|globalThis|\bfetch\s*\(|node:/.test(f.text), `${f.rel} loads or reaches something`);
+    assert.ok(!/\b(Guard|BoxReader|DbReader|LiveTransport|LinkManager|SshBoxRunner|spawn|exec)\b/.test(f.text), `${f.rel} names a way to reach a box or start a program`);
+  }
+  // Of the live estate the Watcher calls the facts and whether the application was looking at a moment: nothing that reads or changes collection.
+  const calls = [...new Set([...watcher.text.matchAll(/\blive\.(\w+)\s*\(/g)].map((m) => m[1] as string))].sort();
+  for (const c of calls) assert.ok(['watchFacts', 'wasLooking'].includes(c), `the Watcher calls live.${c}()`);
+  assert.deepEqual(calls, ['wasLooking', 'watchFacts']);
+  // The live estate is never given another name there, so a call cannot hide behind one.
+  assert.ok(!/=\s*(this\.)?o\.live\b|=\s*this\.o\s*[;,)]|\{\s*live\b[^}]*\}\s*=/.test(watcher.text), 'the Watcher gives the live estate another name');
+  for (const m of watcher.text.matchAll(/\blive\.(\w+)\b(?!\s*\()/g)) assert.ok(['paused', 'source', 'js'].includes(m[1] as string), `the Watcher uses live.${m[1]}`);
+  // The rules are pure: no clock of their own, no state between two calls.
+  assert.ok(!/Date\.now|new Date\(|Math\.random|setTimeout|setInterval/.test(rules.text), 'a rule has a clock or a timer of its own');
+  assert.ok(!/^(let|var) /m.test(rules.text), 'the rules keep state');
 });
 
 test('Ask and Knowledge read what the Core already holds, and can start or change nothing', () => {
@@ -196,7 +231,7 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
   }
   assert.deepEqual(imports(index.text), ['../guard/redact.js', '../sites.js', 'node:fs', 'node:path', 'node:sqlite']);
   // No other folder appears beside the known ones: a new way in would have to be put where a test looks.
-  assert.deepEqual([...new Set(all.map((x) => (x.rel.includes('/') ? x.rel.split('/')[0] : x.rel)))].sort(), ['ask', 'cli', 'collect', 'estate-run.ts', 'estate.ts', 'fixtures', 'guard', 'link', 'local', 'sites.ts', 'store']);
+  assert.deepEqual([...new Set(all.map((x) => (x.rel.includes('/') ? x.rel.split('/')[0] : x.rel)))].sort(), ['ask', 'cli', 'collect', 'estate-run.ts', 'estate.ts', 'fixtures', 'guard', 'link', 'local', 'sites.ts', 'store', 'watch']);
   // Collection is paused, resumed and paced from three places: the live estate itself, the page's own call, and the collect command.
   for (const f of all) {
     const n = f.text.match(/\.(?:setPaused|setRates)\s*\(|\[\s*['"`](?:setPaused|setRates)/g)?.length ?? 0;
@@ -205,7 +240,7 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
   }
   // The engine sees the live estate as a type, and calls only its views.
   assert.ok(/import type \{ LiveEstate \} from '\.\.\/collect\/live\.js';/.test(engine.text), 'the engine imports more than the type of the live estate');
-  const VIEWS = ['overview', 'siteDetail', 'seats', 'positions', 'pnl', 'fills', 'access', 'settings', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'logins'];
+  const VIEWS = ['overview', 'siteDetail', 'seats', 'positions', 'pnl', 'fills', 'access', 'settings', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'logins', 'incidents'];
   const calls = [...engine.text.matchAll(/\blive\.(\w+)\s*\(/g)].map((m) => m[1] as string);
   assert.ok(calls.length >= 8);
   for (const c of calls) assert.ok(VIEWS.includes(c), `the engine calls live.${c}()`);

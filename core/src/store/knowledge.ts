@@ -653,6 +653,15 @@ export class Knowledge {
     }
   }
 
+  /** The program records in the index, newest file first: for the record browser. Titles and paths as they were stored, no text. */
+  records(limit = 600): { id: number; source: SourceName; path: string; title: string; lines: number; mtime: number }[] {
+    const db = this.db;
+    if (!db) return [];
+    const n = Number.isInteger(limit) ? Math.min(1000, Math.max(1, limit)) : 600;
+    return (db.prepare("SELECT id, source, path, title, lines, mtime FROM doc WHERE kind = 'record' ORDER BY mtime DESC, path DESC LIMIT ?").all(n) as { id: number; source: string; path: string; title: string; lines: number; mtime: number }[])
+      .map((r) => ({ id: r.id, source: r.source as SourceName, path: r.path, title: r.title, lines: r.lines, mtime: r.mtime }));
+  }
+
   /** A document as it was stored: cleaned lines, never the file itself. A window of at most 400 lines. */
   doc(id: number, from = 1): { id: number; source: SourceName; path: string; kind: Kind; title: string; lines: number; withheld: number; from: number; text: string[] } | null {
     const db = this.db;

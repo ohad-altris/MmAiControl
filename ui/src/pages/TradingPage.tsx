@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { api, type Estate, type PositionRow } from '../api';
 import { useNow, usePoll } from '../hooks';
 import { BooksView, HuntersView, RollsView, VolBotView } from './TradingMore';
+import { HeatView, SkylineView } from './TradingVisual';
 import { Money, NoSource, SITE_NAME, Spark, Tabs, V, Verdict, age, n0, price, time } from '../live';
 
-const VIEWS = [['positions', 'Positions'], ['pnl', 'P&L'], ['fills', 'Fills'], ['books', 'Books'], ['hunters', 'Hunters'], ['rolls', 'Rolls'], ['volbot', 'VolBot']] as const;
+const VIEWS = [['positions', 'Positions'], ['pnl', 'P&L'], ['fills', 'Fills'], ['books', 'Books'], ['hunters', 'Hunters'], ['rolls', 'Rolls'], ['volbot', 'VolBot'], ['skyline', 'P&L skyline'], ['depth', 'Quote depth']] as const;
 type View = (typeof VIEWS)[number][0];
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const BOOK_LABEL: Record<string, string> = { physical: 'Whole desk', MM: 'MM', SP_SECTORS: 'SP Sectors', CREDIT_FUTURES: 'Credit Futures', ROLL: 'Roll', CRYPTO_CFE: 'Crypto CFE' };
@@ -146,7 +147,7 @@ export function TradingPage({ estate, parts }: { estate: Estate | null; parts: s
       <NoSource source={estate?.source ?? 'live'} paused={estate?.paused ?? false} />
       <div style={{ marginBottom: 12 }}><Tabs label="View" value={view} options={VIEWS} onChange={(v) => { location.hash = `#/trading/${v}`; }} /></div>
       {view === 'positions' ? <PositionsView site={one} book={third} /> : view === 'pnl' ? <PnlView /> : view === 'fills' ? <FillsView site={site} seat={third} />
-        : view === 'books' ? <BooksView site={one} /> : view === 'hunters' ? <HuntersView site={one} /> : view === 'rolls' ? <RollsView site={one} /> : <VolBotView site={one} />}
+        : view === 'books' ? <BooksView site={one} /> : view === 'hunters' ? <HuntersView site={one} /> : view === 'rolls' ? <RollsView site={one} /> : view === 'skyline' ? <SkylineView site={one} /> : view === 'depth' ? <HeatView site={one} /> : <VolBotView site={one} />}
     </>
   );
 }

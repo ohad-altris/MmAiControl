@@ -183,7 +183,8 @@ function Part({ chat, item, inside }: { chat: string; item: ChatItem; inside: Ch
 }
 
 function Composer({ chat, disabled, onError }: { chat: ChatSummary; disabled: string | null; onError: (m: string | null) => void }): JSX.Element {
-  const [text, setText] = useState('');
+  // A question prepared on another page ("Ask about this") waits here for a person to read, change and send. It is taken once.
+  const [text, setText] = useState(() => { const k = chat.mode === 'trading' ? 'mmctl.askDraft' : 'mmctl.devDraft'; const d = sessionStorage.getItem(k) ?? ''; sessionStorage.removeItem(k); return d.slice(0, 2000); });
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const working = chat.state === 'working' || chat.state === 'asking';

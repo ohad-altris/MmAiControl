@@ -78,7 +78,9 @@ function site({ base, alias, host, name, seats, instruments, fills, dealerwebUp,
   put(p(91), '/metrics', `# HELP conduit_ws_sessions_active Active sessions\n# TYPE conduit_ws_sessions_active gauge\nconduit_ws_sessions_active ${windows}\n${bySeat}\nconduit_ws_sessions_by_panel{panel="trading"} ${windows}\nconduit_sessionwatchdog_enabled 1\nconduit_sessionwatchdog_fires_total{action="guardian_down",outcome="ok"} 0\n`, 200, 20);
   const engine = ['apex_gateway_open 1', 'apex_trader_enabled 1', 'apex_quoter_enabled 1', 'apex_order_submit_ready 1', 'apex_cover_halt_local_instruments 0', 'apex_tps_held_now 0',
     ...inst.map((x, i) => `apex_outstanding_qty{inst="${x.id}"} ${i % 4 === 3 ? 0 : 2}`), ...inst.map((x, i) => `apex_md_tick_age_seconds{inst="${x.id}"} ${i === 7 ? 95.2 : 0.2}`),
-    ...(alias === 'aur' ? ['apex_last_price{inst="276"} 71.23', 'apex_md_tick_age_seconds{inst="276"} 71.23'] : [])];
+    ...(alias === 'aur' ? ['apex_last_price{inst="276"} 71.23', 'apex_md_tick_age_seconds{inst="276"} 71.23',
+      // The relay of New York books, as the engine at AUR reports it: three summary lines and one line per relay-fed instrument.
+      'apex_relay_src_lag_p99_ms 14', 'apex_relay_transport_lag_p99_ms 6', 'apex_relay_clock_locked 1', ...inst.slice(0, 5).map((x, i) => `apex_relay_src_lag_ms{inst="${x.id}"} ${9 + i}`)] : [])];
   put(p(94), '/metrics', `${engine.join('\n')}\n`, 200, 8);
   put(p(88), '/metrics', `sentinel_active_quoters ${rows.length}\nsentinel_pending_pushes 0\nactive_quoters ${rows.length}\n`, 200, 15);
   // ---- the routes that need the read-only login (iteration 4). Replay stands in for the login itself.

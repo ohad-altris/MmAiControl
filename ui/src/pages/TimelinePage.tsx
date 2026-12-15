@@ -1,9 +1,12 @@
 // Timeline (iteration 4): one stream of events from every site. Operator messages come from Meridian with the
 // read-only login; executed hunts and configuration versions come from each box's database by two named reads.
 import { useState } from 'react';
-import { api, type Estate, type TimelineEvent } from '../api';
-import { useNow, usePoll } from '../hooks';
+import { api, setReplay, type Estate, type TimelineEvent } from '../api';
+import { useNow, usePoll, useReplay } from '../hooks';
 import { NoSource, SEAT_LABEL, V, Verdict, loginPill, seatName, when } from '../live';
+
+/** The scrubber keeps seven days; a time older than that is not a way into it. A little less, so that the moment is still kept when the click arrives. */
+const KEPT_MS = 7 * 86_400_000 - 60_000;
 
 const KINDS = [['', 'Everything'], ['message', 'Messages'], ['hunt', 'Hunts'], ['config', 'Configuration']] as const;
 const SPANS = [['1', '1 hour'], ['6', '6 hours'], ['24', '24 hours'], ['72', '3 days'], ['168', '7 days'], ['720', '30 days']] as const;
@@ -36,10 +39,12 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
   if (kind) q['kind'] = kind;
   if (seat) q['seat'] = seat;
   if (severity) q['severity'] = severity;
-  const key = JSON.stringify(q);
+  // The moment the scrubber shows is part of what is listed: the older pages of another moment are dropped with it.
+  const replay = useReplay();
+  const key = `${JSON.stringify(q)}@${replay ?? 'now'}`;
   const [shownFor, setShownFor] = useState(key);
   if (shownFor !== key) { setShownFor(key); setOlder([]); setMoreOlder(null); }
-  const r = usePoll(() => api.timeline(q), 5000, true, key);
+  const r = usePoll(() => api.timeline(q), 5000, true, JSON.stringify(q));
   const d = r.data;
   const rows = [...(d?.rows ?? []), ...older.filter((o) => !(d?.rows ?? []).some((x) => x.site === o.site && x.kind === o.kind && x.id === o.id))];
   const more = moreOlder ?? d?.more ?? false;
@@ -73,13 +78,15 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <section className="card">
         <div className="bd">{d ? <Density counts={d.counts} from={d.now - d.hours * 3_600_000} to={d.now} /> : null}
-          <div className="row note"><span>{d ? when(d.now - d.hours * 3_600_000) : ''}</span><span className="sp" /><span>events per ten minutes; a bar with a warning or an error is marked</span><span className="sp" /><span>now</span></div></div>
+          <div className="row note"><span>{d ? when(d.now - d.hours * 3_600_000) : ''}</span><span className="sp" /><span>events per ten minutes; a bar with a warning or an error is marked</span><span className="sp" /><span>{replay === null ? 'now' : 'the moment shown'}</span></div></div>
         <div className="scroll" style={{ maxHeight: '58vh' }}><table className="tbl" data-table="timeline">
           <thead><tr><th>Time (Israel)</th><th>Site</th><th>Kind</th><th>Seat</th><th>Event</th><th>What</th><th>By</th></tr></thead>
           <tbody>
             {rows.map((e) => (
               <tr key={`${e.site} ${e.kind} ${e.id}`}>
-                <td className="mono">{when(e.ts)}</td><td><span className={`pill ${e.site}`}>{e.site.toUpperCase()}</span></td><td>{KIND_LABEL[e.kind] ?? e.kind}</td><td>{seatName(e.seat)}</td>
+                <td className="mono">{e.ts > Date.now() - KEPT_MS && e.ts <= Date.now()
+                  ? <button className="linkbtn" title="Show every estate page as it was at this moment" aria-label={`Go to ${when(e.ts)} with the time scrubber`} onClick={() => { setReplay(e.ts); }}>{when(e.ts)}</button>
+                  : <span title="Older than the seven days the time scrubber keeps">{when(e.ts)}</span>}</td><td><span className={`pill ${e.site}`}>{e.site.toUpperCase()}</span></td><td>{KIND_LABEL[e.kind] ?? e.kind}</td><td>{seatName(e.seat)}</td>
                 <td>{e.severity && SEV[e.severity] ? <span className={`pill ${SEV[e.severity]}`}>{SEV[e.severity] === 'bad' ? '✕' : '▲'} {e.severity.toLowerCase()}</span> : null} <span className="mono">{e.type}</span>{e.instrument ? <b> {e.instrument}</b> : null}</td>
                 <td>{e.text ?? ''}</td><td className="note">{e.by ?? e.source ?? ''}</td>
               </tr>
@@ -90,6 +97,7 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
         {more ? <div className="bd row"><button onClick={loadOlder} disabled={busy}>{busy ? 'Reading…' : 'Show older'}</button>{olderError ? <span className="err" role="alert">{olderError}</span> : null}</div> : null}
       </section>
       <p className="note" style={{ marginTop: 10 }}>
+        Click the time of an event to see every estate page as it was at that moment; the scrubber at the bottom brings you back to now.
         An event is kept on this PC until it is 90 days old, or less when the local database reaches its size cap; the boxes remain the record. A number inside a message is masked, so that no price can pass in a sentence.
         The messages are the ones Meridian gives the operators' own screen (warnings, errors, and what a service announced); the audit rows of every order are not read. Meridian shows an error as "critical".
       </p>

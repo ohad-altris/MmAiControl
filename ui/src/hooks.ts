@@ -1,36 +1,90 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, api, type ChatItem, type ChatSummary } from './api';
+import { ApiError, api, getReplay, onReplay, type ChatItem, type ChatSummary } from './api';
 
-/** Calls `load` now and every `ms` while the page is visible. Returns the latest value and a reload. */
-/** `key` names what is being loaded: when it changes, the old value is dropped and the load runs at once. */
-export function usePoll<T>(load: () => Promise<T>, ms: number, enabled = true, key = ''): { data: T | null; error: string | null; reload: () => void } {
+/** How long a value read for another moment may stay on the page while the answer for the moment now shown is awaited. */
+const HOLD_MS = 1200;
+/** A change of moment is asked for after this pause, so that a drag of the scrubber is one question and not fifty. */
+const SETTLE_MS = 150;
+
+/**
+ * Calls `load` now and every `ms` while the page is visible. Returns the latest value and a reload.
+ * `key` names what is being loaded: when it changes, the old value is dropped and the load runs at once.
+ * `follows` says the load depends on the moment the scrubber shows (every estate view does); a load that is
+ * always about now (accounts, the top bar) passes false and is not asked again when the moment moves.
+ */
+export function usePoll<T>(load: () => Promise<T>, ms: number, enabled = true, key = '', follows = true): { data: T | null; error: string | null; reload: () => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fn = useRef(load);
   fn.current = load;
-  const current = useRef(key);
-  current.current = key;
+  // The moment the scrubber shows is part of what is asked: an answer for another moment is dropped like one for another key.
+  const moment = useReplay();
+  const replay = follows ? moment : null;
+  const full = `${key}@${replay ?? 'now'}`;
+  const current = useRef(full);
+  current.current = full;
+  const shown = useRef(key);
+  /** The key and the moment the value on the page was read for. */
+  const loaded = useRef<string | null>(null);
+  /** Since when the value on the page is for another moment than the one shown; null while they agree. */
+  const apart = useRef<number | null>(null);
+  const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const run = useCallback(() => {
     const asked = current.current;
     // An answer for an earlier key is dropped: it would show one site's numbers under another's name.
-    fn.current().then((d) => { if (asked === current.current) { setData(d); setError(null); } }, (e: unknown) => { if (asked === current.current) setError(e instanceof Error ? e.message : 'failed'); });
+    fn.current().then((d) => { if (asked === current.current) { loaded.current = asked; apart.current = null; setData(d); setError(null); } }, (e: unknown) => {
+      if (asked !== current.current) return;
+      // What is on the page was read for another moment: it must not stay under the name of this one.
+      if (loaded.current !== asked) { loaded.current = null; setData(null); }
+      setError(e instanceof Error ? e.message : 'failed');
+    });
   }, []);
   useEffect(() => {
-    if (!enabled) return;
-    setData(null);
-    run();
+    // A load that is switched off shows nothing: switched on again, it must not begin with what it showed before.
+    if (!enabled) { loaded.current = null; apart.current = null; setData(null); setError(null); return; }
+    // Another key is another thing: the old value goes. Another moment of the same thing keeps the value for a
+    // moment, so that dragging the scrubber does not blank the page, and no longer: a value must not sit under
+    // the name of a moment it was not read for.
+    let wait: ReturnType<typeof setTimeout> | null = null;
+    if (shown.current !== key) { shown.current = key; loaded.current = null; apart.current = null; setData(null); run(); }
+    else if (loaded.current !== null && loaded.current !== current.current) {
+      apart.current ??= Date.now();
+      const check = (): void => {
+        hold.current = null;
+        if (apart.current === null || loaded.current === current.current) return;
+        const left = HOLD_MS - (Date.now() - apart.current);
+        if (left <= 0) { loaded.current = null; apart.current = null; setData(null); } else hold.current = setTimeout(check, left);
+      };
+      hold.current ??= setTimeout(check, HOLD_MS);
+      wait = setTimeout(run, SETTLE_MS);
+    } else run();
     const t = setInterval(() => { if (!document.hidden) run(); }, ms);
     const vis = (): void => { if (!document.hidden) run(); };
     document.addEventListener('visibilitychange', vis);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); };
-  }, [enabled, ms, run, key]);
+    return () => { if (wait) clearTimeout(wait); clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+  }, [enabled, ms, run, key, replay]);
+  useEffect(() => () => { if (hold.current) clearTimeout(hold.current); }, []);
   return { data, error, reload: run };
 }
 
-export function useNow(ms = 1000): number {
+/** The moment the scrubber shows, or null for now. */
+export function useReplay(): number | null {
+  const [at, setAt] = useState(getReplay());
+  useEffect(() => onReplay(() => { setAt(getReplay()); }), []);
+  return at;
+}
+
+/** The time on the wall, whatever the scrubber shows: for clocks, accounts and chats, which are always about now. */
+export function useRealNow(ms = 1000): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => { setNow(Date.now()); }, ms); return () => { clearInterval(t); }; }, [ms]);
   return now;
+}
+
+/** The time ages are counted from on an estate page: now, or the moment the scrubber shows, so that "read 3 s ago" is true of that moment. */
+export function useNow(ms = 1000): number {
+  const real = useRealNow(ms);
+  return useReplay() ?? real;
 }
 
 export function useHash(): string {
