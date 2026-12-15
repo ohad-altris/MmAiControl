@@ -6,13 +6,14 @@ import { Money, NoSource, OnOff, SITE_NAME, V, Verdict, age, n0 } from '../live'
 import { useNow, usePoll, useRealNow, useReplay } from '../hooks';
 
 function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string | null }): JSX.Element {
-  const read = s.verdict !== 'not read' && s.verdict !== 'link failed' && s.verdict !== 'paused';
+  const read = s.verdict !== 'not read' && s.verdict !== 'link failed' && s.verdict !== 'not reachable' && s.verdict !== 'paused';
   const behind = master !== null && s.build !== null && !master.startsWith(s.build);
   return (
     <section className="card" data-site={s.site}>
       <div className="hd"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><h2><a href={`#/sites/${s.site}`}>{SITE_NAME[s.site]}</a></h2><span className="sp" /><Verdict v={s.verdict} /></div>
       <div className="bd">
-        {s.verdict === 'link failed' ? <p className="note" style={{ margin: 0 }}>Not read: {s.link.detail}.{s.link.retryInS !== null ? ` Trying again in ${s.link.retryInS} s.` : ''}</p>
+        {s.verdict === 'not reachable' ? <p className="note" style={{ margin: 0 }}>Not read: this PC has not reached this box since the application started ({s.link.detail}).{s.link.retryInS !== null ? ` Trying again in ${s.link.retryInS} s.` : ''}</p>
+          : s.verdict === 'link failed' ? <p className="note" style={{ margin: 0 }}>Not read: {s.link.detail}.{s.link.retryInS !== null ? ` Trying again in ${s.link.retryInS} s.` : ''}</p>
           : !read && s.host === null ? <p className="note" style={{ margin: 0 }}>{s.verdict === 'paused' ? 'Collection is paused.' : s.link.phase === 'opening' ? 'Opening the link…' : 'Not read.'}</p>
           : (
             <dl className="kv">
@@ -22,12 +23,12 @@ function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string
               <dt>Clock</dt><dd><V stamp={s.clockStamp} now={now}>{s.clock ?? 'no status file'}</V></dd>
               <dt>P&amp;L</dt><dd><V stamp={s.pnlStamp} now={now}><Money v={s.pnl?.total} /></V></dd>
               <dt>Positions</dt><dd><V stamp={s.positionsStamp} now={now}>{n0(s.openPositions)} open</V></dd>
-              <dt>Fills today</dt><dd><V stamp={s.fillsStamp} now={now}>{n0(s.fillsToday)}</V></dd>
+              <dt title="Meridian's count for the trading session, which rolls at 17:00 New York time">Fills this session</dt><dd><V stamp={s.fillsStamp} now={now}>{n0(s.fillsToday)}</V></dd>
               <dt>Quoting</dt><dd><V stamp={s.quoting.stamp} now={now}>{s.quoting.both} both sides · {s.quoting.one} one side</V> · <V stamp={s.outstandingStamp} now={now}>{n0(s.outstanding)} orders</V></dd>
               <dt>Windows</dt><dd><V stamp={s.windowsStamp} now={now}>{s.windows === null ? '—' : `${s.windows} logged in`}</V> <V stamp={s.deadmanStamp} now={now}>{s.deadman === null ? <span className="pill off">dead-man not read</span> : s.deadman.enabled === true && s.deadman.armed === true ? <span className="pill ok"><span aria-hidden="true">● </span>dead-man armed</span> : s.deadman.enabled === false ? <span className="pill bad">✕ dead-man DISABLED</span> : s.deadman.armed === false ? <span className="pill bad">✕ dead-man NOT armed</span> : <span className="pill off">dead-man unknown</span>}</V></dd>
               <dt>Services</dt><dd className="row" style={{ gap: 8 }}>{s.health.map((h) => <span key={h.service} className={`pill ${h.state === '200' ? 'ok' : h.state === 'not read' ? 'off' : 'bad'}`}>{h.state === '200' ? '' : '✕ '}{h.label}{h.state === '200' ? '' : ` ${h.state}`}</span>)}</dd>
               <dt>Link</dt><dd>{s.link.phase === 'up' ? `up${s.link.rttMs === null ? '' : ` · ${s.link.rttMs} ms`}` : s.link.detail}</dd>
-              <dt>Reads</dt><dd>{s.collectors.ok} of {s.collectors.total} on time{' '}{s.collectors.backedOff + s.collectors.failing + s.collectors.slow > 0 ? <span className="pill warn">{s.collectors.backedOff + s.collectors.failing + s.collectors.slow} slow or failing</span> : null}{s.collectors.stopped > 0 ? <span className="pill bad">{s.collectors.stopped} stopped</span> : null}</dd>
+              <dt>Reads</dt><dd>{s.collectors.ok} of {s.collectors.total - (s.collectors.notAsked ?? 0)} on time{s.collectors.notAsked ? <span className="note"> · {s.collectors.notAsked} need the login</span> : null}{' '}{s.collectors.backedOff + s.collectors.failing + s.collectors.slow > 0 ? <span className="pill warn">{s.collectors.backedOff + s.collectors.failing + s.collectors.slow} slow or failing</span> : null}{s.collectors.stopped > 0 ? <span className="pill bad">{s.collectors.stopped} stopped</span> : null}</dd>
             </dl>
           )}
       </div>
@@ -68,7 +69,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
         <div className="hd"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><h2>Venues</h2></div>
         <div className="bd"><dl className="kv">
           <dt>Fills through</dt><dd>{s.venues.length ? s.venues.join(', ') : 'no fill read'}</dd>
-          <dt>Feeds</dt><dd>{s.staleFeeds === null ? <span className="pill off">not read</span> : s.staleFeeds > 0 ? <span className="pill warn">▲ {s.staleFeeds} without a tick for a minute</span> : <span className="pill ok">● every line ticks</span>}</dd>
+          <dt>Feeds</dt><dd>{s.staleFeeds === null ? <span className="pill off">not read</span> : s.staleFeeds > 0 ? <span className="pill warn">▲ {s.staleFeeds} quoted with a stale feed</span> : <span className="pill ok">● every quoted instrument ticks</span>}{s.quietFeeds ? <span className="note"> · {s.quietFeeds} instruments quiet for a minute (closed or illiquid lines included)</span> : null}</dd>
           <dt>Last minute</dt><dd>{f.buys} buys · {f.sells} sells</dd>
           <dt>Order sessions</dt><dd className="note">not read by this application</dd>
         </dl><p className="note"><a href="#/trading/fills">Open the fills</a></p><AskAbout what={`the venues and market-data feeds at ${s.site.toUpperCase()}`} /></div>
@@ -98,7 +99,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
         <div className="bd"><dl className="kv">
           <dt>Windows</dt><dd><V stamp={seat.windowsStamp} now={now}>{seat.windows === null ? '—' : `${seat.windows} logged in`}</V></dd>
           <dt>Gateway</dt><dd><V stamp={seat.gatewayStamp} now={now}><OnOff on={seat.gateway?.open} yes="open" no="closed" /></V></dd>
-          <dt>P&amp;L</dt><dd><Money v={seat.pnl?.total} /></dd>
+          <dt>P&amp;L of owned instruments</dt><dd><Money v={seat.pnl?.total} /></dd>
           <dt>Positions</dt><dd>{seat.openPositions} open</dd>
           <dt>Quoting</dt><dd>{seat.quoting.both} both sides · {seat.quoting.one} one side</dd>
           <dt>Fills</dt><dd>{seat.fills} in the last day{seat.lastFillAt ? ` · last ${age(seat.lastFillAt, now)}` : ''}</dd>

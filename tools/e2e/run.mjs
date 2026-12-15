@@ -7,7 +7,7 @@
 // var/e2e/. Exits 0 only when every step passed and the page logged no error.
 //
 //   node tools/e2e/run.mjs            (after: npm run build && npm run build:ui)
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -35,8 +35,13 @@ const step = async (name, fn) => {
 const { UserStore } = await import(join(ROOT, 'core', 'dist', 'src', 'local', 'auth.js'));
 await new UserStore(join(tmp, 'data', 'users.json')).setPassword('dev', PASSWORD);
 
+// The invented sample, dated for this run: the Core reads the real clock, and what is news (a lot of the last day, an
+// event the scrubber still keeps) is news by its date. The file in the repository keeps its fixed day for the tests.
+const SAMPLE = join(tmp, 'sample.json');
+{ const made = spawnSync(process.execPath, [join(ROOT, 'tools', 'fixtures', 'make-sample.mjs')], { env: { ...process.env, SAMPLE_NOW: String(Date.now()), SAMPLE_OUT: SAMPLE }, encoding: 'utf8' }); if (made.status !== 0) throw new Error(`the sample could not be written: ${made.stderr}`); }
+
 const core = spawn(process.execPath, [join(ROOT, 'core', 'dist', 'src', 'cli', 'serve.js'), '--port', String(PORT), '--data', join(tmp, 'data'), '--accounts-dir', join(tmp, 'accounts'),
-  '--claude', join(ROOT, 'tools', 'e2e', 'fake-claude.mjs'), '--replay', join(ROOT, 'fixtures', 'live-sample.json')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  '--claude', join(ROOT, 'tools', 'e2e', 'fake-claude.mjs'), '--replay', SAMPLE], { stdio: ['ignore', 'pipe', 'pipe'] });
 let coreOut = '';
 core.stdout.on('data', (d) => { coreOut += d; });
 core.stderr.on('data', (d) => { coreOut += d; });

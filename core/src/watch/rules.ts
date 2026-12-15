@@ -53,7 +53,8 @@ export interface SiteFacts {
   /** Instruments the desk rests orders on whose market-data feed has no tick, by name; null when either was not read just now. */
   readonly staleQuoted: readonly { readonly name: string; readonly ageS: number | null }[] | null;
   /** Open lots without their hedge: how many, since when the oldest, and when that was read; null when not read just now. Never a price. */
-  readonly unhedged: { readonly count: number; readonly oldestAt: number | null; readonly readAt: number } | null;
+  /** The lots opened in the day before the reading (`count`, `oldestAt`), and how many older ones Meridian still lists open (`backlog`). */
+  readonly unhedged: { readonly count: number; readonly oldestAt: number | null; readonly readAt: number; readonly backlog?: number } | null;
   /** Messages of severity CRITICAL in the last minutes, by type; null when the messages were not read just now (they need the login). */
   readonly critical: readonly { readonly type: string; readonly ts: number; readonly seat: SeatGroup | null }[] | null;
   /** The read-only login at this site: its state, and whether a password is set at all. */
@@ -260,12 +261,14 @@ const MAKERS: Record<RuleId, Make> = {
     if (!up(s) || s.unhedged === null) return UNKNOWN;
     const u = s.unhedged;
     if (u.count === 0) return CLEAR;
+    // Meridian lists a lot as open until a cover fill, an operator or a bulk resolve closes it: lots of months ago stay on the
+    // list. Those are a backlog a person works through, counted on the Sites page; news is a lot opened in the last day.
     // A lot is hedged within moments on an ordinary day: one that was younger than the limit when it was read is not yet a
     // fault. Its age is the age at the reading: a reading that only got older says nothing new about the lot.
     const ageS = u.oldestAt === null ? null : Math.round((u.readAt - u.oldestAt) / 1000);
     if (ageS !== null && ageS < limit) return CLEAR;
     return { state: 'firing', title: `${s.site.toUpperCase()}: ${plural(u.count, 'lot')} open without ${u.count === 1 ? 'its' : 'their'} hedge`,
-      evidence: [`${plural(u.count, 'unhedged lot')}`, ageS === null ? 'when the oldest was opened is not told' : `the oldest had been open ${ageS} s when it was read, limit ${limit} s`, `read ${Math.max(0, Math.round((f.now - u.readAt) / 1000))} s ago`] };
+      evidence: [`${plural(u.count, 'unhedged lot')}${u.backlog ? ` opened in the last day, beside ${plural(u.backlog, 'older lot')} still listed open` : ''}`, ageS === null ? 'when the oldest was opened is not told' : `the oldest had been open ${ageS} s when it was read, limit ${limit} s`, `read ${Math.max(0, Math.round((f.now - u.readAt) / 1000))} s ago`] };
   }),
   'tps-hold': perSite('tps-hold', (s) => {
     if (!up(s) || !s.engine.fresh || s.engine.value === null || s.engine.value.tpsHeld === null) return UNKNOWN;

@@ -18,7 +18,14 @@ let seed = 20261214;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const round = (v, d = 2) => Number(v.toFixed(d));
-const DAY = '2026-12-14';
+// The day of the sample. The file in the repository is of a fixed day, so that the tests (which bring their own clock) do
+// not change. The end-to-end run reads the real clock, so it writes its own copy: SAMPLE_NOW (milliseconds) dates the
+// sample to the day that ended at least 22 hours before then, with one unhedged lot opened two hours before then, and
+// SAMPLE_OUT says where to write it.
+const NOW = process.env.SAMPLE_NOW ? Number(process.env.SAMPLE_NOW) : null;
+if (NOW !== null && !Number.isFinite(NOW)) throw new Error('SAMPLE_NOW is not a time');
+const DAY = NOW === null ? '2026-12-14' : new Date(NOW - 22 * 3_600_000).toISOString().slice(0, 10);
+const LOT_AT = NOW === null ? `${DAY}T10:00:00Z` : new Date(NOW - 2 * 3_600_000).toISOString();
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const http = []; const box = []; const db = [];
 const put = (port, path, body, status = 200, ms = 5) => { http.push({ url: `http://127.0.0.1:${port}${path}`, status, contentType: typeof body === 'string' ? 'text/plain' : 'application/json', body: status >= 200 && status < 300 ? (typeof body === 'string' ? body : JSON.stringify(body)) : '', ms }); };
@@ -67,7 +74,7 @@ function site({ base, alias, host, name, seats, instruments, fills, dealerwebUp,
   put(p(80), `/api/v1/fills/today?since=${cursor}&book=physical`, { session_date: DAY, cursor: cursor + 1, snapshot: false, total: fills + 1, fills: [late], seat_book: 'physical' }, 200, 4);
   put(p(80), `/api/v1/fills/today?since=${cursor + 1}&book=physical`, { session_date: DAY, cursor: cursor + 1, snapshot: false, total: fills + 1, fills: [], seat_book: 'physical' }, 200, 4);
   // ---- slow reads
-  put(p(80), '/api/v1/unhedged-lots', [{ id: 1, opened_at: `${DAY}T10:00:00Z`, session_date: `${DAY}T00:00:00Z`, traded_instrument_id: inst[0].id, traded_fill_correlation_id: 1, quoter_id: inst[0].symbol, cover_mode: 'REFERENCE', attempted_cover_instrument_id: inst[1].id, qty: 2, price: 512.5, reason_code: 3, reason_text: 'cover rejected', status: 'OPEN' }], 200, 6);
+  put(p(80), '/api/v1/unhedged-lots', [{ id: 1, opened_at: LOT_AT, session_date: `${DAY}T00:00:00Z`, traded_instrument_id: inst[0].id, traded_fill_correlation_id: 1, quoter_id: inst[0].symbol, cover_mode: 'REFERENCE', attempted_cover_instrument_id: inst[1].id, qty: 2, price: 512.5, reason_code: 3, reason_text: 'cover rejected', status: 'OPEN' }], 200, 6);
   put(p(80), '/api/v1/risk/last-prices', Object.fromEntries(inst.slice(0, 4).map((x, i) => [x.symbol, 500 + i])), 200, 3);
   put(p(80), '/api/v1/positions/allocations', [], 200, 3);
   if (dealerwebUp) put(p(82), '/health.dealerweb', { feature: 'dealerweb', health: { enabled: true, site: name, state: 'UP', md_logged_on: true, si_logged_on: true, since: `${DAY}T13:00:00Z` }, service: 'pulse' }, 200, 6);
@@ -179,6 +186,6 @@ cmd('ny5', COMMANDS.procs, '', 1);
 cmd('ny5', COMMANDS.clock, JSON.stringify({ locked: true, offset_ns: 25 }));
 cmd('ny5', COMMANDS.session, '20260904_050843\n');
 
-const out = join(ROOT, 'fixtures', 'live-sample.json');
+const out = process.env.SAMPLE_OUT ?? join(ROOT, 'fixtures', 'live-sample.json');
 writeFileSync(out, `${JSON.stringify({ version: 1, recordedAt: `${DAY}T18:00:00.000Z`, note: 'made up by tools/fixtures/make-sample.mjs; nothing here was read from the estate', login: true, http, box, db }, null, 1)}\n`);
 console.log(`${out}: ${http.length} answers, ${box.length} box reads, ${db.length} database reads`);

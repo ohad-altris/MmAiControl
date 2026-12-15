@@ -84,7 +84,7 @@ export interface WorkingRow { readonly instrumentId: number; readonly bidQty: nu
 export interface Working { readonly feedAlive: boolean | null; readonly snapshotFresh: boolean | null; readonly snapshotAgeMs: number | null; readonly rows: WorkingRow[] }
 /** What is kept of a market quote: which instrument it is and whether its feed is alive. No price. */
 export interface InstrumentInfo { readonly instrumentId: number; readonly symbol: string | null; readonly assetType: string | null; readonly hasQuote: boolean; readonly stale: boolean; readonly tickAgeMs: number | null }
-export interface UnhedgedLot { readonly id: number; readonly openedAt: number | null; readonly instrumentId: number | null; readonly quoter: string | null; readonly coverMode: string | null; readonly qty: number; readonly price: number | null; readonly reason: string | null; readonly status: string | null }
+export interface UnhedgedLot { readonly id: number; readonly openedAt: number | null; readonly instrumentId: number | null; readonly quoter: string | null; readonly coverMode: string | null; readonly qty: number; readonly price: number | null; readonly reason: string | null; readonly status: string | null; readonly sessionDate: number | null; readonly reasonCode: string | null }
 export interface Allocation { readonly instrumentId: number; readonly symbol: string | null; readonly ownerSymbol: string | null; readonly seat: SeatGroup | null; readonly net: number }
 export interface GroupGateway { readonly open: boolean; readonly siteDisabled: boolean }
 export interface ConduitState { readonly sessions: number | null; readonly bySeat: Readonly<Record<string, number>>; readonly byPanel: Readonly<Record<string, number>>; readonly watchdogEnabled: boolean | null; readonly watchdogFires: number }
@@ -97,7 +97,7 @@ export interface EngineState {
 }
 export interface SentinelState { readonly activeQuoters: number | null; readonly pendingPushes: number | null }
 export interface Build { readonly sha: string | null; readonly dirty: boolean | null; readonly builtAt: string | null }
-export interface Dealerweb { readonly enabled: boolean | null; readonly state: string | null; readonly mdLoggedOn: boolean | null; readonly siLoggedOn: boolean | null; readonly lastError: string | null }
+export interface Dealerweb { readonly enabled: boolean | null; readonly state: string | null; readonly mdLoggedOn: boolean | null; readonly siLoggedOn: boolean | null; readonly lastError: string | null; readonly reason?: string | null }
 export interface Eco { readonly running: boolean | null; readonly outcome: string | null; readonly finishedAt: number | null; readonly rows: number | null; readonly tzOk: boolean | null }
 
 // ------------------------------------------------------------------ readers
@@ -156,13 +156,16 @@ export function readWorking(json: unknown): Working {
   };
 }
 
+/** Meridian says -1 for an instrument that never ticked: that is "no tick time", not a fresh tick. */
+const tickAge = (v: unknown): number | null => { const n = num(v); return n === null || n < 0 ? null : n; };
+
 /** From /market/quotes only the identity and the feed state of each instrument are taken. */
 export function readInstruments(json: unknown): InstrumentInfo[] {
   const o = need(json, 'quotes');
   return list(o['quotes'], 10_000).flatMap((r): InstrumentInfo[] => {
     if (!isObj(r)) return [];
     const id = int(r['instrument_id']);
-    return id === null ? [] : [{ instrumentId: id, symbol: str(r['symbol'], 32), assetType: str(r['asset_type'], 24), hasQuote: r['has_quote'] === true, stale: r['is_stale'] === true, tickAgeMs: num(r['real_tick_age_ms']) }];
+    return id === null ? [] : [{ instrumentId: id, symbol: str(r['symbol'], 32), assetType: str(r['asset_type'], 24), hasQuote: r['has_quote'] === true, stale: r['is_stale'] === true, tickAgeMs: tickAge(r['real_tick_age_ms']) }];
   });
 }
 
@@ -190,8 +193,9 @@ export function readUnhedged(json: unknown): UnhedgedLot[] {
     if (!isObj(r)) return [];
     const id = int(r['id']);
     const inst = int(r['traded_instrument_id']);
-    // A lot that does not say which instrument it is cannot be told from a non-display one: its price is not kept.
-    return id === null ? [] : [{ id, openedAt: time(r['opened_at']), instrumentId: inst, quoter: str(r['quoter_id'], 40), coverMode: str(r['cover_mode'], 24), qty: int(r['qty']) ?? 0, price: inst === null ? null : num(r['price']), reason: words(r['reason_text'], 160), status: str(r['status'], 16) }];
+    // A lot that does not say which instrument it is cannot be told from a non-display one: its price is not kept. Meridian
+    // writes instrument 0 on a venue fill it could not match: that is "does not say" as much as a missing one.
+    return id === null ? [] : [{ id, openedAt: time(r['opened_at']), instrumentId: inst !== null && inst > 0 ? inst : null, quoter: str(r['quoter_id'], 40), coverMode: str(r['cover_mode'], 24), qty: int(r['qty']) ?? 0, price: inst === null || inst <= 0 ? null : num(r['price']), sessionDate: time(r['session_date']), reasonCode: str(r['reason_code'], 40), reason: words(r['reason_text'], 160), status: str(r['status'], 16) }];
   });
 }
 
@@ -217,7 +221,8 @@ export function readBuild(json: unknown): Build {
 export function readDealerweb(json: unknown): Dealerweb {
   const o = need(json, 'dealerweb');
   const h = isObj(o['health']) ? o['health'] : o;
-  return { enabled: bool(h['enabled']), state: str(h['state'], 24), mdLoggedOn: bool(h['md_logged_on']), siLoggedOn: bool(h['si_logged_on']), lastError: words(h['last_error'], 160) };
+  // Pulse answers 503 with {enabled:false, state, reason} when the feature is off, and with {health:{state, ...}} when it is on and not UP.
+  return { enabled: bool(o['enabled']) ?? bool(h['enabled']), state: str(h['state'], 24), mdLoggedOn: bool(h['md_logged_on']), siLoggedOn: bool(h['si_logged_on']), lastError: words(h['last_error'], 160), reason: words(o['reason'], 160) };
 }
 
 export function readEco(json: unknown): Eco {

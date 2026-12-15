@@ -126,7 +126,7 @@ tables `snapshot` and `snapshot_run`). The time scrubber shows a moment again fr
 
 The shortcut "MM AI Control Center" on the desktop of the Windows user `mm_control` runs `wsl.exe -d Ubuntu-24.04 … bash
 tools/launcher/start.sh`. It starts one program, this application's Core (`serve --live`), only when the hello call on
-46100 is not answered by this application, and opens `http://127.0.0.1:46100/` in the default browser. The Core makes its
+46100 is not answered by this application, and opens `http://127.0.0.1:46100/` in the default browser. Before it starts the Core it builds the Core and the interface again when their source is newer than the build, so it always runs the code as it stands; when a Core started before the latest change of the code is still running, it says so and how to get the latest (close that window, use the launcher again): it stops nothing itself. The Core makes its
 own machine-wide port check and stays paused if it was left paused. The Core runs in the launcher's window: closing the
 window stops the application and nothing else. The launcher stops nothing, registers nothing with Windows, and never
 names another distro or user (S1 to S8 hold). `install.sh` writes two files of this user: the shortcut and its icon under
@@ -163,7 +163,7 @@ Development page shows what this PC knows about the code without leaving the PC.
 The rules (id, severity, hold): `service-down` high 30 s, `build-drift` medium 60 s, `build-behind` low 60 s
 (off until a person wants it: a box takes master only at a launch), `quoter-dark` high 30 s, `feed-stale` high
 30 s (limit 60 s without a tick), `relay` high 30 s (limit 250 ms), `presence` critical 20 s, `guardian-fired`
-high at once, `cover-halt` critical 10 s, `naked-lot` high at once (limit: read open 60 s after it was opened), `tps-hold` medium 30 s,
+high at once, `cover-halt` critical 10 s, `naked-lot` high at once (limit: read open 60 s after it was opened; only lots opened in the day before the reading: Meridian lists a lot open until someone closes it, and the older ones are a backlog counted on the Sites page, `unhedgedFact`), `tps-hold` medium 30 s,
 `clock` high 60 s, `critical-message` critical at once (ten minutes), `link-down` high 30 s, `collectors`
 medium 60 s (limit 3 reads), `core-fault` critical at once, `login-refused` medium 60 s, `accounts` low 5 min.
 Not watched, because nothing the application reads could carry it (`NOT_WATCHED`): the CME registration, the
@@ -413,6 +413,14 @@ to start when a lane port is already in use on this PC.
   estate on a command line.
 - The account folders are `~/.claude-accounts/a1..a5`. They hold the company's logins: never copy,
   commit, print or open a `.credentials.json`, and never make one of them this working session's folder.
+- What the live audit of 2026-12-15 settled (`docs/LIVE_AUDIT_2026-12-15.md`): a box this PC never reached since the Core started is
+  "not reachable" (grey, dotted), never "link failed"; a read that is not asked is not a read that is late; "stale feeds" means
+  instruments our orders rest on with stale market data (`staleFeeds`), and the engine's count of quiet instruments is a count
+  (`quietFeeds`), never an alarm; the Hunters, Rolls and VolBot pages list every configured card and mark one the engine has not
+  reported on (`frame: false`) instead of giving it a state; the Guard keeps the body of an error answer only for a health route
+  whose 503 has the shape of its 200 (`errorBody` in `guard/routes.ts`), scrubbed like any answer; a lot with instrument 0 keeps no
+  price; a clock status file its probe stopped writing (five minutes) says nothing about the clock. The end-to-end run writes its own
+  copy of the invented sample dated for the run (`SAMPLE_NOW`, `SAMPLE_OUT` of `tools/fixtures/make-sample.mjs`).
 - A page or a card never turns "not read" into a statement: a value that was not read, or is old, is said to be so. A reason
   given for something (a seat that is not quoting) is built only on readings that are fresh now.
 - Interface code lives in `core/src/local/` and `ui/`. It gets estate data only from the views of `collect/live.ts`.

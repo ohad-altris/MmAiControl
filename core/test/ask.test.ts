@@ -870,7 +870,7 @@ test('audit 2: a card is old when any figure on it is old, and the figure says s
     assert.ok(e.text.includes(shown), `${key}: ${e.text}`);
   }
   const q = estate({ quoting: { both: 3, one: 0, stamp: late } });
-  assert.ok(q.stale && /stale feeds 0 \(OLD/.test(q.text));
+  assert.ok(q.stale && /quoted instruments with a stale feed 0; [^(]*closed lines included [^(]*\(OLD/.test(q.text));
   // One site in detail: its engine state, Sentinel and Conduit readings have their own times.
   const detail = (over: Record<string, unknown>): { stale: boolean; text: string } => {
     const live = { siteDetail: () => ({ ...site({}), services: [], engineState: { gatewayOpen: true }, engineStateStamp: fresh, sentinelState: { activeQuoters: 2 }, sentinelStamp: fresh, conduit: { sessions: 4, bySeat: {} }, conduitStamp: fresh, deadmanState: { enabled: true }, processes: [], unhedgedLots: [], tasks: [], ...over }) } as unknown as LiveEstate;

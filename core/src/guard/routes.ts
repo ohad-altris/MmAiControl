@@ -24,6 +24,11 @@ export interface AllowRule {
   readonly query?: Readonly<Record<string, QueryRule>>;
   /** True for routes that need the read-only login (design 6.2). Refused until a token exists. */
   readonly needsToken?: boolean;
+  /**
+   * True for a health route whose 503 is an answer in the same shape as its 200 (which dependency is degraded, whether
+   * a feature is off). Its body is then kept, scrubbed like any other. No other error body is ever kept.
+   */
+  readonly errorBody?: true;
   /** Smallest gap between two calls of this route on one site. */
   readonly minIntervalMs?: number;
   /** Name of the path parameter that carries an instrument id, for the non-display check. */
@@ -68,7 +73,7 @@ const s = (path: string, gives: string, extra: Partial<AllowRule> = {}): AllowRu
 const mt = (path: string, gives: string, extra: Partial<AllowRule> = {}): AllowRule =>
   m(path, gives, { needsToken: true, ...extra });
 
-const health = (service: Service): AllowRule => ({ service, path: '/health', body: 'text', gives: 'service health' });
+const health = (service: Service): AllowRule => ({ service, path: '/health', body: 'text', gives: 'service health', errorBody: true });
 const ready = (service: Service): AllowRule => ({ service, path: '/ready', body: 'text', gives: 'service readiness' });
 const build = (service: Service): AllowRule => ({
   service, path: '/api/v1/build-info', body: 'json', gives: 'the exact build running',
@@ -112,7 +117,7 @@ export const ALLOW: readonly AllowRule[] = [
 
   // ---- Pulse, open routes
   // Registered on Pulse's root router, not under /api/v1 (pulse/internal/handler/dealerweb_health.go).
-  { service: 'pulse', path: '/health.dealerweb', body: 'json', gives: 'Dealerweb feed health' },
+  { service: 'pulse', path: '/health.dealerweb', body: 'json', gives: 'Dealerweb feed health', errorBody: true },
   { service: 'pulse', path: '/api/v1/eco/status', body: 'json', gives: 'economic calendar status' },
 
   // ---- Sentinel, read-only login (design 6.2). Each was read in the MarketMaking source: none writes for this role.

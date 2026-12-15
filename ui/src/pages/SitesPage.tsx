@@ -5,7 +5,8 @@ import { NoSource, OnOff, SITE_NAME, Spark, Tabs, V, Verdict, age, n0, price, ti
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 
 function taskClass(state: string): string {
-  return state === 'ok' ? 'ok' : state === 'waiting' ? 'off' : state === 'stopped' ? 'bad' : 'warn';
+  // A read that is not asked (it needs the login nobody set) is not a read that fails: grey, like one that waits its turn.
+  return state === 'ok' ? 'ok' : state === 'waiting' || state === 'not asked' ? 'off' : state === 'stopped' ? 'bad' : 'warn';
 }
 
 function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
@@ -17,6 +18,7 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
       <div className="row" style={{ marginBottom: 12 }}>
         <Verdict v={d.verdict} /><span className="note">{d.host ?? 'host not read'}{d.uptime ? ` · ${d.uptime}` : ''}</span>
       </div>
+      {d.verdict === 'not reachable' && <p className="banner2">This PC has not reached this box since the application started, so nothing below was read: {d.link.detail}.</p>}
       {d.verdict === 'link failed' && <p className="banner2 warn">The link to this box could not be opened, so nothing below is current: {d.link.detail}.{d.link.retryInS !== null ? ` Trying again in ${d.link.retryInS} s.` : ''}</p>}
       <div className="grid2">
         <section className="card">
@@ -57,11 +59,12 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
               <span className="row" style={{ gap: 8 }}><OnOff on={d.engineState?.traderEnabled} yes="trader on" no="trader off" /><OnOff on={d.engineState?.submitReady} yes="can submit" no="cannot submit" /><OnOff on={d.engineState?.gatewayOpen} yes="gateway open" no="gateway closed" />
                 <span className="pill" title="apex_quoter_enabled, as the engine reports it">quoter flag {d.engineState?.quoterEnabled === null || d.engineState?.quoterEnabled === undefined ? '?' : d.engineState.quoterEnabled ? '1' : '0'}</span></span></V></dd>
             <dt>Orders resting</dt><dd><V stamp={d.engineStateStamp} now={now}>{n0(d.engineState?.resting)} instruments · {n0(d.engineState?.restingQty)} lots{' '}{(d.engineState?.tpsHeld ?? 0) > 0 ? <span className="pill warn">{d.engineState?.tpsHeld} held by the rate limit</span> : null}</V></dd>
-            <dt>Market data</dt><dd><V stamp={d.engineStateStamp} now={now}>{d.engineState ? (d.engineState.staleFeeds === 0 ? 'every instrument ticked in the last minute' : <span className="pill warn">{d.engineState.staleFeeds} instruments with no tick for a minute</span>) : '—'}</V></dd>
+            <dt>Market data</dt><dd><V stamp={d.engineStateStamp} now={now}>{d.engineState ? (d.engineState.staleFeeds === 0 ? 'every instrument ticked in the last minute' : <>{d.staleFeeds === null ? null : d.staleFeeds > 0 ? <span className="pill warn">▲ {d.staleFeeds} quoted with a stale feed</span> : <span className="pill ok">● every quoted instrument ticks</span>}<span className="note"> {d.engineState.staleFeeds} instruments quiet for a minute: closed and illiquid lines count, so this is not a fault by itself</span></>) : '—'}</V></dd>
             <dt>Quoters</dt><dd>{d.sentinelState?.activeQuoters === null || d.sentinelState === null ? '—' : `${d.sentinelState.activeQuoters} active configurations`}{' '}{(d.sentinelState?.pendingPushes ?? 0) > 0 ? <span className="pill warn">{d.sentinelState?.pendingPushes} pushes pending</span> : null}</dd>
             <dt>Windows</dt><dd><V stamp={d.conduitStamp} now={now}>{d.conduit ? `${n0(d.conduit.sessions)} logged in` : '—'}{d.conduit ? <span className="note"> · {Object.entries(d.conduit.bySeat).map(([k, v]) => `${k} ${v}`).join(' · ')}</span> : null}</V></dd>
             <dt>Dead-man</dt><dd>{d.deadmanState ? <V stamp={d.deadmanStamp} now={now}><OnOff on={d.deadmanState.enabled} yes="enabled" no="DISABLED" /> <OnOff on={d.deadmanState.armed} yes="armed: closes the gateway" no="not armed" />{d.deadmanState.disableAll === false ? <span className="note"> · disabling every quoter is not configured</span> : d.deadmanState.disableAll === true ? <span className="note"> · also disables every quoter</span> : null}{d.deadmanState.graceSec !== null ? <span className="note"> · grace {d.deadmanState.graceSec} s</span> : null}{(d.deadmanState.disableAllSent ?? 0) + (d.deadmanState.guardianDownSent ?? 0) > 0 ? <span className="pill bad">it has fired</span> : null}</V> : '—'}</dd>
-            <dt>Dealerweb</dt><dd>{d.dealerweb ? <span className={`pill ${d.dealerweb.state === 'UP' ? 'ok' : 'off'}`}>{d.dealerweb.state ?? 'unknown'}</span> : '—'}</dd>
+            <dt>Dealerweb</dt><dd>{!d.dealerweb ? '—' : d.dealerweb.enabled === false ? <><span className="pill off">○ switched off on this box</span>{d.dealerweb.reason ? <span className="note"> {d.dealerweb.reason}</span> : null}</>
+              : <><span className={`pill ${d.dealerweb.state === 'UP' ? 'ok' : d.dealerweb.state === 'DOWN' ? 'bad' : d.dealerweb.state === 'SYNCING' || d.dealerweb.state === 'RESYNC' ? 'warn' : 'off'}`}>{d.dealerweb.state ?? 'unknown'}</span>{d.dealerweb.mdLoggedOn === false ? <span className="note"> market data not logged on</span> : null}{d.dealerweb.lastError ? <span className="note"> {d.dealerweb.lastError}</span> : null}</>}</dd>
             <dt>Calendar</dt><dd>{d.eco ? `${d.eco.outcome ?? 'no run'}${d.eco.finishedAt ? ` · ${age(d.eco.finishedAt, now)}` : ''}${d.eco.rows !== null ? ` · ${d.eco.rows} rows` : ''}` : '—'}{' '}{d.eco?.tzOk === false ? <span className="pill bad">time zone check failed</span> : null}</dd>
             <dt>Price pins</dt><dd>{d.pins === null ? '—' : `${d.pins} set by operators`}</dd>
           </dl></div>
@@ -86,7 +89,7 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
         </section>
       </div>
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="hd"><h2>What is read here, and how often</h2><span className="sp" /><span className="note">{d.collectors.ok} of {d.collectors.total} on time</span></div>
+        <div className="hd"><h2>What is read here, and how often</h2><span className="sp" /><span className="note">{d.collectors.ok} of {d.collectors.total - (d.collectors.notAsked ?? 0)} asked reads on time{d.collectors.notAsked ? ` · ${d.collectors.notAsked} not asked: they need the read-only login or the database password` : ''}</span></div>
         <div className="scroll"><table className="tbl">
           <thead><tr><th>Read</th><th>Tier</th><th>State</th><th className="num">Every</th><th className="num">Last answer</th><th>When</th><th className="num">Runs</th><th className="num">Failed</th></tr></thead>
           <tbody>{d.tasks.map((t) => (

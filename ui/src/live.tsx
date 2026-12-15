@@ -25,7 +25,7 @@ export function V({ stamp, now, children }: { stamp: Stamp; now: number; childre
 }
 
 const VERDICT: Record<string, [string, string]> = {
-  up: ['ok', '●'], degraded: ['warn', '▲'], 'no stack': ['off', '○'], unreachable: ['bad', '✕'], 'link failed': ['bad', '✕'], paused: ['warn', '‖'], 'not read': ['off', '○'],
+  up: ['ok', '●'], degraded: ['warn', '▲'], 'no stack': ['off', '○'], unreachable: ['bad', '✕'], 'link failed': ['bad', '✕'], 'not reachable': ['off', '○'], paused: ['warn', '‖'], 'not read': ['off', '○'],
 };
 /** A state as a pill. The mark in front means the same as the colour, for those who cannot tell the colours apart. */
 export function Verdict({ v }: { v: string }): JSX.Element {

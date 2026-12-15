@@ -189,6 +189,9 @@ function worst(stamps: readonly Stamp[]): Stamp {
 }
 const old = (s: Stamp): string => (s.at === null ? ' (not read)' : s.stale ? ` (OLD, read ${utc(s.at)})` : '');
 /** The same for a reading a view may not carry: nothing is said when the view has no time for it. */
+/** A row the engine sent a frame for. A card that is only configured has no state to tell: it is counted, never listed as if it had one. */
+const framed = (r: Record<string, unknown>): boolean => r['frame'] !== false;
+const unframed = (rows: Record<string, unknown>[], what: string): string => { const n = rows.filter((r) => !framed(r)).length; return n === 0 ? '' : `; ${n} more card${n === 1 ? ' has' : 's have'} a ${what} configured and the engine has not reported on ${n === 1 ? 'it' : 'them'}`; };
 const oldIf = (v: unknown): string => (v === undefined || v === null ? '' : old(stamp(v)));
 
 // ---------------------------------------------------------------- the menu
@@ -211,7 +214,7 @@ function siteLines(s: Record<string, unknown>): { lines: string[]; stamps: Stamp
     `  services: ${arr(s['health']).length === 0 ? 'not read' : bad.length === 0 ? 'all answer 200' : `not healthy: ${bad.join(', ')}`}`,
     `  P&L total ${num(pnl['total'])} (realised ${num(pnl['realised'])}, unrealised ${num(pnl['unrealised'])})${old(stamp(s['pnlStamp']))}`,
     `  open positions ${num(s['openPositions'])}${old(stamp(s['positionsStamp']))}; fills today ${num(s['fillsToday'])}${oldIf(s['fillsStamp'])}; orders outstanding ${num(s['outstanding'])}${oldIf(s['outstandingStamp'])}; unhedged lots ${num(s['unhedged'])}`,
-    `  quoting: ${num(q['both'])} two-sided, ${num(q['one'])} one-sided; trader enabled ${yes(flags['trader'])}; quoter enabled ${yes(flags['quoter'])}; submit ready ${yes(flags['submitReady'])}; stale feeds ${num(s['staleFeeds'])}${oldIf(q['stamp'])}`,
+    `  quoting: ${num(q['both'])} two-sided, ${num(q['one'])} one-sided; trader enabled ${yes(flags['trader'])}; quoter enabled ${yes(flags['quoter'])}; submit ready ${yes(flags['submitReady'])}; quoted instruments with a stale feed ${num(s['staleFeeds'])}; instruments quiet for a minute, closed lines included ${num(s['quietFeeds'])}${oldIf(q['stamp'])}`,
     `  seat windows connected ${num(s['windows'])}${oldIf(s['windowsStamp'])}; dead-man ${dm === null ? 'not read' : `enabled ${yes(dm['enabled'])}, armed ${yes(dm['armed'])}`}${old(stamp(s['deadmanStamp']))}`,
     `  this application's readings of the site: ${num(col['ok'])} ok, ${num(col['slow'])} slow, ${num(col['failing'])} failing, ${num(col['backedOff'])} slowed down, of ${num(col['total'])}`,
   ];
@@ -276,7 +279,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
         lines.push(`  service ${str(sv['label'])}: ${str(sv['state'])} in ${num(sv['ms'])} ms${checks.length ? `; checks not ok: ${checks.join(', ')}` : ''}`);
       }
       const es = obj(d['engineState']);
-      if (d['engineState']) lines.push(`  engine state${old(stamp(d['engineStateStamp']))}: gateway open ${yes(es['gatewayOpen'])}; resting orders ${num(es['resting'])} (qty ${num(es['restingQty'])}); held by rate limit ${num(es['tpsHeld'])}; cover halted on ${num(es['coverHaltInstruments'])} instruments; stale feeds ${num(es['staleFeeds'])}; worst tick age ${num(es['worstTickAgeS'], 1)} s`);
+      if (d['engineState']) lines.push(`  engine state${old(stamp(d['engineStateStamp']))}: gateway open ${yes(es['gatewayOpen'])}; resting orders ${num(es['resting'])} (qty ${num(es['restingQty'])}); held by rate limit ${num(es['tpsHeld'])}; cover halted on ${num(es['coverHaltInstruments'])} instruments; instruments quiet for a minute, closed lines included ${num(es['staleFeeds'])}; worst tick age ${num(es['worstTickAgeS'], 1)} s`);
       const sn = obj(d['sentinelState']);
       if (d['sentinelState']) lines.push(`  Sentinel${oldIf(d['sentinelStamp'])}: ${num(sn['activeQuoters'])} active quoters, ${num(sn['pendingPushes'])} pushes pending`);
       const cd = obj(d['conduit']);
@@ -396,7 +399,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       const v = live.hunters(site);
       const stamps: Stamp[] = [];
       const h = obj(v['hunter']); const a = obj(v['auto']); const ha = obj(v['hedgeAuto']); const hu = obj(v['hunts']);
-      const lines = [loginLine(v), `hunters${part(h, stamps)}: ${seen(h) ? `${arr(h['rows']).length} instruments, ${num(h['armed'])} armed, ${num(h['halted'])} halted, ${arr(h['rows']).filter((r) => typeof r['uncoveredNow'] === 'number' && r['uncoveredNow'] !== 0).length} with uncovered lots (${num(h['uncovered'])} lots in all)` : 'not read'}`];
+      const lines = [loginLine(v), `hunters${part(h, stamps)}: ${seen(h) ? `${arr(h['rows']).filter(framed).length} instruments, ${num(h['armed'])} armed, ${num(h['halted'])} halted, ${arr(h['rows']).filter((r) => typeof r['uncoveredNow'] === 'number' && r['uncoveredNow'] !== 0).length} with uncovered lots (${num(h['uncovered'])} lots in all)${unframed(arr(h['rows']), 'hunter')}` : 'not read'}`];
       const notable = arr(h['rows']).filter((r) => r['halted'] === true || (typeof r['uncoveredNow'] === 'number' && r['uncoveredNow'] !== 0) || (typeof r['engineArmed'] === 'boolean' && r['armed'] !== r['engineArmed']) || (typeof r['usedBuy'] === 'number' && r['usedBuy'] > 0) || (typeof r['usedSell'] === 'number' && r['usedSell'] > 0));
       for (const r of notable.slice(0, 30)) lines.push(`  ${str(r['symbol'])} (seat ${str(r['seat'])}): set ${r['armed'] === true ? 'armed' : 'not armed'}, engine ${r['engineArmed'] === true ? 'armed' : r['engineArmed'] === false ? 'not armed' : 'has not reported'}${r['halted'] === true ? `, HALTED (reason ${num(r['haltReason'])})` : ''}; stack used buy ${num(r['usedBuy'])} of ${num(r['stackMax'])}, sell ${num(r['usedSell'])} of ${num(r['sellStackMax'])}; uncovered now ${num(r['uncoveredNow'])}; misses ${num(r['misses'])}`);
       if (notable.length > 30) lines.push(`  … ${notable.length - 30} more such instruments are NOT listed on this card`);
@@ -418,8 +421,8 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       const cv = obj(ck['value']);
       lines.push(`roll checks of ${str(cv['sessionDay'])}${part(ck, stamps)}: ${ck['value'] ? `${cv['enabled'] === true ? 'on' : 'off'}, block ${cv['blockEnforced'] === true ? 'enforced' : 'not enforced'}` : 'not read'}`);
       for (const r of arr(cv['checks']).slice(0, 20)) lines.push(`  ${str(r['pairId'])} ${str(r['symbol'])}: ${str(r['overall'])}${Array.isArray(r['failed']) && r['failed'].length ? `; failed: ${r['failed'].map(str).join(', ')}` : ''}${r['blocked'] === true ? '; BLOCKED' : ''}${r['released'] === true ? `; released by ${str(r['releasedBy'])}` : ''}`);
-      lines.push(`roll hunter${part(rh, stamps)}: ${seen(rh) ? `${arr(rh['value']).length} instruments` : 'not read'}`);
-      for (const r of arr(rh['value']).slice(0, 20)) lines.push(`  ${str(r['symbol'])}: ${str(r['state'])}; rates valid ${yes(r['ratesValid'])}; two-sided ${yes(r['twoSided'])}; stale ${yes(r['stale'])}; available buy ${num(r['buyAvail'])} of ${num(r['buyCap'])}, sell ${num(r['sellAvail'])} of ${num(r['sellCap'])}`);
+      lines.push(`roll hunter${part(rh, stamps)}: ${seen(rh) ? `${arr(rh['value']).filter(framed).length} instruments${unframed(arr(rh['value']), 'roll hunter')}` : 'not read'}`);
+      for (const r of arr(rh['value']).filter(framed).slice(0, 20)) lines.push(`  ${str(r['symbol'])}: ${str(r['state'])}; rates valid ${yes(r['ratesValid'])}; two-sided ${yes(r['twoSided'])}; stale ${yes(r['stale'])}; available buy ${num(r['buyAvail'])} of ${num(r['buyCap'])}, sell ${num(r['sellAvail'])} of ${num(r['sellCap'])}`);
       lines.push(`roll hedge${part(hd, stamps)}: ${seen(hd) ? `${arr(hd['value']).length} pairs` : 'not read'}`);
       for (const r of arr(hd['value']).slice(0, 20)) lines.push(`  ${str(r['pairId'])} (ETF ${str(r['etfSymbol'])}): ${str(r['state'])}, reference data ${str(r['rdState'])}${r['flag'] ? `; flag ${str(r['flag'])}` : ''}`);
       return [{ title: `Rolls at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
@@ -428,8 +431,8 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       const v = live.volbot(site);
       const stamps: Stamp[] = [];
       const vb = obj(v['volbot']); const ac = obj(v['autoCenter']); const rg = obj(v['regulation']);
-      const lines = [loginLine(v), `VolBot${part(vb, stamps)}: ${seen(vb) ? `${arr(vb['rows']).length} instruments` : 'not read'}`];
-      for (const r of arr(vb['rows']).slice(0, 25)) lines.push(`  ${str(r['symbol'])} (seat ${str(r['seat'])}): ${str(r['state'])}, ${r['active'] === true ? 'active' : 'not active'}; net position ${num(r['netPosition'])}; session volume ${num(r['sessionVolume'])}; resting ${str(r['restingSide'])} ${num(r['restingQty'])}; timeouts ${num(r['timeouts'])}${r['killSwitch'] === true ? '; KILL SWITCH on' : ''}${r['sessionLimit'] === true ? '; session limit reached' : ''}${r['hasOrphan'] === true ? '; has an ORPHAN order' : ''}${r['degradedTape'] === true ? '; tape degraded' : ''}${r['lastAbort'] ? `; last abort: ${str(r['lastAbort'])}` : ''}`);
+      const lines = [loginLine(v), `VolBot${part(vb, stamps)}: ${seen(vb) ? `${arr(vb['rows']).filter(framed).length} instruments${unframed(arr(vb['rows']), 'VolBot')}` : 'not read'}`];
+      for (const r of arr(vb['rows']).filter(framed).slice(0, 25)) lines.push(`  ${str(r['symbol'])} (seat ${str(r['seat'])}): ${str(r['state'])}, ${r['active'] === true ? 'active' : 'not active'}; net position ${num(r['netPosition'])}; session volume ${num(r['sessionVolume'])}; resting ${str(r['restingSide'])} ${num(r['restingQty'])}; timeouts ${num(r['timeouts'])}${r['killSwitch'] === true ? '; KILL SWITCH on' : ''}${r['sessionLimit'] === true ? '; session limit reached' : ''}${r['hasOrphan'] === true ? '; has an ORPHAN order' : ''}${r['degradedTape'] === true ? '; tape degraded' : ''}${r['lastAbort'] ? `; last abort: ${str(r['lastAbort'])}` : ''}`);
       const acRows = arr(ac['rows']);
       const odd = acRows.filter((r) => r['saturated'] === true || r['warn'] === true || r['frozen'] === true);
       lines.push(`auto-centre${part(ac, stamps)}: ${seen(ac) ? `${acRows.length} instruments, ${acRows.filter((r) => r['autoOn'] === true).length} on, ${odd.length} saturated, warned or frozen` : 'not read'}`);

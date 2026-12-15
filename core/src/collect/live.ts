@@ -33,6 +33,7 @@ import {
   Unreadable, emptySite, mergeFills, readAllocations, readBuild, readConduit, readDeadman, readDealerweb, readEco, readEngine, readFills, readGateway, readGroupGateway,
   readHealthChecks, readInstruments, readOutstanding, readPinCount, readPnl, readPositions, readSentinel, readUnhedged, readWorking,
   type Fill, type Piece, type Position, type SiteModel,
+  type UnhedgedLot,
 } from './model.js';
 
 export type LiveSource = { readonly kind: 'off' } | { readonly kind: 'replay'; readonly file: string } | { readonly kind: 'live' };
@@ -59,6 +60,8 @@ export interface LiveOptions {
 
 export const HEALTH_SERVICES: readonly Service[] = ['meridian', 'sentinel', 'pulse', 'oracle', 'prism', 'conduitAdmin'];
 const BUILD_SERVICES: readonly Service[] = ['meridian', 'sentinel', 'pulse'];
+/** A clock status file older than this was left by a probe that stopped: what it says is not the clock's state. */
+export const CLOCK_FILE_MAX_AGE_MS = 300_000;
 const BOX_READS: readonly BoxTemplate[] = ['hostUptime', 'engineProcs', 'clockStatus', 'newestSession'];
 /** Seats a site is known to carry. Others appear when the site's own data names them. */
 const EXPECTED_SEATS: Readonly<Record<Site, readonly SeatGroup[]>> = { aur: ['MM', 'SP_SECTORS', 'CREDIT_FUTURES', 'ROLL'], ny51: [], ny5: [] };
@@ -94,7 +97,7 @@ const DAY_MS = 86_400_000;
 /** Whole seconds, UTC: the only form of a time the Guard lets through to the blackout calendar. */
 const zulu = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`;
 
-type Verdict = 'up' | 'degraded' | 'no stack' | 'unreachable' | 'link failed' | 'paused' | 'not read';
+type Verdict = 'up' | 'degraded' | 'no stack' | 'unreachable' | 'link failed' | 'not reachable' | 'paused' | 'not read';
 
 interface Stamp { readonly at: number | null; readonly stale: boolean }
 
@@ -108,6 +111,14 @@ function pnlOf(rows: readonly Position[]): { realised: number; unrealised: numbe
   const unrealised = sum(live, (p) => p.unrealised);
   const basis = sum(live, (p) => p.basis);
   return { realised, unrealised, basis, total: realised + unrealised + basis };
+}
+
+/** A lot opened longer ago than this is the backlog Meridian keeps listing, not an event (the Watcher's `naked-lot`). */
+export const LOT_RECENT_MS = 86_400_000;
+/** What the Watcher is told of the unhedged lots: those of the last day before the reading, and the count of the older ones. A lot with no time is taken as new. */
+export function unhedgedFact(lots: readonly UnhedgedLot[], readAt: number): { count: number; oldestAt: number | null; readAt: number; backlog: number } {
+  const recent = lots.filter((u) => u.openedAt === null || u.openedAt >= readAt - LOT_RECENT_MS);
+  return { count: recent.length, readAt, backlog: lots.length - recent.length, oldestAt: recent.reduce<number | null>((a, u) => (u.openedAt === null ? a : a === null ? u.openedAt : Math.min(a, u.openedAt)), null) };
 }
 
 export class LiveEstate {
@@ -338,7 +349,8 @@ export class LiveEstate {
     const json = <T>(id: string, tier: Tier, service: Service, path: string, p: Piece<T>, read: (j: unknown) => T, extra: Partial<HttpTask> & { after?: (v: T) => void } = {}): HttpTask => ({
       kind: 'get', id, tier, service, path, ...extra,
       done: (r, failure) => {
-        if (!r || !r.ok) { this.fail(p, failure ?? 'no answer'); return; }
+        // A 503 that carries its answer (a health route the Guard keeps the body of) is read like a 200.
+        if (!r || (!r.ok && !(extra.statusIsAnswer === true && r.status === 503 && r.json !== undefined))) { this.fail(p, failure ?? 'no answer'); return; }
         this.set(p, () => read(r.json));
         if (extra.after && p.value !== null) extra.after(p.value);
       },
@@ -453,7 +465,7 @@ export class LiveEstate {
           const state = r ? r.status : failure === 'timeout' ? 'timeout' : failure === 'unreachable' ? 'no answer' : 'error';
           if (this.stopped) return;
           if (state === 200) this.reachedSites.add(site);
-          m.health[service] = { state, ms: r ? r.ms : null, at: this.now(), checks: r && r.ok ? readHealthChecks(r.text) : {} };
+          m.health[service] = { state, ms: r ? r.ms : null, at: this.now(), checks: r && (r.ok || r.status === 503) ? readHealthChecks(r.text) : {} };
           if (service === 'conduitAdmin') {
             // The dead-man is read with Conduit's health. When that read fails the last value stays,
             // with its time, and is shown as stale: it is never shown as the present state.
@@ -499,6 +511,12 @@ export class LiveEstate {
               const raw = JSON.parse(r.stdout) as Record<string, unknown>;
               const locked = [raw['locked'], raw['in_sync'], raw['synchronized'], raw['is_locked']].find((v): v is boolean => typeof v === 'boolean');
               const off = [raw['offset_ns'], raw['offset'], raw['last_offset_ns'], raw['phc_offset_ns']].find((v): v is number => typeof v === 'number');
+              // The file says when its probe wrote it (unix seconds). A probe that died leaves "locked" standing: the engine
+              // itself distrusts such a file, and so does this reading: locked is then not known, and the page says why.
+              const written = typeof raw['updated_at'] === 'number' && Number.isFinite(raw['updated_at']) ? raw['updated_at'] * 1000 : null;
+              // A recording is old by what it is: its file is judged only when the boxes themselves are read.
+              const ageMs = written === null || this.source !== 'live' ? null : Math.abs(this.now() - written);
+              if (ageMs !== null && ageMs > CLOCK_FILE_MAX_AGE_MS) return { summary: `status file written ${Math.round(ageMs / 60_000)} min ago: its probe is not writing`, locked: null, offsetNs: null };
               return { summary: summariseClock(raw).slice(0, 80), locked: locked ?? null, offsetNs: off ?? null };
             });
           } else {
@@ -544,6 +562,9 @@ export class LiveEstate {
     if (!this.collector) return 'not read';
     if (this.paused) return 'paused';
     const link = this.linkOf(site);
+    // A box this PC never reached since the Core started (ny5 has no route from here) is not a link that went down: it is not
+    // read, and that is said without alarm. A link that was up and failed is "link failed".
+    if (!this.reachedSites.has(site) && (link.phase === 'failed' || (link.phase !== 'up' && this.linkFailed.has(site)))) return 'not reachable';
     if (link.phase === 'failed') return 'link failed';
     if (link.phase !== 'up') return 'not read';
     const m = this.model[site];
@@ -599,6 +620,13 @@ export class LiveEstate {
   private workingStamp(site: Site): Stamp {
     const m = this.model[site]; const s = this.stamp(m.working, 'fast');
     return m.working.value?.feedAlive === false ? { at: s.at, stale: true } : s;
+  }
+
+  /** How many instruments our orders rest on have market data Meridian calls stale; null while the orders or the feed states were not read. */
+  private staleQuotedCount(site: Site): number | null {
+    const m = this.model[site]; const working = m.working.value; const instruments = m.instruments.value;
+    if (!working || !instruments) return null;
+    return working.rows.filter((r) => r.orders > 0 && instruments.get(r.instrumentId)?.stale === true).length;
   }
 
   private quoting(site: Site): { both: number; one: number; orders: number; stamp: Stamp; feedAlive: boolean | null } {
@@ -730,7 +758,9 @@ export class LiveEstate {
       outstanding: m.outstanding.value, outstandingStamp: this.stamp(m.outstanding, 'fast'),
       quoting: this.quoting(site),
       flags: engine ? { trader: engine.traderEnabled, quoter: engine.quoterEnabled, submitReady: engine.submitReady, coverHaltInstruments: engine.coverHaltInstruments } : null,
-      staleFeeds: engine?.staleFeeds ?? null,
+      // Two different things. `staleFeeds`: instruments our orders rest on whose market data Meridian calls stale: a fault.
+      // `quietFeeds`: every instrument of the engine with no tick for a minute, closed and illiquid lines included: a count, not a fault.
+      staleFeeds: this.staleQuotedCount(site), quietFeeds: engine?.staleFeeds ?? null,
       // How late the relay of New York books runs into this engine, where it takes one. Milliseconds, read with the engine's metrics.
       relay: engine?.relay ?? null, relayStamp: this.stamp(m.engine, 'metrics'),
       venues: [...new Set(m.recentFills.map((f) => f.venue).filter(nameOk))].sort().slice(0, 6),
@@ -911,14 +941,18 @@ export class LiveEstate {
     const site = this.site(siteIn); const t = this.trading[site];
     const cards = t.quoters.value ?? [];
     const h = this.part(t.hunter, 'health');
-    const rows = (h.value ?? []).map((r) => {
-      const card = cards.find((c) => c.instrumentId === r.instrumentId);
-      return { ...r, symbol: this.symbol(site, r.instrumentId), seat: this.ownerOf(site, r.instrumentId, card?.id ?? null), set: card?.hunter ?? null };
-    }).sort((a, b) => Number(b.armed) - Number(a.armed) || a.symbol.localeCompare(b.symbol));
+    // A row for every card that has a hunter configured, as the operators' panel lists them, with the engine's frame over
+    // it where the engine sent one. A card with no frame yet says so (`frame: false`): its counts are not zero, they are not told.
+    const frames = h.value ?? []; const seen = new Set(frames.map((r) => r.instrumentId));
+    const blank = { armed: false, engineArmed: null, orderAmount: null, stackMax: null, sellStackMax: null, usedBuy: null, usedSell: null, availBuy: null, availSell: null, uncoveredNow: null, uncoveredTotal: null, misses: null, halted: false, haltReason: null, profitValid: null, at: null };
+    const rows = [
+      ...frames.map((r) => { const card = cards.find((c) => c.instrumentId === r.instrumentId); return { ...r, frame: true, enabled: card?.enabled ?? null, symbol: this.symbol(site, r.instrumentId), seat: this.ownerOf(site, r.instrumentId, card?.id ?? null), set: card?.hunter ?? null }; }),
+      ...(h.value === null ? [] : cards.filter((c) => c.hunter !== null && c.instrumentId !== null && !seen.has(c.instrumentId)).map((c) => ({ ...blank, instrumentId: c.instrumentId as number, frame: false, enabled: c.enabled, symbol: this.symbol(site, c.instrumentId as number), seat: this.ownerOf(site, c.instrumentId, c.id), set: c.hunter }))),
+    ].sort((a, b) => Number(b.armed || b.set?.armed === true) - Number(a.armed || a.set?.armed === true) || a.symbol.localeCompare(b.symbol));
     const auto = this.part(t.hunterAuto, 'slow');
     return {
       site, now: this.now(), login: this.loginOf(site),
-      hunter: { stamp: h.stamp, error: h.error, rows, armed: rows.filter((r) => r.armed).length, halted: rows.filter((r) => r.halted).length, uncovered: rows.reduce((a, r) => a + r.uncoveredNow, 0) },
+      hunter: { stamp: h.stamp, error: h.error, rows, armed: rows.filter((r) => r.armed).length, halted: rows.filter((r) => r.halted).length, uncovered: rows.reduce((a, r) => a + (r.uncoveredNow ?? 0), 0), noFrame: rows.filter((r) => !r.frame).length },
       auto: { stamp: auto.stamp, error: auto.error, enabled: auto.value?.enabled ?? null, studyDate: auto.value?.studyDate ?? null, rows: (auto.value?.rows ?? []).map((r) => ({ ...r, seat: this.ownerOf(site, null, r.quoter) })) },
       hedgeAuto: this.part(t.hedgeAuto, 'health'),
       hunts: { stamp: this.stamp(t.hunts, 'slow'), error: t.hunts.error, database: this.db?.state(site) ?? 'no password', rows: this.store.events({ site, kind: 'hunt', limit: 60 }).map((r) => r.event) },
@@ -932,16 +966,33 @@ export class LiveEstate {
     return {
       site, now: this.now(), login: this.loginOf(site),
       pairs: { stamp: pairs.stamp, error: pairs.error, rows: (pairs.value ?? []).map((p) => ({ ...p, roll: p.rollId === null ? null : this.symbol(site, p.rollId), near: p.nearId === null ? null : this.symbol(site, p.nearId), far: p.farId === null ? null : this.symbol(site, p.farId), etf: p.etfId === null ? null : this.symbol(site, p.etfId), pending: p.version !== null && p.appliedVersion !== null && p.version !== p.appliedVersion })) },
-      checks: this.part(t.rollChecks, 'slow'), hunter: this.part(t.rollHunter, 'health'), hedge: this.part(t.rollHedge, 'slow'),
+      checks: this.part(t.rollChecks, 'slow'), hunter: this.rollHunterRows(site), hedge: this.part(t.rollHedge, 'slow'),
     };
+  }
+
+  /** The roll hunter as the operators' panel lists it: a row per card with a roll hunter configured, the engine's frame over it, what the desk set beside it. */
+  private rollHunterRows(site: Site): Record<string, unknown> {
+    const t = this.trading[site]; const p = this.part(t.rollHunter, 'health');
+    if (p.value === null) return p;
+    const cards = (t.quoters.value ?? []).filter((c) => c.rollHunter !== null);
+    const cardOf = (id: number | null, symbol: string): (typeof cards)[number] | undefined => cards.find((c) => (id !== null && c.instrumentId === id) || c.id === symbol);
+    const seen = new Set<string>();
+    const rows = p.value.map((r) => { const c = cardOf(r.instrumentId, r.symbol); if (c) seen.add(c.id); return { ...r, frame: true, seat: this.ownerOf(site, r.instrumentId, c?.id ?? r.symbol), set: c?.rollHunter ?? null, pairId: c?.roll?.pairId ?? null, savedVersion: c?.versionId ?? null }; });
+    const rest = cards.filter((c) => !seen.has(c.id)).map((c) => ({ symbol: c.instrumentId === null ? c.id : this.symbol(site, c.instrumentId), instrumentId: c.instrumentId, state: null, ratesValid: null, twoSided: null, stale: null, buyAvail: null, sellAvail: null, buyCap: null, sellCap: null, appliedVersion: null, ownAtTouch: null, unbound: null, at: null, frame: false, seat: this.ownerOf(site, c.instrumentId, c.id), set: c.rollHunter, pairId: c.roll?.pairId ?? null, savedVersion: c.versionId }));
+    return { ...p, value: [...rows, ...rest] };
   }
 
   volbot(siteIn: unknown): Record<string, unknown> {
     const site = this.site(siteIn); const t = this.trading[site];
     const v = this.part(t.volbot, 'health'); const a = this.part(t.autoCenter, 'health');
+    // As above: a row per card with VolBot configured, the engine's frame over it.
+    const vcards = (t.quoters.value ?? []).filter((c) => c.volbot !== null);
+    const vseen = new Set<string>();
+    const vrows = (v.value ?? []).map((r) => { const c = vcards.find((x) => (r.instrumentId !== null && x.instrumentId === r.instrumentId) || x.id === r.symbol); if (c) vseen.add(c.id); return { ...r, frame: true, seat: this.ownerOf(site, r.instrumentId, r.symbol), set: c?.volbot ?? null, savedVersion: c?.versionId ?? null }; });
+    const vrest = v.value === null ? [] : vcards.filter((c) => !vseen.has(c.id)).map((c) => ({ symbol: c.instrumentId === null ? c.id : this.symbol(site, c.instrumentId), instrumentId: c.instrumentId, state: null, active: null, netPosition: null, totalVolume: null, sessionVolume: null, iterations: null, timeouts: null, participation: null, restingSide: null, restingQty: null, killSwitch: null, sessionLimit: null, hasOrphan: null, degradedTape: null, lastAbort: null, at: null, ladderMode: null, startingSideMode: null, flags: [], orphanRemaining: null, cancelAttempts: null, configVersion: null, applied: null, frame: false, seat: this.ownerOf(site, c.instrumentId, c.id), set: c.volbot, savedVersion: c.versionId }));
     return {
       site, now: this.now(), login: this.loginOf(site),
-      volbot: { stamp: v.stamp, error: v.error, rows: (v.value ?? []).map((r) => ({ ...r, seat: this.ownerOf(site, r.instrumentId, r.symbol) })) },
+      volbot: { stamp: v.stamp, error: v.error, rows: [...vrows, ...vrest] },
       autoCenter: { stamp: a.stamp, error: a.error, rows: (a.value ?? []).map((r) => ({ ...r, seat: this.ownerOf(site, r.instrumentId, r.symbol) })) },
       regulation: this.part(t.regulation, 'health'),
     };
@@ -1323,7 +1374,7 @@ export class LiveEstate {
         engine: { value: engine ? { coverHalt: engine.coverHaltInstruments, tpsHeld: engine.tpsHeld, relay: engine.relay ? { srcP99Ms: engine.relay.srcP99Ms, clockLocked: engine.relay.clockLocked, fed: engine.relay.fed } : null } : null, fresh: engine !== null },
         staleQuoted: working === null || instruments === null ? null
           : working.rows.filter((r) => r.orders > 0).flatMap((r) => { const i = instruments.get(r.instrumentId); return i?.stale ? [{ name: this.symbol(site, r.instrumentId), ageS: i.tickAgeMs === null ? null : i.tickAgeMs / 1000 }] : []; }).slice(0, 60),
-        unhedged: unhedged === null || m.unhedged.at === null ? null : { count: unhedged.length, readAt: m.unhedged.at, oldestAt: unhedged.reduce<number | null>((a, u) => (u.openedAt === null ? a : a === null ? u.openedAt : Math.min(a, u.openedAt)), null) },
+        unhedged: unhedged === null || m.unhedged.at === null ? null : unhedgedFact(unhedged, m.unhedged.at),
         critical: !messagesFresh ? null : this.store.events({ site, kind: 'message', severity: 'CRITICAL', sinceTs: t - 600_000, limit: 50 }).map((r) => r.event as TimelineEvent).filter((e) => nameOk(e.type)).map((e) => ({ type: e.type, ts: e.ts, seat: e.seat })),
         login: { state: String(login['state']), hasPassword: login['state'] !== 'no password' },
         collectors: { total: tasks.length, failing: count('failing'), backedOff: count('backed off') },

@@ -522,3 +522,50 @@ test('audit 4: the timeline is paged by time, site, kind and id together: events
   }
   assert.deepEqual(seen, ['ny51 hunt 5001', 'ny51 config 5001', 'aur hunt 5001', 'aur config 5001', 'aur message 4000']);
 });
+
+test('what the live audit of 2026-12-15 found: the hunter, roll hunter and VolBot readers take what the operators\' panels show, and no price', () => {
+  // The shapes are Meridian's and Sentinel's own (store.go, quoter_config.go, roll_hunter.go), with the prices a frame carries planted in them.
+  const vb = trading.readVolbot({ instruments: { 5: {
+    instrument_id: '5', symbol: 'SX01Z6', seq: 9, timestamp_ns: 1_797_358_000_000_000_000, state: 'participating', ladder_mode: 'Directional', starting_side_mode: 'Aggressor', active: true,
+    cancel_pending: true, exec_gate_blocked: true, tape_dormant: false, closing: true, params_forced_off: false, session_count_discrepancy: true, manual_fv_set: true, resting_order: true,
+    event_price: 5123.25, resting_price: 5123.5, net_position: -3, total_volume: 120, iterations: 4, timeout_count: 1, resting_side: 'BUY', resting_qty: 5, dir_changes: 7, volume_in_window: 900, unknown_side_pct: 12,
+    orphan_remaining: 2, cancel_attempts: 3, participation_count: 6, config_version: 41, session_volume: 300,
+    applied: { min_volume: 500, min_direction_changes: 3, time_window_sec: 60, size_per_iteration: 5, max_volume: 200, event_timeout_sec: 30, max_net_position: 0, starting_side_mode: 'Aggressor', fv_tie_break_side: 'BUY', ladder_mode: 'Directional', manual_fv_price: 5123.75 },
+  } } });
+  const v = vb[0]!;
+  assert.deepEqual([v.ladderMode, v.startingSideMode, v.orphanRemaining, v.cancelAttempts, v.configVersion, v.iterations, v.participation, v.totalVolume], ['Directional', 'Aggressor', 2, 3, 41, 4, 6, 120]);
+  assert.deepEqual(v.flags, ['cancel pending', 'execution gate blocked', 'closing', 'session count discrepancy', 'manual fair value set', 'order resting']);
+  assert.deepEqual(v.applied, { minVolume: 500, minDirectionChanges: 3, timeWindowSec: 60, sizePerIteration: 5, maxVolume: 200, eventTimeoutSec: 30, maxNetPosition: 0, startingSideMode: 'Aggressor', tieBreakSide: 'BUY', ladderMode: 'Directional' });
+  const rh = trading.readRollHunter({ instruments: { 8: { instrument_id: '8', symbol: 'RSGH7', timestamp_ns: 1_797_358_000_000_000_000, state: 'armed', rates_valid: true, two_sided: true, stale: false, own_at_touch: true, unbound: false, r_bid: 4.125, r_ask: 4.375, buy_avail: 2, sell_avail: 3, buy_cap: 4, sell_cap: 4, applied_version: 17 } } });
+  assert.deepEqual([rh[0]?.ownAtTouch, rh[0]?.unbound, rh[0]?.at, rh[0]?.appliedVersion], [true, false, 1_797_358_000_000, 17]);
+  const cards = trading.readQuoterConfigs({ configs: [{ quoter_id: 'SX01Z6', enabled: true, trading_instrument_id: 5,
+    hunter: { hunter_armed: true, buy_steps: 2, sell_steps: 3, stack: 4, order_amount: 1, alarm_buy_threshold: 6, alarm_sell_threshold: 7, alarm_buy_armed: true, base_future: 5123.25, nav: 51.2 },
+    roll_hunter: { armed: true, buy_rate_threshold: 0.5, sell_rate_threshold: 0.75, order_amount: 2, buy_stack: 3, sell_stack: 3, alarm_buy_rate: 0.25, alarm_sell_armed: true },
+    volbot: { active: true, size_per_iteration: 5, max_volume: 200, max_net_position: 10, session_max_volume: 1000, min_volume: 500, min_direction_changes: 3, time_window_sec: 60, event_timeout_sec: 30, starting_side_mode: 2, ladder_mode: 'a free text <b>', manual_fv_price: 5123.75 } }] });
+  const c = cards[0]!;
+  assert.deepEqual([c.hunter?.alarmBuy, c.hunter?.alarmSell, c.hunter?.alarmBuyArmed, c.hunter?.alarmSellArmed], [6, 7, true, false]);
+  assert.deepEqual([c.rollHunter?.alarmBuyRate, c.rollHunter?.alarmSellRate, c.rollHunter?.alarmBuyArmed, c.rollHunter?.alarmSellArmed], [0.25, null, false, true]);
+  assert.deepEqual([c.volbot?.minVolume, c.volbot?.timeWindowSec, c.volbot?.startingSideMode, c.volbot?.ladderMode], [500, 60, '2', null], 'a mode is a word or an enum number, never free text');
+  const hedge = trading.readRollHedge({ pairs: [{ pair_id: 'P1', etf_per_future: 10, etf_per_roll: 2.5, roll_days: 91, roll_bid: 4.1, roll_ask: 4.3, roll_mid: 4.2, implied_financing: 0.031, base: 5100.5, state: 'OK', age_ms: 1200 }] });
+  assert.deepEqual([hedge[0]?.etfPerRoll, hedge[0]?.rollDays], [2.5, 91]);
+  // None of the prices planted above is anywhere in what was kept.
+  const kept = JSON.stringify([vb, rh, cards, hedge]);
+  for (const p of ['5123', '4.125', '4.375', '51.2', '4.1,', '4.3,', '4.2,', '0.031', '5100.5']) assert.ok(!kept.includes(p), `a price was kept: ${p}`);
+});
+
+test('what the live audit found: a card that is configured and has no frame is listed as such, never with a state it did not report', async () => {
+  const h = await sample();
+  try {
+    for (const site of ['aur', 'ny51'] as const) {
+      const hunters = (h.live.hunters(site)['hunter'] as { rows: { frame: boolean; engineArmed: boolean | null; usedBuy: number | null; uncoveredNow: number | null; symbol: string; set: unknown }[]; noFrame: number });
+      const bare = hunters.rows.filter((r) => !r.frame);
+      assert.equal(bare.length, hunters.noFrame);
+      assert.ok(hunters.rows.some((r) => r.frame), 'the sample has frames');
+      for (const r of bare) { assert.deepEqual([r.engineArmed, r.usedBuy, r.uncoveredNow], [null, null, null], r.symbol); assert.ok(r.set !== null); }
+      assert.equal(new Set(hunters.rows.map((r) => r.symbol)).size, hunters.rows.length, 'a card is listed once');
+      const vol = (h.live.volbot(site)['volbot'] as { rows: { frame: boolean; state: string | null; symbol: string }[] }).rows;
+      for (const r of vol.filter((x) => !x.frame)) assert.equal(r.state, null, r.symbol);
+      assert.equal(new Set(vol.map((r) => r.symbol)).size, vol.length);
+    }
+  } finally { h.live.stop(); }
+});

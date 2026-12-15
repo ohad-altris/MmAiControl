@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Collector, DEFAULT_RATES, DOWN_SITE_INTERVAL_MS, GOOD_TO_RECOVER, MAX_INTERVAL_MS, MAX_IN_FLIGHT_PER_SITE, RATE_BOUNDS, TIERS, cleanRates, mergeRates, type HttpTask, type Task, type Tier, PLAN_HOLD_MS } from '../src/collect/collector.js';
-import { LiveEstate, ViewError } from '../src/collect/live.js';
+import { LOT_RECENT_MS, LiveEstate, ViewError, unhedgedFact } from '../src/collect/live.js';
 import {
   MAX_CURSOR, MAX_RECENT_FILLS, Unreadable, emptySite, mergeFills, parseMetrics, readConduit, readDeadman, readDealerweb, readEngine, readFills, readGateway, readHealthChecks,
   readInstruments, readOutstanding, readPinCount, readPnl, readPositions, readUnhedged, readWorking,
@@ -1213,4 +1213,28 @@ test('audit 4: a database read whose plan was refused is asked again, rarely; it
   for (let i = 0; i < 4 * 60 * 11; i++) await step(250);
   assert.equal(got.at(-1), 'rows');
   c.stop();
+});
+
+test('what the live audit of 2026-12-15 found: a lot with instrument 0 keeps no price, a never-ticked instrument has no tick time, old lots are a backlog', () => {
+  // Meridian writes instrument 0 on a venue fill it could not match: which instrument it was is not told, so its price is not kept (L5, C6).
+  const lots = readUnhedged([
+    { id: 1, opened_at: '2026-08-25T15:35:48Z', traded_instrument_id: 0, quoter_id: 'RSGU6', qty: 2, price: 71.25, status: 'OPEN', reason_code: 'UNMATCHED_VENUE_FILL', session_date: '2026-08-25T00:00:00Z' },
+    { id: 2, opened_at: '2026-12-15T15:00:00Z', traded_instrument_id: 7, quoter_id: 'SX01Z6', qty: 1, price: 512.5, status: 'OPEN' },
+  ]);
+  assert.equal(lots[0]?.price, null);
+  assert.equal(lots[0]?.instrumentId, null);
+  assert.equal(lots[0]?.reasonCode, 'UNMATCHED_VENUE_FILL');
+  assert.equal(lots[0]?.sessionDate, Date.parse('2026-08-25T00:00:00Z'));
+  assert.equal(lots[1]?.price, 512.5);
+  // -1 is Meridian's "never ticked": an age of nothing, so the feed-stale rule takes the instrument as late.
+  const q = readInstruments({ quotes: [{ instrument_id: 5, symbol: 'ESZ6', is_stale: true, real_tick_age_ms: -1 }, { instrument_id: 6, symbol: 'NQZ6', is_stale: false, real_tick_age_ms: 120 }] });
+  assert.equal(q[0]?.tickAgeMs, null);
+  assert.equal(q[1]?.tickAgeMs, 120);
+  // The Watcher is told of the lots of the last day; the older ones are counted beside them.
+  const readAt = Date.parse('2026-12-15T18:00:00Z');
+  const f = unhedgedFact(lots, readAt);
+  assert.deepEqual(f, { count: 1, readAt, backlog: 1, oldestAt: Date.parse('2026-12-15T15:00:00Z') });
+  assert.deepEqual(unhedgedFact([lots[0]], readAt), { count: 0, readAt, backlog: 1, oldestAt: null });
+  assert.equal(unhedgedFact([{ ...lots[0], openedAt: null }], readAt).count, 1, 'a lot with no time is taken as new');
+  assert.equal(unhedgedFact([{ ...lots[1], openedAt: readAt - LOT_RECENT_MS - 1 }], readAt).count, 0);
 });

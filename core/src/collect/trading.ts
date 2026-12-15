@@ -45,12 +45,15 @@ export interface QuoterCard {
   readonly autoCenter: boolean;
   readonly guards: { enabled: boolean | null; maxSingle: number | null; maxOutstanding: number | null; maxLong: number | null; maxShort: number | null };
   readonly cover: { mode: number | null; etfQty: number | null };
-  readonly hunter: { armed: boolean; buySteps: number | null; sellSteps: number | null; stack: number | null; sellStack: number | null; orderAmount: number | null } | null;
-  readonly volbot: { active: boolean; sizePerIteration: number | null; maxVolume: number | null; maxNetPosition: number | null; sessionMaxVolume: number | null } | null;
-  readonly rollHunter: { armed: boolean; buyRate: number | null; sellRate: number | null; orderAmount: number | null; buyStack: number | null; sellStack: number | null } | null;
+  readonly hunter: { armed: boolean; buySteps: number | null; sellSteps: number | null; stack: number | null; sellStack: number | null; orderAmount: number | null; alarmBuy: number | null; alarmSell: number | null; alarmBuyArmed: boolean; alarmSellArmed: boolean } | null;
+  readonly volbot: { active: boolean; sizePerIteration: number | null; maxVolume: number | null; maxNetPosition: number | null; sessionMaxVolume: number | null; minVolume: number | null; minDirectionChanges: number | null; timeWindowSec: number | null; eventTimeoutSec: number | null; startingSideMode: string | null; ladderMode: string | null } | null;
+  readonly rollHunter: { armed: boolean; buyRate: number | null; sellRate: number | null; orderAmount: number | null; buyStack: number | null; sellStack: number | null; alarmBuyRate: number | null; alarmSellRate: number | null; alarmBuyArmed: boolean; alarmSellArmed: boolean } | null;
   readonly roll: { pairId: string | null; hedgeMode: number | null } | null;
   readonly regulation: { enforce: boolean | null; maxSpread: number | null; minQuantity: number | null } | null;
 }
+/** A mode as the source names it: a word, or the number of an enum. Never free text. */
+const modeWord = (v: unknown): string | null => (typeof v === 'number' && Number.isInteger(v) ? String(v) : (() => { const s = str(v, 16); return s !== null && /^[A-Za-z][A-Za-z_]*$/.test(s) ? s : null; })());
+
 export function readQuoterConfigs(json: unknown): QuoterCard[] {
   const o = need(json, 'quoter configs');
   return needList(o['configs'], 'quoter configs').slice(0, 2000).flatMap((r): QuoterCard[] => {
@@ -68,9 +71,9 @@ export function readQuoterConfigs(json: unknown): QuoterCard[] {
       autoCenter: r['auto_center_enabled'] === true,
       guards: { enabled: bool(g['guards_enabled']), maxSingle: int(g['max_single_order']), maxOutstanding: int(g['max_outstanding']), maxLong: int(g['max_position_long']), maxShort: int(g['max_position_short']) },
       cover: { mode: int(c['cover_mode']), etfQty: int(c['etf_qty']) },
-      hunter: h ? { armed: h['hunter_armed'] === true, buySteps: num(h['buy_steps']), sellSteps: num(h['sell_steps']), stack: int(h['stack']), sellStack: int(h['sell_stack']), orderAmount: int(h['order_amount']) } : null,
-      volbot: v ? { active: v['active'] === true, sizePerIteration: int(v['size_per_iteration']), maxVolume: int(v['max_volume']), maxNetPosition: int(v['max_net_position']), sessionMaxVolume: int(v['session_max_volume']) } : null,
-      rollHunter: rh ? { armed: rh['armed'] === true, buyRate: num(rh['buy_rate_threshold']), sellRate: num(rh['sell_rate_threshold']), orderAmount: int(rh['order_amount']), buyStack: int(rh['buy_stack']), sellStack: int(rh['sell_stack']) } : null,
+      hunter: h ? { armed: h['hunter_armed'] === true, buySteps: num(h['buy_steps']), sellSteps: num(h['sell_steps']), stack: int(h['stack']), sellStack: int(h['sell_stack']), orderAmount: int(h['order_amount']), alarmBuy: num(h['alarm_buy_threshold']), alarmSell: num(h['alarm_sell_threshold']), alarmBuyArmed: h['alarm_buy_armed'] === true, alarmSellArmed: h['alarm_sell_armed'] === true } : null,
+      volbot: v ? { active: v['active'] === true, sizePerIteration: int(v['size_per_iteration']), maxVolume: int(v['max_volume']), maxNetPosition: int(v['max_net_position']), sessionMaxVolume: int(v['session_max_volume']), minVolume: int(v['min_volume']), minDirectionChanges: int(v['min_direction_changes']), timeWindowSec: int(v['time_window_sec']), eventTimeoutSec: int(v['event_timeout_sec']), startingSideMode: modeWord(v['starting_side_mode']), ladderMode: modeWord(v['ladder_mode']) } : null,
+      rollHunter: rh ? { armed: rh['armed'] === true, buyRate: num(rh['buy_rate_threshold']), sellRate: num(rh['sell_rate_threshold']), orderAmount: int(rh['order_amount']), buyStack: int(rh['buy_stack']), sellStack: int(rh['sell_stack']), alarmBuyRate: num(rh['alarm_buy_rate']), alarmSellRate: num(rh['alarm_sell_rate']), alarmBuyArmed: rh['alarm_buy_armed'] === true, alarmSellArmed: rh['alarm_sell_armed'] === true } : null,
       roll: ro ? { pairId: str(ro['pair_id'], 48), hedgeMode: int(ro['hedge_mode']) } : null,
       regulation: rg ? { enforce: bool(rg['enforce']), maxSpread: num(rg['max_spread']), minQuantity: int(rg['min_quantity']) } : null,
     }];
@@ -277,7 +280,13 @@ export interface VolbotRow {
   readonly symbol: string; readonly instrumentId: number | null; readonly state: string | null; readonly active: boolean; readonly netPosition: number | null; readonly totalVolume: number | null; readonly sessionVolume: number | null;
   readonly iterations: number | null; readonly timeouts: number | null; readonly participation: number | null; readonly restingSide: string | null; readonly restingQty: number | null;
   readonly killSwitch: boolean; readonly sessionLimit: boolean; readonly hasOrphan: boolean; readonly degradedTape: boolean; readonly lastAbort: string | null; readonly at: number | null;
+  /** What the engine says of itself beyond the counts: its modes, the flags of a cancel or a gate, the version and the parameters it applied. No price: the event, resting and manual prices of the frame are not taken. */
+  readonly ladderMode: string | null; readonly startingSideMode: string | null; readonly flags: string[]; readonly orphanRemaining: number | null; readonly cancelAttempts: number | null; readonly configVersion: number | null;
+  readonly applied: { minVolume: number | null; minDirectionChanges: number | null; timeWindowSec: number | null; sizePerIteration: number | null; maxVolume: number | null; eventTimeoutSec: number | null; maxNetPosition: number | null; startingSideMode: string | null; tieBreakSide: string | null; ladderMode: string | null } | null;
 }
+/** The yes/no marks of a VolBot frame that an operator reads, by the frame's own key, in words. */
+const VOLBOT_FLAGS: readonly (readonly [string, string])[] = [['cancel_pending', 'cancel pending'], ['cancel_unconfirmed', 'cancel unconfirmed'], ['exec_gate_blocked', 'execution gate blocked'], ['tape_dormant', 'tape dormant'], ['closing', 'closing'], ['params_forced_off', 'parameters forced off'], ['session_count_discrepancy', 'session count discrepancy'], ['manual_fv_set', 'manual fair value set'], ['manual_side_set', 'manual side set'], ['resting_order', 'order resting']];
+
 export function readVolbot(json: unknown): VolbotRow[] {
   return instruments(json, 'volbot state').flatMap(([k, r]): VolbotRow[] => {
     const symbol = str(r['symbol'], 32) ?? str(k, 32);
@@ -285,23 +294,26 @@ export function readVolbot(json: unknown): VolbotRow[] {
       symbol, instrumentId: idOf(r['instrument_id']), state: str(r['state'], 20), active: r['active'] === true, netPosition: int(r['net_position']), totalVolume: int(r['total_volume']), sessionVolume: int(r['session_volume']),
       iterations: int(r['iterations']), timeouts: int(r['timeout_count']), participation: int(r['participation_count']), restingSide: str(r['resting_side'], 4), restingQty: int(r['resting_qty']),
       killSwitch: r['kill_switch'] === true, sessionLimit: r['session_limit_reached'] === true, hasOrphan: r['has_orphan'] === true, degradedTape: r['degraded_tape'] === true, lastAbort: str(r['last_abort_reason'], 32), at: nsToMs(r['timestamp_ns']),
+      ladderMode: modeWord(r['ladder_mode']), startingSideMode: modeWord(r['starting_side_mode']), flags: VOLBOT_FLAGS.filter(([k]) => r[k] === true).map(([, w]) => w),
+      orphanRemaining: int(r['orphan_remaining']), cancelAttempts: int(r['cancel_attempts']), configVersion: int(r['config_version']),
+      applied: isObj(r['applied']) ? ((a) => ({ minVolume: int(a['min_volume']), minDirectionChanges: int(a['min_direction_changes']), timeWindowSec: int(a['time_window_sec']), sizePerIteration: int(a['size_per_iteration']), maxVolume: int(a['max_volume']), eventTimeoutSec: int(a['event_timeout_sec']), maxNetPosition: int(a['max_net_position']), startingSideMode: modeWord(a['starting_side_mode']), tieBreakSide: modeWord(a['fv_tie_break_side']), ladderMode: modeWord(a['ladder_mode']) }))(r['applied']) : null,
     }];
   });
 }
 
-export interface RollHunterRow { readonly symbol: string; readonly instrumentId: number | null; readonly state: string | null; readonly ratesValid: boolean; readonly twoSided: boolean; readonly stale: boolean; readonly buyAvail: number | null; readonly sellAvail: number | null; readonly buyCap: number | null; readonly sellCap: number | null; readonly appliedVersion: number | null }
+export interface RollHunterRow { readonly symbol: string; readonly instrumentId: number | null; readonly state: string | null; readonly ratesValid: boolean; readonly twoSided: boolean; readonly stale: boolean; readonly buyAvail: number | null; readonly sellAvail: number | null; readonly buyCap: number | null; readonly sellCap: number | null; readonly appliedVersion: number | null; readonly ownAtTouch: boolean | null; readonly unbound: boolean | null; readonly at: number | null }
 export function readRollHunter(json: unknown): RollHunterRow[] {
   return instruments(json, 'roll hunter state').flatMap(([k, r]): RollHunterRow[] => {
     const symbol = str(r['symbol'], 32) ?? str(k, 32);
-    return symbol === null ? [] : [{ symbol, instrumentId: idOf(r['instrument_id']), state: str(r['state'], 16), ratesValid: r['rates_valid'] === true, twoSided: r['two_sided'] === true, stale: r['stale'] === true, buyAvail: int(r['buy_avail']), sellAvail: int(r['sell_avail']), buyCap: int(r['buy_cap']), sellCap: int(r['sell_cap']), appliedVersion: int(r['applied_version']) }];
+    return symbol === null ? [] : [{ symbol, instrumentId: idOf(r['instrument_id']), state: str(r['state'], 16), ratesValid: r['rates_valid'] === true, twoSided: r['two_sided'] === true, stale: r['stale'] === true, buyAvail: int(r['buy_avail']), sellAvail: int(r['sell_avail']), buyCap: int(r['buy_cap']), sellCap: int(r['sell_cap']), appliedVersion: int(r['applied_version']), ownAtTouch: bool(r['own_at_touch']), unbound: bool(r['unbound']), at: nsToMs(r['timestamp_ns']) }];
   });
 }
 
-export interface RollHedgeRow { readonly pairId: string; readonly rollId: number | null; readonly etfId: number | null; readonly etfSymbol: string | null; readonly etfPerFuture: number | null; readonly state: string | null; readonly rdState: string | null; readonly ageMs: number | null; readonly flag: string | null; readonly savedVersion: number | null }
+export interface RollHedgeRow { readonly pairId: string; readonly rollId: number | null; readonly etfId: number | null; readonly etfSymbol: string | null; readonly etfPerFuture: number | null; readonly state: string | null; readonly rdState: string | null; readonly ageMs: number | null; readonly flag: string | null; readonly savedVersion: number | null; readonly etfPerRoll: number | null; readonly rollDays: number | null }
 export function readRollHedge(json: unknown): RollHedgeRow[] {
   return needList(need(json, 'roll hedge state')['pairs'], 'roll hedge pairs').slice(0, 200).flatMap((r): RollHedgeRow[] => {
     const id = isObj(r) ? str(r['pair_id'], 48) : null;
-    return id === null || !isObj(r) ? [] : [{ pairId: id, rollId: int(r['roll_instrument_id']), etfId: int(r['etf_instrument_id']), etfSymbol: str(r['etf_symbol'], 32), etfPerFuture: num(r['etf_per_future']), state: str(r['state'], 12), rdState: str(r['rd_state'], 12), ageMs: num(r['age_ms']), flag: str(r['flag'], 16), savedVersion: int(r['saved_version']) }];
+    return id === null || !isObj(r) ? [] : [{ pairId: id, rollId: int(r['roll_instrument_id']), etfId: int(r['etf_instrument_id']), etfSymbol: str(r['etf_symbol'], 32), etfPerFuture: num(r['etf_per_future']), state: str(r['state'], 12), rdState: str(r['rd_state'], 12), ageMs: num(r['age_ms']), flag: str(r['flag'], 16), savedVersion: int(r['saved_version']), etfPerRoll: num(r['etf_per_roll']), rollDays: num(r['roll_days']) }];
   });
 }
 

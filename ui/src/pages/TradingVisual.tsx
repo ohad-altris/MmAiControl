@@ -139,7 +139,7 @@ export function HeatView({ site }: { site: string }): JSX.Element {
         {d && d.leftOut > 0 ? <div className="bd note">{d.leftOut} more instruments rested less and are not drawn.</div> : null}
       </section>
       <p className="note" style={{ marginTop: 12 }}>
-        The size is the desk's own: the quantity of our orders resting at the top of each side, read from Meridian's working orders, written down every ten seconds. A hatched cell was not read
+        The size is the desk's own: the quantity of our orders resting at the best level of each side (orders resting deeper are not in it), read from Meridian's working orders, written down every ten seconds. A hatched cell was not read
         (collection paused, the link down, or the application not running): it is not a zero. The market's side of the book is not drawn: whether this application may display market data has not been decided by the desk.
       </p>
     </>

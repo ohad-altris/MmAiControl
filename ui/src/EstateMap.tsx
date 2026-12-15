@@ -178,7 +178,9 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
   // ---- links from this PC to each box
   const link = (s: SiteView | undefined, to: P | undefined): void => {
     if (!s || !to) return;
-    const up = s.link.phase === 'up'; const failed = s.link.phase === 'failed';
+    // A box this PC never reached is drawn as not read (dotted, grey, no cross): only a link that was up and failed is red.
+    const never = s.verdict === 'not reachable';
+    const up = s.link.phase === 'up'; const failed = s.link.phase === 'failed' && !never;
     g.save();
     g.strokeStyle = up ? SITE_COLOR[s.site] ?? C.mut : failed ? C.bad : C.dim; g.lineWidth = up ? 2 : 1; g.globalAlpha = up ? 0.75 : 0.9;
     if (!up) g.setLineDash(failed ? [7, 6] : [2, 5]);
@@ -191,7 +193,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     const on = lerp({ x: control.x, y: control.y - 10 }, to, along);
     const mx = on.x + (narrow ? aside * 0.7 : aside); const my = on.y - 2;
     const sent = estate.lastMinute[s.site]?.sent ?? 0;
-    const label = estate.paused ? 'paused' : up ? `${s.link.rttMs === null ? 'link up' : `${s.link.rttMs} ms`}${narrow ? '' : ` · ${sent}/min`}` : failed ? '✕ link down' : s.link.phase === 'opening' ? 'opening…' : 'not read';
+    const label = estate.paused ? 'paused' : up ? `${s.link.rttMs === null ? 'link up' : `${s.link.rttMs} ms`}${narrow ? '' : ` · ${sent}/min`}` : failed ? '✕ link down' : never ? 'no route from this PC' : s.link.phase === 'opening' ? 'opening…' : 'not read';
     text(g, label, mx, my + (failed ? 16 : 0), up ? C.mut : failed ? C.bad : C.dim, `500 12px ${MONO}`);
   };
 
@@ -247,11 +249,12 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     g.restore();
     const names = s.venues.length ? s.venues.slice(0, 2).join(' · ') + (s.venues.length > 2 ? ` +${s.venues.length - 2}` : '') : 'venues';
     text(g, names, at.x, at.y - 28, read ? C.mut : C.dim, `500 12px ${MONO}`);
-    if (!narrow) text(g, !read ? 'feeds not read' : stale ? `▲ ${s.staleFeeds} feed${s.staleFeeds === 1 ? '' : 's'} stale` : 'feeds alive', at.x, at.y + 19, color === C.ok ? C.mut : color, `500 12px ${MONO}`);
+    if (!narrow) text(g, !read ? 'feeds not read' : stale ? `▲ ${s.staleFeeds} quoted, feed stale` : 'feeds alive', at.x, at.y + 19, color === C.ok ? C.mut : color, `500 12px ${MONO}`);
     const f = fillCount(estate.pulses, s.site, null);
     hits.push({ x: at.x - 44, y: at.y - 36, w: 88, h: 64, pick, title: `Venues · ${s.site.toUpperCase()}`, lines: [
       s.venues.length ? `fills came through ${s.venues.join(', ')}` : 'no fill was read, so no venue is named',
-      !read ? 'market-data feeds not read' : stale ? `${s.staleFeeds} market-data feed line${s.staleFeeds === 1 ? '' : 's'} without a tick for a minute` : 'every market-data feed line ticks',
+      !read ? 'market-data feeds not read' : stale ? `${s.staleFeeds} instrument${s.staleFeeds === 1 ? '' : 's'} we quote ${s.staleFeeds === 1 ? 'has' : 'have'} stale market data` : 'every instrument we quote has live market data',
+      ...(s.quietFeeds ? [`${s.quietFeeds} instruments quiet for a minute (closed or illiquid lines included)`] : []),
       fillsSaid(s, `${f.buys} buys and ${f.sells} sells in the last minute`), 'order sessions per venue are not read by this application',
     ] });
   };

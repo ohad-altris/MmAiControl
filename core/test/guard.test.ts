@@ -256,3 +256,27 @@ test('Guard.get: an allowed read is sent once, scrubbed and logged without its b
   await guard.get(req('meridian', '/health'));
   assert.equal(spy.urls.length, 2);
 });
+
+test('Guard.get: the body of an error answer is kept only for a health route that answers 503 in the shape of its 200, and it is scrubbed', async () => {
+  const log = new MemoryAccessLog();
+  // Pulse says why Dealerweb is not up in the body of its 503.
+  const off = await new Guard({ transport: new SpyTransport({ status: 503, body: JSON.stringify({ service: 'pulse', feature: 'dealerweb', enabled: false, state: 'DOWN', reason: 'module is off' }) }), log }).get(req('pulse', '/health.dealerweb'));
+  assert.equal(off.ok, false);
+  assert.deepEqual(off.json, { service: 'pulse', feature: 'dealerweb', enabled: false, state: 'DOWN', reason: 'module is off' });
+  // A service's own health: which dependency is degraded.
+  const deg = await new Guard({ transport: new SpyTransport({ status: 503, body: '{"status":"degraded","checks":{"db":"ok","redis":"down"}}' }), log }).get(req('meridian', '/health'));
+  assert.equal(deg.ok, false);
+  assert.match(deg.text, /redis/);
+  // Any other status, and any other route, keeps nothing: an error page is not a known shape.
+  for (const [service, path, status] of [['pulse', '/health.dealerweb', 500], ['meridian', '/health', 502], ['meridian', '/api/v1/positions/allocations', 503], ['meridian', '/api/v1/gateway', 503]] as const) {
+    const r = await new Guard({ transport: new SpyTransport({ status, body: '{"secret":"x","bid":71.2}' }), log }).get(req(service, path));
+    assert.deepEqual([r.ok, r.text, r.json], [false, '', undefined], `${service} ${path} ${status}`);
+  }
+  // A 503 that is not JSON where JSON is expected is a status and no more, never a failed read.
+  const page = await new Guard({ transport: new SpyTransport({ status: 503, body: '<html>Service Unavailable</html>' }), log }).get(req('pulse', '/health.dealerweb'));
+  assert.deepEqual([page.status, page.text, page.json], [503, '', undefined]);
+  // The kept body is scrubbed like any answer, and never written to the log.
+  const crude = await new Guard({ transport: new SpyTransport({ status: 503, body: '{"health":{"state":"DOWN","last_error":"CLF7 at 71.25 rejected"}}' }), log }).get(req('pulse', '/health.dealerweb'));
+  assert.ok(!crude.text.includes('71.25'), crude.text);
+  assert.ok(!JSON.stringify(log.entries).includes('module is off'));
+});
