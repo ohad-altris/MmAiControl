@@ -315,7 +315,9 @@ test('wrong logins are counted and the login closes; a right one works after the
 
 // ------------------------------------------------------------------ the whole flow
 
-const READS = ['/api/ask', '/api/ask/item?id=x', '/api/knowledge?q=guardian', '/api/knowledge/doc?id=1', '/api/estate', '/api/live/site?site=aur', '/api/live/seats', '/api/live/positions?site=aur', '/api/live/pnl', '/api/live/fills', '/api/access', '/api/settings'];
+const READS = ['/api/ask', '/api/ask/item?id=x', '/api/knowledge?q=guardian', '/api/knowledge/doc?id=1', '/api/estate', '/api/live/site?site=aur', '/api/live/seats', '/api/live/positions?site=aur', '/api/live/pnl', '/api/live/fills', '/api/access', '/api/settings',
+  // Iteration 4: the views read with the login.
+  '/api/live/books?site=aur', '/api/live/hunters?site=aur', '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/live/timeline?site=aur&kind=message&seat=MM&severity=WARNING&hours=48&limit=20', '/api/live/logins'];
 
 test('the estate pages: every view answers from the collectors, with summaries only', async (ctx) => {
   if (!need(ctx)) return;
@@ -340,7 +342,7 @@ test('the estate pages: every view answers from the collectors, with summaries o
     everything += r.text;
   }
   // The planted non-display price and symbol, raw answers, and market prices never reach the page.
-  for (const word of ['71.23', 'CLF7', '"raw"', '"bid"', '"ask"', '"mid"', '"mark"', 'last_price', '"body"']) assert.ok(!everything.includes(word), `${word} reached the page`);
+  for (const word of ['71.23', 'CLF7', '987.65', 'ACC-SAMPLE', 'sample-ledger-host', 'replay.token', 'replay-stand-in', '"raw"', '"bid"', '"ask"', '"mid"', '"mark"', 'last_price', '"body"']) assert.ok(!everything.includes(word), `${word} reached the page`);
   const pos = (await call('/api/live/positions?site=aur&book=MM')).json;
   assert.ok((pos['rows'] as { seat: string }[]).length > 0);
   assert.ok((pos['rows'] as { seat: string; instrumentId: number }[]).every((r) => r.seat === 'MM' && r.instrumentId !== 276));
@@ -359,6 +361,9 @@ test('a view takes only the query it names, and only plain values', async (ctx) 
     '/api/live/positions?site=aur&book=EVERYTHING', '/api/live/positions?book=MM', '/api/live/positions?site=aur&book=', '/api/live/positions?site=aur-trader-01',
     '/api/live/fills?site=x', '/api/live/fills?seat=mm%20or%201', '/api/live/fills?limit=-1', '/api/live/fills?limit=1e3', '/api/live/fills?before=abc', '/api/live/fills?strategy=a%20b', `/api/live/fills?strategy=${'a'.repeat(41)}`,
     '/api/access?kind=everything', '/api/access?site=nowhere', '/api/access?before=1;drop', '/api/access?limit=', '/api/access?order=asc',
+    '/api/live/books', '/api/live/books?site=nowhere', '/api/live/books?site=aur&book=MM', '/api/live/hunters?site=ny-trader-01', '/api/live/rolls?site=', '/api/live/volbot?site=aur&site=ny51', '/api/live/reference?site=__proto__',
+    '/api/live/timeline?site=x', '/api/live/timeline?kind=audit', '/api/live/timeline?seat=mm', '/api/live/timeline?severity=bad%20one', '/api/live/timeline?before=abc', '/api/live/timeline?beforeId=1', '/api/live/timeline?limit=1e3',
+    '/api/live/timeline?hours=-1', '/api/live/timeline?x=1', '/api/live/logins?site=aur',
     '/api/estate?x=1', '/api/live/seats?site=aur', '/api/live/pnl?book=MM', '/api/settings?a=b', '/api/me?x=1', '/api/hello?x=1',
   ];
   for (const path of bad) assert.equal((await call(path)).status, 400, path);

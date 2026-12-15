@@ -16,12 +16,14 @@ export interface Forward {
   readonly remote: number;
 }
 
-export function forwardsFor(site: Site): Forward[] {
-  return SERVICE_NAMES.map((svc) => ({ local: lanePort(site, svc), remote: SERVICES[svc].remotePort }));
+/** The database lane is forwarded only when asked for: it puts the box's database on this PC's loopback, which every
+ *  Windows user of this PC can reach, so it is not opened for a site whose database nobody set a password for. */
+export function forwardsFor(site: Site, withDatabase = false): Forward[] {
+  return SERVICE_NAMES.filter((svc) => withDatabase || svc !== 'postgres').map((svc) => ({ local: lanePort(site, svc), remote: SERVICES[svc].remotePort }));
 }
 
 /** The exact ssh argument list for a site. Pure, so the tests can pin it. */
-export function sshArgs(site: Site): string[] {
+export function sshArgs(site: Site, withDatabase = false): string[] {
   if (!isSite(site)) throw new Error('not a site');
   const args = [
     '-N', '-T',
@@ -39,7 +41,7 @@ export function sshArgs(site: Site): string[] {
     '-o', 'PermitLocalCommand=no',
     '-o', 'GatewayPorts=no',
   ];
-  for (const f of forwardsFor(site)) {
+  for (const f of forwardsFor(site, withDatabase)) {
     if (!Number.isInteger(f.local) || f.local < LANE_MIN || f.local > LANE_MAX) throw new Error(`lane port ${f.local} is outside the application's range`);
     if (FORBIDDEN_REMOTE_PORTS.includes(f.remote)) throw new Error(`remote port ${f.remote} must never be forwarded`);
     args.push('-L', `127.0.0.1:${f.local}:127.0.0.1:${f.remote}`);
@@ -96,6 +98,8 @@ export interface LinkManagerOptions {
   readonly probe?: Probe;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly upTimeoutMs?: number;
+  /** Whether a site's database lane is forwarded too. Asked when the link is opened. Default: never. */
+  readonly withDatabase?: (site: Site) => boolean;
 }
 
 export class LinkManager {
@@ -108,13 +112,20 @@ export class LinkManager {
   private readonly probe: Probe;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly upTimeoutMs: number;
+  private readonly withDatabase: (site: Site) => boolean;
+  /** The sites whose link, as it is open now, carries the database lane. */
+  private readonly databaseLane = new Set<Site>();
 
   constructor(opts: LinkManagerOptions = {}) {
     this.spawn = opts.spawn ?? sshSpawner;
     this.probe = opts.probe ?? tcpProbe;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.upTimeoutMs = opts.upTimeoutMs ?? 20_000;
+    this.withDatabase = opts.withDatabase ?? (() => false);
   }
+
+  /** True when the site's link is open and was opened with the database lane. */
+  carriesDatabase(site: Site): boolean { return this.children.has(site) && this.databaseLane.has(site); }
 
   status(site: Site): LinkStatus {
     return this.states.get(site) ?? { site, state: 'down', detail: 'not started', ms: 0 };
@@ -141,7 +152,9 @@ export class LinkManager {
       this.states.set(site, st);
       return st;
     };
-    const lanes = forwardsFor(site).map((f) => f.local);
+    let db = false;
+    try { db = this.withDatabase(site); } catch { db = false; }
+    const lanes = forwardsFor(site, db).map((f) => f.local);
     let child: LinkChild | undefined;
     let exited: number | null | undefined;
     const closesAtStart = this.closes.get(site) ?? 0;
@@ -168,7 +181,7 @@ export class LinkManager {
       }
       if (closed()) return this.status(site);
       set('starting', 'ssh starting');
-      const mine = this.spawn(sshArgs(site));
+      const mine = this.spawn(sshArgs(site, db));
       child = mine;
       mine.onExit((code) => {
         exited = code;
@@ -178,6 +191,7 @@ export class LinkManager {
         }
       });
       this.children.set(site, mine);
+      if (db) this.databaseLane.add(site); else this.databaseLane.delete(site);
       while (Date.now() - t0 < this.upTimeoutMs) {
         if (closed()) return this.status(site);
         if (exited !== undefined) return fail(`ssh exited with code ${exited ?? 'signal'} before the link came up`);

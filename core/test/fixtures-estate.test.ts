@@ -17,6 +17,7 @@ const BASELINE = join(process.cwd(), 'fixtures', 'baseline.json');
 
 /** A pretend estate: AUR fully up, everything else dead. One quote row is crude. */
 class FakeEstate implements Transport, BoxRunner {
+  login(): Promise<never> { return Promise.reject(new Error('no login in this test')); }
   async get(url: string): Promise<RawResponse> {
     const u = new URL(url);
     if (!u.port.startsWith('461')) throw new TransportError('unreachable', 'ECONNREFUSED');

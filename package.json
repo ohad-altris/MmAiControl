@@ -18,6 +18,7 @@
     "collect": "node core/dist/src/cli/collect.js",
     "sample": "node tools/fixtures/make-sample.mjs",
     "user": "node core/dist/src/cli/user.js",
+    "estate-login": "node core/dist/src/cli/estate-login.js",
     "e2e": "node tools/e2e/run.mjs",
     "ask:evidence": "node tools/ask/evidence.mjs",
     "lint": "eslint . --max-warnings 0",

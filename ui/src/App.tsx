@@ -8,9 +8,11 @@ import { KnowledgePage } from './pages/KnowledgePage';
 import { EstatePage } from './pages/EstatePage';
 import { AccessPage } from './pages/AccessPage';
 import { PlannedPage } from './pages/PlannedPage';
+import { ReferencePage } from './pages/ReferencePage';
 import { SeatsPage } from './pages/SeatsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SitesPage } from './pages/SitesPage';
+import { TimelinePage } from './pages/TimelinePage';
 import { TradingPage } from './pages/TradingPage';
 import { WorkbenchPage } from './pages/WorkbenchPage';
 
@@ -23,7 +25,8 @@ const PAGES: (PageDef | 'sep')[] = [
   { id: 'sites', label: 'Sites', icon: 'M2.5 3h11v4h-11z M2.5 9h11v4h-11z M5 5h.2 M5 11h.2' },
   { id: 'seats', label: 'Seats', icon: 'M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5' },
   { id: 'trading', label: 'Trading', icon: 'M2 12l3.5-4 3 2.5L14 4 M10.5 4H14v3.5' },
-  { id: 'timeline', label: 'Timeline', icon: 'M2 8h12 M5 5v6 M9 3v10 M12 6v4', iteration: 4, plan: 'One stream of events from all sites, with the time scrubber.' },
+  { id: 'reference', label: 'Reference', icon: 'M3 2.5h10v11H3z M5.5 5.5h5 M5.5 8h5 M5.5 10.5h3' },
+  { id: 'timeline', label: 'Timeline', icon: 'M2 8h12 M5 5v6 M9 3v10 M12 6v4' },
   { id: 'incidents', label: 'Incidents', icon: 'M8 2 14.5 13.5h-13z M8 6.5v3.2 M8 11.6v.2', iteration: 6, plan: 'The Watcher: fixed rules over the live model, incidents and a first AI diagnosis.' },
   { id: 'ask', label: 'Ask', icon: 'M2.5 3h11v8h-6l-3 2.5V11h-2z' },
   'sep',
@@ -167,6 +170,8 @@ export function App(): JSX.Element {
         : page === 'sites' ? <main><SitesPage estate={estate.data} selected={parts[1] ?? null} /></main>
         : page === 'seats' ? <main><SeatsPage estate={estate.data} /></main>
         : page === 'trading' ? <main><TradingPage estate={estate.data} parts={parts.slice(1)} /></main>
+        : page === 'reference' ? <main><ReferencePage estate={estate.data} parts={parts.slice(1)} /></main>
+        : page === 'timeline' ? <main><TimelinePage estate={estate.data} /></main>
         : page === 'access' ? <main><AccessPage estate={estate.data} /></main>
         : page === 'settings' ? <main><SettingsPage /></main>
         : page === 'ask' ? <main className="flush"><ChatPage key="trading" mode="trading" accounts={accounts.data} selected={parts[1] ?? null} /></main>

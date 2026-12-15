@@ -11,7 +11,7 @@
  * one JSON object in, one out, no stream and no session.
  */
 import { appendFileSync, renameSync, statSync } from 'node:fs';
-import { READINGS, TOOLS, reading, scrubChat } from '../ask/engine.js';
+import { READINGS, SITE_TOOLS, TOOLS, reading, scrubChat } from '../ask/engine.js';
 import type { LiveEstate } from '../collect/live.js';
 import { SITES } from '../sites.js';
 import type { Knowledge } from '../store/knowledge.js';
@@ -24,10 +24,9 @@ export interface EstateToolsDeps {
   readonly now?: () => number;
 }
 
-const SITE_TOOLS: readonly string[] = ['site', 'positions', 'fills'];
 
 function schema(tool: string): Record<string, unknown> {
-  if (SITE_TOOLS.includes(tool)) return { type: 'object', properties: { site: { type: 'string', enum: [...SITES], description: 'The site to read.' } }, required: ['site'], additionalProperties: false };
+  if ((SITE_TOOLS as readonly string[]).includes(tool)) return { type: 'object', properties: { site: { type: 'string', enum: [...SITES], description: 'The site to read.' } }, required: ['site'], additionalProperties: false };
   if (tool === 'knowledge') return { type: 'object', properties: { query: { type: 'string', description: 'A few words to look for.' }, kind: { type: 'string', enum: ['record', 'runbook', 'registry', 'doc'], description: 'Optional: only this kind of file.' } }, required: ['query'], additionalProperties: false };
   return { type: 'object', properties: {}, additionalProperties: false };
 }

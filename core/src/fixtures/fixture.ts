@@ -12,7 +12,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { trimBoxOutput, type BoxResult, type BoxRunner } from '../guard/boxread.js';
 import { scrubBody, scrubText } from '../guard/redact.js';
-import { TransportError, type RawResponse, type Transport, type TransportFailure, type TransportOptions } from '../guard/transport.js';
+import { TransportError, assertLoginUrl, type LoginBody, type RawResponse, type Transport, type TransportFailure, type TransportOptions } from '../guard/transport.js';
 import { NON_DISPLAY_IDS, SITES } from '../sites.js';
 
 export interface HttpRecord {
@@ -39,6 +39,17 @@ export interface Fixture {
   readonly note: string;
   readonly http: HttpRecord[];
   readonly box: BoxRecord[];
+  /** True when the fixture holds answers of routes that need the read-only login: replay then stands in for the login too. */
+  readonly login?: boolean;
+  /** Answers of the named database reads, by site and name. */
+  readonly db?: DbRecord[];
+}
+
+export interface DbRecord {
+  readonly site: string;
+  readonly name: string;
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly (string | null)[])[];
 }
 
 export function emptyFixture(note: string, recordedAt: string): Fixture {
@@ -79,6 +90,8 @@ export class RecordingTransport implements Transport {
       throw e;
     }
   }
+  /** A login is passed on and never recorded: its answer is a token. */
+  login(url: string, body: LoginBody, opts: TransportOptions): Promise<RawResponse> { return this.inner.login(url, body, opts); }
 }
 
 export class RecordingBoxRunner implements BoxRunner {
@@ -106,18 +119,29 @@ export class ReplayTransport implements Transport {
     }
   }
   async get(url: string, _opts: TransportOptions): Promise<RawResponse> {
-    const list = this.byUrl.get(url);
+    // A read whose query holds a time (a window, a cursor in time) is recorded once, with `*` in its place.
+    const list = this.byUrl.get(url) ?? this.byUrl.get(url.replace(/([?&](?:since|from|to)=)[^&]*/g, '$1*'));
     if (!list || list.length === 0) {
       this.misses.push(url);
       throw new TransportError('unreachable', 'no record in the fixture');
     }
-    const i = this.cursor.get(url) ?? 0;
-    this.cursor.set(url, Math.min(i + 1, list.length - 1));
+    const key = list[0]?.url ?? url;
+    const i = this.cursor.get(key) ?? 0;
+    this.cursor.set(key, Math.min(i + 1, list.length - 1));
     const r = list[i] as HttpRecord;
     if (r.error) throw new TransportError(r.error, 'recorded failure');
     return { status: r.status ?? 0, contentType: r.contentType ?? '', body: r.body ?? '', ms: r.ms ?? 0 };
   }
+  /** The stand-in for the login: a made-up token of the read-only role, good for a day. No fixture holds a real one. */
+  async login(url: string, body: LoginBody, _opts: TransportOptions): Promise<RawResponse> {
+    assertLoginUrl(url, body);
+    this.logins += 1;
+    return { status: 200, contentType: 'application/json', body: JSON.stringify({ token: REPLAY_TOKEN, user_id: 'REPLAY', role: 'readonly', seat: 'SERVICE', expires_at: Math.floor(Date.now() / 1000) + 86_400 }), ms: 1 };
+  }
+  logins = 0;
 }
+
+export const REPLAY_TOKEN = 'replay.token.of-no-estate';
 
 export class ReplayBoxRunner implements BoxRunner {
   private readonly byKey = new Map<string, BoxRecord[]>();
@@ -139,4 +163,16 @@ export class ReplayBoxRunner implements BoxRunner {
     const r = list[i] as BoxRecord;
     return { code: r.code, stdout: r.stdout, ms: r.ms };
   }
+}
+
+/** Serves the recorded rows of a named database read, whatever the cursor. The statement is not looked at beyond its table. */
+export class ReplayDbRunner {
+  constructor(private readonly f: Fixture, private readonly names: Readonly<Record<string, string>>) {}
+  async run(site: string, _password: string, sql: string, _param: string, maxRows: number): Promise<{ columns: readonly string[]; rows: readonly (readonly (string | null)[])[]; more: boolean }> {
+    const name = Object.entries(this.names).find(([, q]) => q === sql)?.[0];
+    const rec = (this.f.db ?? []).find((r) => r.site === site && r.name === name);
+    if (!rec) return { columns: [], rows: [], more: false };
+    return { columns: rec.columns, rows: rec.rows.slice(0, maxRows), more: rec.rows.length > maxRows };
+  }
+  close(): void { /* nothing is open */ }
 }

@@ -19,7 +19,16 @@ function sample(rule: AllowRule): string {
   }).join('/');
 }
 
+/** The one valid value of each query key a rule requires; undefined when it requires none. */
+const REQUIRED: Record<string, string> = { format: 'json', book: 'physical', session: 'current', since: '1765800000000', limit: '500', from: '2026-12-15T06:00:00Z', to: '2026-12-17T06:00:00Z' };
+function sampleQuery(rule: AllowRule): Record<string, string> | undefined {
+  const required = Object.entries(rule.query ?? {}).filter(([, q]) => q.required).map(([k]) => k);
+  for (const k of required) assert.ok(REQUIRED[k] !== undefined, `${rule.path}: this test has no sample for the required key ${k}`);
+  return required.length ? Object.fromEntries(required.map((k) => [k, REQUIRED[k] as string])) : undefined;
+}
+
 class SpyTransport implements Transport {
+  login(): Promise<never> { return Promise.reject(new Error('no login in this test')); }
   readonly urls: string[] = [];
   constructor(private readonly answer: Partial<RawResponse> = {}) {}
   async get(url: string): Promise<RawResponse> {
@@ -145,9 +154,15 @@ test('routes that need the read-only login are refused until a token exists', ()
   const needs = ALLOW.filter((r) => r.needsToken);
   assert.ok(needs.length >= 25);
   for (const r of needs) {
-    assert.equal(codeOf(req(r.service, sample(r))), 'needs-login', r.path);
-    assert.equal(codeOf(req(r.service, sample(r)), st({ hasToken: () => true })), 'ok', r.path);
+    assert.equal(codeOf(req(r.service, sample(r), sampleQuery(r))), 'needs-login', r.path);
+    assert.equal(codeOf(req(r.service, sample(r), sampleQuery(r)), st({ hasToken: () => true })), 'ok', r.path);
+    // A token of one service's refusal is asked per service: Meridian's routes are refused when only Sentinel takes it.
+    assert.equal(codeOf(req(r.service, sample(r), sampleQuery(r)), st({ hasToken: (_site, service) => service !== r.service })), 'needs-login', r.path);
+    assert.equal(r.body, 'json');
   }
+  // No route of the login takes a free parameter: on Sentinel an error status past the token check writes an audit row.
+  for (const r of needs.filter((x) => x.service === 'sentinel')) assert.ok(!r.path.includes(':'), `Sentinel ${r.path} takes a parameter`);
+  assert.equal(codeOf(req('sentinel', '/api/v1/quoters/12'), st({ hasToken: () => true })), 'not-allowed');
   for (const r of ALLOW.filter((x) => x.service === 'sentinel' && x.path.startsWith('/api/v1/') && x.path !== '/api/v1/build-info')) {
     assert.equal(r.needsToken, true, `Sentinel ${r.path} must need the login: a failed Sentinel GET writes an audit row`);
   }
@@ -171,7 +186,7 @@ test('the tables are consistent: every allow rule is reachable and none is also 
     for (const n of NEVER) assert.equal(n.re.test(p), false, `${r.path} is on both lists`);
     // A required query key is given its one valid value; without it the route is refused before anything is sent.
     const required = Object.entries(r.query ?? {}).filter(([, q]) => q.required).map(([k]) => k);
-    const query = required.length ? Object.fromEntries(required.map((k) => [k, ({ format: 'json' } as Record<string, string>)[k] ?? ''])) : undefined;
+    const query = sampleQuery(r);
     if (required.length) assert.equal(codeOf(req(r.service, p), st({ hasToken: () => true })), 'bad-query', `${r.path} is sent without ${required.join()}`);
     const d = decide(req(r.service, p, query), st({ hasToken: () => true }));
     assert.ok(d.ok, `${r.service} ${r.path} is not reachable`);

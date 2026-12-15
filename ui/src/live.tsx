@@ -1,6 +1,6 @@
 // Small parts every estate page uses: how old a value is, a state pill, a line chart, numbers.
 import type { ReactNode } from 'react';
-import type { Point, Stamp } from './api';
+import type { LoginView, Point, Stamp } from './api';
 
 export const SITE_NAME: Record<string, string> = { aur: 'AUR · Chicago', ny51: 'NY51 · New York main', ny5: 'NY5 · New York standby' };
 
@@ -88,4 +88,32 @@ export function NoSource({ source, paused }: { source: string; paused: boolean }
   if (paused) return <p className="banner2 warn">Collection is paused: nothing is being read and every link is closed. What is shown is what was last read. Press Resume in the top bar to read again.</p>;
   if (source === 'replay') return <p className="banner2">This is a recorded fixture, not the estate. The numbers do not change.</p>;
   return null;
+}
+
+const LOGIN_SAYS: Record<LoginView['state'], string> = {
+  'no password': 'is not set up for this site', 'not tried': 'has not been tried yet', 'logged in': 'works', waiting: 'is waiting: Sentinel is limiting logins',
+  refused: 'was refused by Sentinel, and is not tried again until it is set anew', failed: 'failed and is tried again later',
+};
+/** What a page that rests on the read-only login says when there is none: its tables are then empty because nothing was read, not because nothing is there. */
+export function LoginNote({ login, site, needs }: { login: LoginView | undefined; site: string; needs: string }): JSX.Element | null {
+  if (!login || login.state === 'logged in') return login && !login.meridian ? <p className="banner2 warn">Meridian at {site.toUpperCase()} does not accept the token Sentinel gave: what Meridian serves with the login is not read.</p> : null;
+  return <p className="banner2 warn" data-login={login.state}>The read-only login at {site.toUpperCase()} {LOGIN_SAYS[login.state]}. {needs} is not read. See Settings for the state of the login and how it is set.</p>;
+}
+export function loginPill(l: LoginView): JSX.Element {
+  const cls = l.state === 'logged in' ? 'ok' : l.state === 'refused' || l.state === 'failed' ? 'bad' : l.state === 'waiting' ? 'warn' : 'off';
+  return <span className={`pill ${cls}`}>{l.state === 'logged in' ? '● logged in' : l.state === 'no password' ? '○ not set up' : l.state}</span>;
+}
+/** The head of a card that shows one part of a view: its name, when it was read, and why the last read failed. */
+export function PartHead({ title, stamp, error, now, children }: { title: string; stamp: Stamp; error: string | null; now: number; children?: ReactNode }): JSX.Element {
+  return (
+    <div className="hd"><h2>{title}</h2>{children}<span className="sp" />
+      {error && stamp.at !== null ? <span className="pill warn" title={error}>last read failed</span> : null}
+      {stamp.at === null ? <span className="pill off">{error ? `not read: ${error}` : 'not read'}</span> : stamp.stale ? <span className="pill warn">stale · {age(stamp.at, now)}</span> : <span className="note">read {age(stamp.at, now)}</span>}</div>
+  );
+}
+export const SEAT_LABEL: Record<string, string> = { physical: 'Whole desk', MM: 'MM', SP_SECTORS: 'SP Sectors', CREDIT_FUTURES: 'Credit Futures', ROLL: 'Roll', CRYPTO_CFE: 'Crypto CFE' };
+export const seatName = (g: string | null | undefined): string => (g ? SEAT_LABEL[g] ?? g : '—');
+export function when(ts: number | null, zone = 'Asia/Jerusalem'): string {
+  if (ts === null) return '—';
+  return new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(ts);
 }

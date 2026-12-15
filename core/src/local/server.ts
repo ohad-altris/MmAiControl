@@ -238,6 +238,16 @@ export class App {
         const before = number(p['before']); const limit = number(p['limit']);
         return live.fills({ ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['seat'] !== undefined ? { seat: p['seat'] } : {}), ...(p['strategy'] !== undefined ? { strategy: p['strategy'] } : {}), ...(before !== undefined ? { beforeTs: before } : {}), ...(p['beforeId'] !== undefined ? { beforeId: p['beforeId'] } : {}), ...(limit !== undefined ? { limit } : {}) });
       }
+      case '/api/live/books': return live.books(this.query(q, ['site'])['site']);
+      case '/api/live/hunters': return live.hunters(this.query(q, ['site'])['site']);
+      case '/api/live/rolls': return live.rolls(this.query(q, ['site'])['site']);
+      case '/api/live/volbot': return live.volbot(this.query(q, ['site'])['site']);
+      case '/api/live/reference': return live.reference(this.query(q, ['site'])['site']);
+      case '/api/live/timeline': {
+        const p = this.query(q, ['site', 'kind', 'seat', 'severity', 'before', 'beforeId', 'beforeSite', 'beforeKind', 'limit', 'hours']);
+        const before = number(p['before']); const limit = number(p['limit']); const hours = number(p['hours']);
+        return live.timeline({ ...(p['site'] !== undefined ? { site: p['site'] } : {}), ...(p['kind'] !== undefined ? { kind: p['kind'] } : {}), ...(p['seat'] !== undefined ? { seat: p['seat'] } : {}), ...(p['severity'] !== undefined ? { severity: p['severity'] } : {}), ...(before !== undefined ? { beforeTs: before } : {}), ...(p['beforeId'] !== undefined ? { beforeId: p['beforeId'] } : {}), ...(p['beforeSite'] !== undefined ? { beforeSite: p['beforeSite'] } : {}), ...(p['beforeKind'] !== undefined ? { beforeKind: p['beforeKind'] } : {}), ...(limit !== undefined ? { limit } : {}), ...(hours !== undefined ? { hours } : {}) });
+      }
       case '/api/access': {
         const p = this.query(q, ['site', 'kind', 'before', 'limit']);
         const kind = p['kind'];
@@ -284,6 +294,7 @@ export class App {
       case '/api/estate': return live.overview();
       case '/api/live/seats': return live.seats();
       case '/api/live/pnl': return live.pnl();
+      case '/api/live/logins': return live.logins();
       case '/api/settings': return live.settings();
       case '/api/accounts': return this.accountsView();
       case '/api/sessions': return this.sessionsView();

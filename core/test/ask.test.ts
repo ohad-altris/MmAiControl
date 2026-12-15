@@ -213,7 +213,7 @@ async function sample(seconds = 130): Promise<{ live: LiveEstate; clock: { now: 
   const fx = loadFixture(SAMPLE);
   const inner = new ReplayTransport(fx);
   let sent = 0;
-  const transport = { get: (url: string, o: never) => { sent += 1; return inner.get(url, o); } };
+  const transport = { get: (url: string, o: never) => { sent += 1; return inner.get(url, o); }, login: (url: string, b: never, o: never) => inner.login(url, b, o) };
   const live = new LiveEstate({ source: { kind: 'replay', file: SAMPLE }, now: () => clock.now, transport: transport, runner: new ReplayBoxRunner(fx) });
   const run = async (s: number): Promise<void> => { for (let i = 0; i < s * 4; i++) { (live as unknown as Inner).collector.tick(); await flush(); clock.now += 250; } };
   await run(seconds);
@@ -234,6 +234,16 @@ test('the plan for a question is fixed rules: the estate, what its words name, a
   assert.deepEqual(plan('is the dead-man armed on the NY51 seats', both).map((r) => `${r.tool}${r.site ? `:${r.site}` : ''}`), ['estate', 'seats', 'knowledge']);
   assert.deepEqual(plan('why is Meridian unhealthy on ny5?', both).map((r) => `${r.tool}${r.site ? `:${r.site}` : ''}`), ['estate', 'site:ny5', 'knowledge']);
   assert.deepEqual(plan('were any reads refused while collection was paused', []).map((r) => r.tool), ['estate', 'problems', 'collection', 'knowledge']);
+  // Iteration 4: the readings the read-only login adds, by the words that name them.
+  assert.deepEqual(plan('does the MM book reconcile with the credit line at aur', ['aur', 'ny51']).map((r) => `${r.tool} ${r.site ?? ''}`.trim()), ['estate', 'positions aur', 'books aur', 'knowledge']);
+  assert.deepEqual(plan('which hunters are halted', ['aur', 'ny51']).map((r) => `${r.tool} ${r.site ?? ''}`.trim()), ['estate', 'hunters aur', 'hunters ny51', 'knowledge']);
+  assert.deepEqual(plan('is the roll pair applied at ny51', ['aur']).map((r) => `${r.tool} ${r.site ?? ''}`.trim()), ['estate', 'rolls ny51', 'knowledge']);
+  assert.deepEqual(plan('is volbot compliant with the regulation', ['ny51']).map((r) => `${r.tool} ${r.site ?? ''}`.trim()), ['estate', 'volbot ny51', 'knowledge']);
+  assert.deepEqual(plan('is a blackout on and is carry checked', ['aur']).map((r) => `${r.tool} ${r.site ?? ''}`.trim()), ['estate', 'reference aur', 'knowledge']);
+  assert.deepEqual(plan('what happened in the last hour', ['aur']).map((r) => r.tool), ['estate', 'timeline', 'knowledge']);
+  assert.deepEqual(plan('does the read-only login work', ['aur']).map((r) => r.tool), ['estate', 'login', 'knowledge']);
+  // An operator's login is not this application's: the word alone asks for nothing.
+  assert.deepEqual(plan('who had a login renewal today', ['aur']).map((r) => r.tool), ['estate', 'knowledge']);
   assert.deepEqual(plan('Is anything unhealthy on NY51?', both).map((r) => `${r.tool}${r.site ? `:${r.site}` : ''}`), ['estate', 'site:ny51', 'knowledge']);
   assert.deepEqual(plan('compare ny5 and NY 51 and aurora', both).filter((r) => r.site).map((r) => r.site), []);
   for (const r of plan('positions fills health seats pnl errors paused '.repeat(20), both)) assert.ok((TOOLS as readonly string[]).includes(r.tool));

@@ -5,15 +5,13 @@
  * and what happens when a box is slow, down, or paused. The views are checked for what they must
  * never carry: a non-display price, a market price, a raw answer.
  */
+import { fixedCredentials } from '../src/guard/credentials.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  Collector, DEFAULT_RATES, DOWN_SITE_INTERVAL_MS, GOOD_TO_RECOVER, MAX_INTERVAL_MS, MAX_IN_FLIGHT_PER_SITE, RATE_BOUNDS, TIERS, cleanRates, mergeRates,
-  type HttpTask, type Task, type Tier,
-} from '../src/collect/collector.js';
+import { Collector, DEFAULT_RATES, DOWN_SITE_INTERVAL_MS, GOOD_TO_RECOVER, MAX_INTERVAL_MS, MAX_IN_FLIGHT_PER_SITE, RATE_BOUNDS, TIERS, cleanRates, mergeRates, type HttpTask, type Task, type Tier, PLAN_HOLD_MS } from '../src/collect/collector.js';
 import { LiveEstate, ViewError } from '../src/collect/live.js';
 import {
   MAX_CURSOR, MAX_RECENT_FILLS, Unreadable, emptySite, mergeFills, parseMetrics, readConduit, readDeadman, readDealerweb, readEngine, readFills, readGateway, readHealthChecks,
@@ -26,8 +24,9 @@ import { LinkManager } from '../src/link/manager.js';
 import { BoxReader, type BoxResult, type BoxRunner } from '../src/guard/boxread.js';
 import { Guard, decide, type DecideState } from '../src/guard/guard.js';
 import { ALLOW, NEVER } from '../src/guard/routes.js';
-import { TransportError, assertLaneUrl, type RawResponse, type Transport } from '../src/guard/transport.js';
-import { SITES, type Site } from '../src/sites.js';
+import { DB_QUERIES, DbReader, DbRefusal, type DbRunner } from '../src/guard/dbread.js';
+import { TransportError, assertLaneUrl, type LoginBody, type RawResponse, type Transport, type TransportOptions } from '../src/guard/transport.js';
+import { SITES, lanePort, type Site } from '../src/sites.js';
 import { MIN_CAP_BYTES, RETENTION, Store } from '../src/store/db.js';
 
 const SAMPLE = join(process.cwd(), 'fixtures', 'live-sample.json');
@@ -153,6 +152,7 @@ test('the database: it stays under its size cap by dropping the oldest history, 
 // ------------------------------------------------------------------ the schedule
 
 class Scripted implements Transport {
+  login(): Promise<never> { return Promise.reject(new Error('no login in this test')); }
   readonly urls: string[] = [];
   answer: (url: string) => Partial<RawResponse> | Error | Promise<Partial<RawResponse> | Error> = () => ({});
   async get(url: string): Promise<RawResponse> {
@@ -232,6 +232,30 @@ test('the schedule: health first, then each read at its rate, never twice at onc
   assert.equal(r.t.urls.filter((u) => u.endsWith('/gateway')).length, 4);
   assert.equal(r.c.tasks('aur').find((t) => t.id === 'gw')?.state, 'ok');
   assert.throws(() => rig(() => [http('a', 'fast', '/health'), http('a', 'fast', '/health')]), /listed twice/);
+});
+
+test('the schedule: a read whose condition does not hold is not sent, and goes as soon as it holds, not an interval later', async () => {
+  let on = false;
+  const r = rig(() => [
+    http('h', 'health', '/health', { whenDown: true }),
+    http('ref', 'slow', '/api/v1/gateway', { enabled: () => on }),
+    http('odd', 'slow', '/api/v1/gateway/status', { enabled: () => { throw new Error('a condition that cannot be told'); } }),
+  ]);
+  await r.step(0);
+  r.c.setStack('aur', true);
+  for (let i = 0; i < 40; i++) await r.step(250); // ten seconds without the condition
+  assert.equal(r.t.urls.filter((u) => u.endsWith('/gateway')).length, 0);
+  assert.equal(r.c.tasks('aur').find((t) => t.id === 'ref')?.state, 'not asked');
+  on = true;
+  await r.step(250);
+  assert.equal(r.t.urls.filter((u) => u.endsWith('/gateway')).length, 1, 'sent at the first tick after the condition held');
+  for (let i = 0; i < 40; i++) await r.step(250);
+  assert.equal(r.t.urls.filter((u) => u.endsWith('/gateway')).length, 1, 'and then at its own rate, once a minute');
+  on = false;
+  for (let i = 0; i < 300; i++) await r.step(250);
+  assert.equal(r.t.urls.filter((u) => u.endsWith('/gateway')).length, 1, 'not sent once the condition is gone');
+  assert.equal(r.t.urls.filter((u) => u.endsWith('/status')).length, 0, 'a condition that throws counts as not holding');
+  assert.equal(r.c.tasks('aur').find((t) => t.id === 'odd')?.state, 'not asked');
 });
 
 test('the schedule: a site never has more than a few requests in flight', async () => {
@@ -315,7 +339,7 @@ test('a site where nothing answers is asked for health only, every 30 seconds', 
 test('a read the Guard refuses is a mistake in the plan: it is logged once and never tried again', async () => {
   const r = rig((results) => [
     http('probe', 'fast', '/api/v1/dte/probe', { service: 'pulse', done: (_r, f) => { results.push(f); } }),
-    http('login', 'fast', '/api/v1/quoters', { service: 'sentinel', done: (_r, f) => { results.push(f); } }),
+    http('login', 'fast', '/api/v1/trader/state', { service: 'sentinel', done: (_r, f) => { results.push(f); } }),
     http('odd', 'fast', '/api/v1/positions', { query: () => ({ book: 'physical', limit: '5' }), done: (_r, f) => { results.push(f); } }),
     http('crude', 'fast', '/api/v1/market/book/276', { done: (_r, f) => { results.push(f); } }),
     http('gw', 'fast', '/api/v1/gateway'),
@@ -325,9 +349,15 @@ test('a read the Guard refuses is a mistake in the plan: it is logged once and n
   for (let i = 0; i < 40; i++) await r.step(1000);
   assert.deepEqual(r.t.urls.filter((u) => !u.endsWith('/gateway')), [], 'a refused read reached the transport');
   assert.equal(r.runner.runs.length, 0);
-  assert.deepEqual([...r.results].sort(), ['refused: bad-query', 'refused: needs-login', 'refused: never', 'refused: non-display', 'refused: not-a-template']);
-  assert.deepEqual(r.c.tasks('aur').map((t) => t.state), ['stopped', 'stopped', 'stopped', 'stopped', 'ok', 'stopped']);
-  assert.equal(r.store.access({ kind: 'refused' }).length, 5, 'each refusal is in the access log exactly once');
+  // A login that is not there is a matter of timing, like a pause: that read is not stopped, it is asked again
+  // at its own rate (the plan itself only asks such a read while the site is logged in).
+  const waiting = r.results.filter((x) => x === 'refused: needs-login').length;
+  assert.ok(waiting >= 20 && waiting <= 41, `${waiting} reads waited for the login`);
+  assert.deepEqual([...new Set(r.results)].sort(), ['refused: bad-query', 'refused: needs-login', 'refused: never', 'refused: non-display', 'refused: not-a-template']);
+  assert.equal(r.results.length, waiting + 4, 'a read that can never be allowed was tried twice');
+  assert.deepEqual(r.c.tasks('aur').map((t) => t.state), ['stopped', 'stopped', 'stopped', 'stopped', 'ok', 'stopped'].map((x, i) => (i === 1 ? r.c.tasks('aur')[1]?.state : x)));
+  assert.notEqual(r.c.tasks('aur')[1]?.state, 'stopped');
+  assert.equal(r.store.access({ kind: 'refused' }).length, waiting + 4, 'each refusal is in the access log exactly once');
   assert.ok(r.t.urls.length >= 20, 'the good read went on');
 });
 
@@ -461,12 +491,17 @@ test('fills: only what is new is added, a snapshot replaces, and the list stays 
 // ------------------------------------------------------------------ the live estate on the sample
 
 class Watch implements Transport {
+  /** Every login call, by its address; and every GET with whether the token was on it. */
+  readonly logins: string[] = [];
+  readonly calls: { url: string; bearer: boolean }[] = [];
+  login(url: string, body: LoginBody, o: TransportOptions): Promise<RawResponse> { this.logins.push(url); return this.inner.login(url, body, o); }
   readonly urls: string[] = [];
   /** Answers that stand in for the fixture's, by URL without its query. */
   readonly instead = new Map<string, () => Partial<RawResponse> | Error>();
   constructor(private readonly inner: Transport) {}
-  async get(url: string, o: { timeoutMs: number; maxBytes: number }): Promise<RawResponse> {
+  async get(url: string, o: TransportOptions): Promise<RawResponse> {
     this.urls.push(url);
+    this.calls.push({ url, bearer: o.bearer !== undefined });
     const other = this.instead.get(url.split('?')[0] as string)?.();
     if (other instanceof Error) throw other;
     if (other) return { status: 200, contentType: 'application/json', body: '{}', ms: 1, ...other };
@@ -481,7 +516,8 @@ async function sample(seconds = 130): Promise<{ live: LiveEstate; watch: Watch; 
   const fx = loadFixture(SAMPLE);
   const watch = new Watch(new ReplayTransport(fx));
   const live = new LiveEstate({ source: { kind: 'replay', file: SAMPLE }, now: () => clock.now, transport: watch, runner: new ReplayBoxRunner(fx) });
-  const run = async (s: number): Promise<void> => { for (let i = 0; i < s * 4; i++) { inner(live).collector.tick(); await flush(); clock.now += 250; } };
+  // The login is looked after every five seconds by the live estate's own timer; here the test's clock does it.
+  const run = async (s: number): Promise<void> => { for (let i = 0; i < s * 4; i++) { if (i % 20 === 0) { live.loginTick(); await flush(); } inner(live).collector.tick(); await flush(); clock.now += 250; } };
   await run(seconds);
   return { live, watch, clock, run };
 }
@@ -495,11 +531,35 @@ const PLAN = [
   'pulse /api/v1/build-info', 'pulse /api/v1/eco/status', 'pulse /health', 'pulse /health.dealerweb', 'sentinel /api/v1/build-info', 'sentinel /health', 'sentinelMetrics /metrics',
 ];
 
+/** What it asks with the read-only login (iteration 4). Each was read in the MarketMaking source: none writes for this role. */
+const PLAN_LOGIN = [
+  'meridian /api/v1/audit/messages', 'meridian /api/v1/credit-line', 'meridian /api/v1/deals/otc', 'meridian /api/v1/forward', 'meridian /api/v1/guardian/sessions',
+  'meridian /api/v1/hunter/hedge-auto/state', 'meridian /api/v1/hunter/state', 'meridian /api/v1/position-check/latest', 'meridian /api/v1/positions/breakdown',
+  'meridian /api/v1/quoter/auto-center/state', 'meridian /api/v1/regulation/state', 'meridian /api/v1/roll-hedge/state', 'meridian /api/v1/roll-hunter/state', 'meridian /api/v1/volbot/state',
+  'sentinel /api/v1/blackout/calendar', 'sentinel /api/v1/blackout/seat-states', 'sentinel /api/v1/carry', 'sentinel /api/v1/carry/checks', 'sentinel /api/v1/carry/daily',
+  'sentinel /api/v1/guards/stock', 'sentinel /api/v1/hunters/auto-state', 'sentinel /api/v1/instruments', 'sentinel /api/v1/ma-int/state', 'sentinel /api/v1/quoters/configs',
+  'sentinel /api/v1/roll/checks', 'sentinel /api/v1/roll/pairs', 'sentinel /api/v1/seat-groups', 'sentinel /api/v1/trader/state',
+];
+/** The login itself: the one call that is not a GET, once per site. And the named reads of the database. */
+const PLAN_CALLS = ['sentinel /api/auth/login'];
+const PLAN_DB = ['configVersions', 'huntEvents'];
+
 test('the plan: exactly the listed reads, all allowed, none refused, none of the named dangers', async () => {
   const { live, watch } = await sample();
   const store = inner(live).store;
   const rows = store.accessByRoute(0);
-  assert.deepEqual([...new Set(rows.filter((r) => r.service !== 'box' && r.site === 'aur').map((r) => `${r.service} ${r.path}`))].sort(), PLAN);
+  const asked = (site: string): string[] => [...new Set(rows.filter((r) => r.service !== 'box' && r.service !== 'db' && r.site === site).map((r) => `${r.service} ${r.path}`))].sort();
+  assert.deepEqual(asked('aur'), [...PLAN, ...PLAN_LOGIN, ...PLAN_CALLS].sort());
+  assert.deepEqual(asked('ny51'), [...PLAN, ...PLAN_LOGIN, ...PLAN_CALLS].sort());
+  assert.deepEqual([...new Set(rows.filter((r) => r.service === 'db').map((r) => r.path))].sort(), PLAN_DB);
+  assert.deepEqual(Object.keys(DB_QUERIES).sort(), PLAN_DB, 'a named database read that the plan does not use, or the other way round');
+  // Every route that needs the login is in the plan, and the other way round: the allow-list holds no unused token route.
+  assert.deepEqual(ALLOW.filter((a) => a.needsToken).map((a) => `${a.service} ${a.path}`).sort(), PLAN_LOGIN);
+  // The login was made once per site with a stack, in 130 seconds; the site with none was not asked.
+  for (const site of ['aur', 'ny51']) assert.equal(rows.filter((r) => r.site === site && r.path === '/api/auth/login').reduce((a, r) => a + r.sent, 0), 1);
+  assert.equal(rows.filter((r) => r.site === 'ny5' && (r.path.startsWith('/api/auth') || r.service === 'db')).length, 0);
+  assert.equal(watch.logins.length, 2);
+  assert.ok(watch.logins.every((l) => /^http:\/\/127\.0\.0\.1:46[12]81\/api\/auth\/login$/.test(l)));
   assert.deepEqual([...new Set(rows.filter((r) => r.service === 'box').map((r) => r.path))].sort(), ['clockStatus', 'engineProcs', 'hostUptime', 'newestSession']);
   assert.equal(rows.reduce((a, r) => a + r.refused, 0), 0);
   assert.equal(store.access({ kind: 'refused' }).length, 0);
@@ -508,14 +568,36 @@ test('the plan: exactly the listed reads, all allowed, none refused, none of the
     assert.ok(ALLOW.some((a) => a.service === service && (a.path === path || (a.path.includes(':') && path.startsWith(a.path.slice(0, a.path.indexOf(':')))))), `${line} is not on the allow-list`);
     assert.ok(!ALLOW.find((a) => a.service === service && a.path === path)?.needsToken, `${line} needs the login`);
   }
+  for (const line of PLAN_LOGIN) {
+    const [service, path] = line.split(' ') as [string, string];
+    assert.ok(service === 'sentinel' || service === 'meridian');
+    // The token went on these and on nothing else.
+    const port = service === 'sentinel' ? 81 : 80;
+    const sent = watch.calls.filter((c) => c.url.includes(`${port}${path}`) && new URL(c.url).pathname === path);
+    assert.ok(sent.length >= 1 && sent.every((c) => c.bearer), `${line} was asked without the token`);
+  }
+  for (const c of watch.calls) {
+    const u = new URL(c.url);
+    const needs = ALLOW.some((a) => a.needsToken && a.path === u.pathname && lanePort('aur', a.service) % 100 === Number(u.port) % 100);
+    assert.equal(c.bearer, needs, `${c.url}: the token is sent exactly where the rule says`);
+  }
   assert.ok(NEVER.length > 0);
   for (const url of new Set(watch.urls)) {
     const u = assertLaneUrl(url);
-    assert.ok(!/outstanding(\/|$|\?)|probe|download|templates|\/ws|admin|reports|credit-line/.test(u.pathname), `${url} was asked for`);
-    // The desk's book is always asked for by name: with no book Meridian answers for one seat only.
-    if (/\/(positions|pnl\/summary|fills\/today)$/.test(u.pathname)) assert.equal(u.searchParams.get('book'), 'physical', url);
-    if (u.pathname.endsWith('/pnl/summary')) assert.deepEqual([...u.searchParams.keys()], ['book']);
+    assert.ok(!/outstanding(\/|$|\?)|probe|download|templates|\/ws|admin|reports|\/quoters\/\d|\/quoters$|versions/.test(u.pathname), `${url} was asked for`);
+    // A book is always asked for by name: with no book Meridian answers for one seat only.
+    if (/\/(positions|fills\/today|forward|deals\/otc)$/.test(u.pathname)) assert.equal(u.searchParams.get('book'), 'physical', url);
+    // P&L is asked for the desk, and for each seat the site carries (its own book, iteration 4): never without a book, never split by strategy.
+    if (u.pathname.endsWith('/pnl/summary')) { assert.deepEqual([...u.searchParams.keys()], ['book']); assert.ok(['physical', 'MM', 'SP_SECTORS', 'CREDIT_FUTURES', 'ROLL', 'CRYPTO_CFE'].includes(u.searchParams.get('book') ?? ''), url); }
+    if (u.pathname.endsWith('/deals/otc')) assert.equal(u.searchParams.get('session'), 'current');
+    // Operator messages: always from a recent time, never the 30 days Meridian reads without one.
+    if (u.pathname.endsWith('/audit/messages')) { assert.ok(Number(u.searchParams.get('since')) >= Date.parse('2026-12-14T18:00:30Z') - 25 * 3_600_000, url); assert.equal(u.searchParams.get('limit'), '500'); }
+    if (u.pathname.endsWith('/blackout/calendar')) { const span = Date.parse(u.searchParams.get('to') ?? '') - Date.parse(u.searchParams.get('from') ?? ''); assert.ok(span > 0 && span <= 3 * 86_400_000, `${url} asks for a long window`); }
+    assert.ok(!u.search.includes('strategy_split') && !u.search.includes('rows='), url);
   }
+  // A seat's own book is asked only where the seat is: CRYPTO_CFE is not at AUR in the sample.
+  assert.ok(!watch.urls.some((u) => u.includes(':46180/') && u.includes('book=CRYPTO_CFE')));
+  assert.ok(watch.urls.some((u) => u.includes(':46280/') && u.includes('pnl/summary?book=CRYPTO_CFE')));
   // Today's fills: the first call asks from the start, every later one only for what is new.
   const fills = watch.urls.filter((u) => u.includes(':46180/') && u.includes('/fills/today'));
   assert.equal(new URL(fills[0] as string).searchParams.get('since'), '0');
@@ -525,7 +607,9 @@ test('the plan: exactly the listed reads, all allowed, none refused, none of the
   // Rates held: in 130 seconds no read was sent more often than its tier allows.
   const perRoute = rows.filter((r) => r.site === 'aur').map((r) => [`${r.service} ${r.path}`, r.sent] as const);
   for (const [route, sent] of perRoute) {
-    const max = /working-top|\/gateway$|outstanding-count/.test(route) ? 66 : /health$|gateway\/group/.test(route) ? 14 : /positions$|pnl|fills|quotes/.test(route) ? 27 : /conduitAdmin \/metrics|engineMetrics/.test(route) ? 10 : 3;
+    const max = /working-top|\/gateway$|outstanding-count/.test(route) ? 66 : /pnl\/summary/.test(route) ? 27 + 4 * 14
+      : /health$|gateway\/group|trader\/state|seat-states|quoters\/configs|guardian|hunter\/|auto-center|volbot|roll-hunter|regulation/.test(route) ? 14 : /audit\/messages/.test(route) ? 7
+        : /positions$|fills|quotes/.test(route) ? 27 : /conduitAdmin \/metrics|engineMetrics/.test(route) ? 10 : /carry\/daily|auth\/login/.test(route) ? 1 : 3;
     assert.ok(sent <= max, `${route} was sent ${sent} times in 130 s`);
     assert.ok(sent >= 1, `${route} was never sent`);
   }
@@ -576,13 +660,16 @@ test('the views: what the sample holds, by site, seat and book', async () => {
   const strategy = fills.strategies[0] as string;
   assert.ok((live.fills({ site: 'aur', seat: 'MM', strategy }) as { rows: { seat: string; strategy: string; site: string }[] }).rows.every((f) => f.seat === 'MM' && f.strategy === strategy && f.site === 'aur'));
   // A site page.
-  const d = live.siteDetail('ny51') as { services: { service: string; state: string; build: { sha: string } | null }[]; dealerweb: { state: string }; tasks: { state: string }[]; processes: string[] };
+  const d = live.siteDetail('ny51') as { services: { service: string; state: string; build: { sha: string } | null }[]; dealerweb: { state: string }; tasks: { state: string; id: string }[]; processes: string[] };
   assert.deepEqual(d.services.map((s) => s.state), ['200', '200', '200', '200', '200', '200']);
   assert.equal(d.dealerweb.state, 'status 503');
-  assert.ok(d.tasks.every((t) => t.state === 'ok'));
+  // Every read answered; a seat the site does not carry is in the plan and not asked for.
+  assert.deepEqual(d.tasks.filter((t) => t.state !== 'ok').map((t) => `${t.id} ${t.state}`), ['book:SP_SECTORS not asked', 'book:CREDIT_FUTURES not asked', 'book:ROLL not asked']);
   const ny5 = live.siteDetail('ny5') as { services: { state: string }[]; tasks: { state: string; id: string }[] };
   assert.ok(ny5.services.every((s) => s.state === 'no answer'));
-  assert.ok(ny5.tasks.filter((t) => !t.id.startsWith('health:') && !t.id.startsWith('box:')).every((t) => t.state === 'waiting'));
+  assert.ok(ny5.tasks.filter((t) => !t.id.startsWith('health:') && !t.id.startsWith('box:')).every((t) => t.state === 'waiting' || t.state === 'not asked'));
+  // No login is tried at a site where Sentinel does not answer, so its login reads are not asked and say so.
+  assert.ok(ny5.tasks.filter((t) => t.state === 'not asked').length >= 25);
   // Bad arguments are refused, whatever they are.
   for (const bad of [undefined, null, 'nowhere', 'aur-trader-01', 'ny-trader-01', '__proto__', ['aur'], { toString: () => 'aur' }]) {
     assert.throws(() => live.siteDetail(bad), ViewError);
@@ -1098,4 +1185,32 @@ test('audit 2: a seat\'s gateway follows the site gateway; a stale mark gives re
   assert.ok(health().length >= 6 && health().every((h) => h.state === '200' && h.stale === false));
   clock.now += 3_600_000;
   assert.ok(health().every((h) => h.stale === true));
+});
+
+test('audit 4: a database read whose plan was refused is asked again, rarely; it is not stopped for good and not hammered', async () => {
+  const clock = { now: 1_800_000_000_000 };
+  const t = new Scripted();
+  const store = new Store(':memory:', MIN_CAP_BYTES, () => clock.now);
+  let plan: 'bad' | 'good' = 'bad';
+  let asked = 0;
+  const runner: DbRunner = { run: async () => { asked++; if (plan === 'bad') throw new DbRefusal('plan-reads-a-whole-table', true); return { columns: ['version_id'], rows: [['7']], more: false }; }, close: () => undefined };
+  const db = new DbReader(runner, fixedCredentials({ aur: { db: 'a-password-of-the-test' } }), store, () => clock.now);
+  const got: (string | null)[] = [];
+  const c = new Collector({
+    guard: new Guard({ transport: t, log: store, now: () => clock.now }), box: new BoxReader(new Runner(), store, () => clock.now), db, sites: ['aur'], now: () => clock.now,
+    tasks: () => [http('h', 'health', '/health', { whenDown: true }), { kind: 'db', id: 'db:configVersions', tier: 'slow', name: 'configVersions', param: () => '0', done: (r, f) => { got.push(r ? 'rows' : f); } }],
+  });
+  const step = async (ms: number): Promise<void> => { clock.now += ms; c.tick(); await flush(); };
+  await step(0);
+  c.setStack('aur', true);
+  for (let i = 0; i < 4 * 60 * 30; i++) await step(250); // half an hour of a refused plan
+  assert.ok(asked >= 2 && asked <= 4, `the plan was asked for ${asked} times in half an hour`);
+  assert.ok(got.every((x) => x === 'refused: plan-reads-a-whole-table'));
+  assert.notEqual(c.tasks('aur').find((x) => x.id === 'db:configVersions')?.state, 'stopped');
+  assert.ok(PLAN_HOLD_MS >= 300_000);
+  // The table changed (an index, fewer rows): the read comes back by itself.
+  plan = 'good';
+  for (let i = 0; i < 4 * 60 * 11; i++) await step(250);
+  assert.equal(got.at(-1), 'rows');
+  c.stop();
 });

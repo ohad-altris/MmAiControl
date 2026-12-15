@@ -18,26 +18,26 @@ import { SEAT_GROUPS, isSeatGroup, type SeatGroup, type Service } from '../sites
 
 // ------------------------------------------------------------------ small helpers
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !Array.isArray(v);
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const int = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) ? v : null);
-const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+export type Obj = Record<string, unknown>;
+export const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !Array.isArray(v);
+export const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+export const int = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) ? v : null);
+export const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
 /** A short printable string, or null. Control characters never reach the model. */
-const str = (v: unknown, max = 64): string | null => (typeof v === 'string' && v.length > 0 ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, max) : null);
+export const str = (v: unknown, max = 64): string | null => (typeof v === 'string' && v.length > 0 ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, max) : null);
 /** Free text from a box: every run of two or more digits (with its decimals) becomes '#', so no price or id rides in a sentence. */
-const words = (v: unknown, max: number): string | null => { const s = str(v, max * 2); return s === null ? null : s.replace(/\d[\d.,]*\d/g, '#').slice(0, max); };
-const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
-const time = (v: unknown): number | null => { if (typeof v !== 'string') return null; const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
+export const words = (v: unknown, max: number): string | null => { const s = str(v, max * 2); return s === null ? null : s.replace(/\d[\d.,]*\d/g, '#').slice(0, max); };
+export const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
+export const time = (v: unknown): number | null => { if (typeof v !== 'string') return null; const t = Date.parse(v); return Number.isFinite(t) ? t : null; };
 /** How many times something happened: some builds send a number, some a flag. */
 const count = (v: unknown): number | null => (typeof v === 'boolean' ? (v ? 1 : 0) : int(v));
-const seat = (v: unknown): SeatGroup | null => { const s = typeof v === 'string' ? v.toUpperCase() : ''; return isSeatGroup(s) ? s : null; };
+export const seat = (v: unknown): SeatGroup | null => { const s = typeof v === 'string' ? v.toUpperCase() : ''; return isSeatGroup(s) ? s : null; };
 
 export class Unreadable extends Error {
   constructor(what: string) { super(`unreadable answer: ${what}`); this.name = 'Unreadable'; }
 }
-const need = (v: unknown, what: string): Obj => { if (!isObj(v)) throw new Unreadable(what); return v; };
-const needList = (v: unknown, what: string): unknown[] => { if (!Array.isArray(v)) throw new Unreadable(what); return v; };
+export const need = (v: unknown, what: string): Obj => { if (!isObj(v)) throw new Unreadable(what); return v; };
+export const needList = (v: unknown, what: string): unknown[] => { if (!Array.isArray(v)) throw new Unreadable(what); return v; };
 
 // ------------------------------------------------------------------ Prometheus text
 

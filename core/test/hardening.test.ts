@@ -11,12 +11,13 @@ import { BOX_TEMPLATES, BoxRefusal, SshBoxRunner, boxSshArgs } from '../src/guar
 import { Guard, GuardRefusal, decide, type DecideState, type GetRequest } from '../src/guard/guard.js';
 import { ALLOW } from '../src/guard/routes.js';
 import { TransportError, type RawResponse, type Transport } from '../src/guard/transport.js';
-import { LinkManager, sshArgs, type LinkChild } from '../src/link/manager.js';
+import { LinkManager, forwardsFor, sshArgs, type LinkChild } from '../src/link/manager.js';
 import { FORBIDDEN_REMOTE_PORTS, SITES, type Site } from '../src/sites.js';
 
 const st = (over: Partial<DecideState> = {}): DecideState => ({ paused: false, hasToken: () => false, lastSent: new Map(), now: 1_000_000, ...over });
 
 class Spy implements Transport {
+  login(): Promise<never> { return Promise.reject(new Error('no login in this test')); }
   readonly urls: string[] = [];
   constructor(private readonly answer: Partial<RawResponse> = {}) {}
   async get(url: string): Promise<RawResponse> {
@@ -155,10 +156,11 @@ test('links: a listener that is not ours is never reported as the link', async (
   // Another program takes the lane after the first check; our ssh then exits on the bind failure.
   const c = child();
   let calls = 0;
+  const lanes = forwardsFor('ny51').length; // the first check asks every lane once
   const lm = new LinkManager({
     spawn: () => c,
-    probe: async () => { calls++; return calls > 8; },
-    sleep: async () => { if (calls > 8) c.exit(255); },
+    probe: async () => { calls++; return calls > lanes; },
+    sleep: async () => { if (calls > lanes) c.exit(255); },
   });
   const st1 = await lm.up('ny51');
   assert.equal(st1.state, 'failed');
@@ -172,7 +174,7 @@ test('links: a start that throws leaves nothing running and no stuck state', asy
   assert.equal(st1.state, 'failed');
   const c = child();
   let n = 0;
-  const lm2 = new LinkManager({ spawn: () => c, probe: async () => { if (++n > 8) throw new Error('probe broke'); return false; }, sleep: tick });
+  const lm2 = new LinkManager({ spawn: () => c, probe: async () => { if (++n > forwardsFor('aur').length) throw new Error('probe broke'); return false; }, sleep: tick });
   const st2 = await lm2.up('aur');
   assert.equal(st2.state, 'failed');
   assert.equal(c.killed, true);

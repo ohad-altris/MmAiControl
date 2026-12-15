@@ -33,6 +33,9 @@ export const SERVICES = {
   // Conduit's admin port: health and metrics only. Conduit's socket (9090) has no lane.
   conduitAdmin: { remotePort: 9091, offset: 91, label: 'Conduit admin' },
   engineMetrics: { remotePort: 9094, offset: 94, label: 'Engine metrics' },
+  // The box's database, for the named history reads only (guard/dbread.ts). It is not an HTTP lane:
+  // the transport refuses it, and only the database client of the Guard may connect to it.
+  postgres: { remotePort: 5432, offset: 95, label: 'Database' },
 } as const satisfies Record<string, ServiceDef>;
 
 export type Service = keyof typeof SERVICES;
@@ -75,6 +78,16 @@ export function lanePort(site: Site, service: Service): number {
 export function allLanePorts(): number[] {
   return SITES.flatMap((s) => SERVICE_NAMES.map((svc) => lanePort(s, svc)));
 }
+
+/** The lanes an HTTP read may use: every lane but the database's. */
+export function httpLanePorts(): number[] {
+  return SITES.flatMap((s) => SERVICE_NAMES.filter((svc) => svc !== 'postgres').map((svc) => lanePort(s, svc)));
+}
+
+/** The login this application has on Sentinel (program CTRLLOGIN in MarketMaking) and the database role it reads history as. */
+export const CONTROL_USER = 'control.center';
+export const DB_USER = 'ai_read';
+export const DB_NAME = 'trading_db';
 
 /**
  * Instruments licensed non-display (NYMEX crude), per site, by engine instrument id.

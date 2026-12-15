@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { api, type Estate, type PositionRow } from '../api';
 import { useNow, usePoll } from '../hooks';
+import { BooksView, HuntersView, RollsView, VolBotView } from './TradingMore';
 import { Money, NoSource, SITE_NAME, Spark, Tabs, V, Verdict, age, n0, price, time } from '../live';
 
-const VIEWS = [['positions', 'Positions'], ['pnl', 'P&L'], ['fills', 'Fills']] as const;
+const VIEWS = [['positions', 'Positions'], ['pnl', 'P&L'], ['fills', 'Fills'], ['books', 'Books'], ['hunters', 'Hunters'], ['rolls', 'Rolls'], ['volbot', 'VolBot']] as const;
 type View = (typeof VIEWS)[number][0];
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const BOOK_LABEL: Record<string, string> = { physical: 'Whole desk', MM: 'MM', SP_SECTORS: 'SP Sectors', CREDIT_FUTURES: 'Credit Futures', ROLL: 'Roll', CRYPTO_CFE: 'Crypto CFE' };
@@ -27,7 +28,7 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
     <>
       <div className="row" style={{ marginBottom: 10 }}>
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/positions/${s}/physical`; }} />
-        <label className="row" style={{ gap: 6 }} title="Whole desk, or the instruments one seat owns in the site's catalogue. A seat's own book can differ: it needs a read per seat, which is not made yet.">Instruments of
+        <label className="row" style={{ gap: 6 }} title="Whole desk, or the instruments one seat owns in the site's catalogue. A seat's own book can differ: it is on the Books tab.">Instruments of
           <select value={book} onChange={(e) => { location.hash = `#/trading/positions/${site}/${e.target.value}`; }}>
             {(d?.books ?? ['physical', ...(book === 'physical' ? [] : [book])]).map((b) => <option key={b} value={b}>{BOOK_LABEL[b] ?? b}</option>)}
           </select></label>
@@ -128,7 +129,7 @@ function FillsView({ site, seat }: { site: string; seat: string }): JSX.Element 
         </table></div>
         {d?.more ? <div className="bd note">Showing the newest 300 that match. Narrow the filters to see older ones.</div> : null}
       </section>
-      <p className="note" style={{ marginTop: 10 }}>Fills are the desk's own executions, kept here for 90 days. Hunts with their profit need the database history and arrive in iteration 4.</p>
+      <p className="note" style={{ marginTop: 10 }}>Fills are the desk's own executions, kept here for 90 days. Executed hunts are on the Hunters tab.</p>
     </>
   );
 }
@@ -137,13 +138,15 @@ export function TradingPage({ estate, parts }: { estate: Estate | null; parts: s
   const view: View = VIEWS.some(([v]) => v === parts[0]) ? (parts[0] as View) : 'positions';
   const site = parts[1] ?? (view === 'fills' ? 'all' : 'aur');
   const third = parts[2] ?? (view === 'fills' ? 'all' : 'physical');
+  const one = ['aur', 'ny51', 'ny5'].includes(site) ? site : 'aur';
   return (
     <>
       <h1>Trading</h1>
-      <p className="sub">Positions, P&amp;L and fills of the desk, as last read from each box. Books, hunters, rolls and VolBot arrive in iteration 4.</p>
+      <p className="sub">Positions, P&amp;L and fills of the desk, each seat's own book, hunters, rolls and VolBot, as last read from each box.</p>
       <NoSource source={estate?.source ?? 'live'} paused={estate?.paused ?? false} />
       <div style={{ marginBottom: 12 }}><Tabs label="View" value={view} options={VIEWS} onChange={(v) => { location.hash = `#/trading/${v}`; }} /></div>
-      {view === 'positions' ? <PositionsView site={['aur', 'ny51', 'ny5'].includes(site) ? site : 'aur'} book={third} /> : view === 'pnl' ? <PnlView /> : <FillsView site={site} seat={third} />}
+      {view === 'positions' ? <PositionsView site={one} book={third} /> : view === 'pnl' ? <PnlView /> : view === 'fills' ? <FillsView site={site} seat={third} />
+        : view === 'books' ? <BooksView site={one} /> : view === 'hunters' ? <HuntersView site={one} /> : view === 'rolls' ? <RollsView site={one} /> : <VolBotView site={one} />}
     </>
   );
 }

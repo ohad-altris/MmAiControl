@@ -4,12 +4,19 @@
  * `decide` is a pure function that turns a request into "send this URL" or "refused, because".
  * `Guard.get` is the only way the rest of the application reads a box over HTTP. There is no method
  * for POST, PUT, PATCH or DELETE (hard limit L1) and no way to pass a URL.
+ *
+ * The one call that is not a GET is the read-only login (`ensureLogin`): the fixed name, the password
+ * from the private file, to Sentinel's login route and nothing else. The token it gives is held in
+ * memory only, is kept only when Sentinel says its role is `readonly`, and is put on a request only
+ * when the route's rule says it needs it. A password Sentinel refused is never sent a second time.
  */
-import { NON_DISPLAY_IDS, isService, isSite, lanePort, type Service, type Site } from '../sites.js';
+import { createHash } from 'node:crypto';
+import { CONTROL_USER, NON_DISPLAY_IDS, isService, isSite, lanePort, type Service, type Site } from '../sites.js';
 import type { AccessLog } from './access-log.js';
+import { NO_CREDENTIALS, type Credentials } from './credentials.js';
 import { ScrubError, scrubBody } from './redact.js';
 import { ALLOW, NEVER, type AllowRule } from './routes.js';
-import { TransportError, type Transport } from './transport.js';
+import { LOGIN_PATH, REFRESH_PATH, TransportError, assertToken, type RawResponse, type Transport } from './transport.js';
 
 export interface GetRequest {
   readonly site: Site;
@@ -28,7 +35,7 @@ export type Decision =
 
 export interface DecideState {
   readonly paused: boolean;
-  readonly hasToken: (site: Site) => boolean;
+  readonly hasToken: (site: Site, service: Service) => boolean;
   /** Time of the last sent call per `site service path`, in ms. */
   readonly lastSent: ReadonlyMap<string, number>;
   readonly now: number;
@@ -82,6 +89,8 @@ export function decide(req: GetRequest, st: DecideState): Decision {
   if (st.paused) return refuse('paused', 'all collection is paused');
   if (typeof site !== 'string' || !isSite(site)) return refuse('bad-site', 'unknown site');
   if (typeof service !== 'string' || !isService(service)) return refuse('bad-service', 'unknown service');
+  // The database lane is not HTTP: it is read by the named reads of dbread.ts and by nothing here.
+  if (service === 'postgres') return refuse('bad-service', 'the database is not read over HTTP');
   if (typeof path !== 'string' || path.length > MAX_PATH || !PATH_CHARS.test(path)) {
     return refuse('bad-path', 'path has characters outside letters, digits, . _ - /');
   }
@@ -131,7 +140,7 @@ export function decide(req: GetRequest, st: DecideState): Decision {
     const id = Number(params[rule.instrumentParam]);
     if (NON_DISPLAY_IDS[site].includes(id)) return refuse('non-display', 'instrument is licensed non-display');
   }
-  if (rule.needsToken && !st.hasToken(site)) return refuse('needs-login', 'route needs the read-only login, which is not set up');
+  if (rule.needsToken && !st.hasToken(site, service)) return refuse('needs-login', 'route needs the read-only login, and this site has no token now');
   if (rule.minIntervalMs) {
     const last = st.lastSent.get(`${site} ${service} ${path}`);
     if (last !== undefined && st.now - last < rule.minIntervalMs) return refuse('too-soon', `allowed once every ${rule.minIntervalMs} ms`);
@@ -147,7 +156,40 @@ export interface GuardOptions {
   readonly now?: () => number;
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
+  /** Where the login's password comes from. Absent: there is no login and every route that needs it is refused. */
+  readonly credentials?: Credentials;
 }
+
+export type LoginState = 'no password' | 'not tried' | 'logged in' | 'refused' | 'waiting' | 'failed';
+export interface LoginView {
+  readonly state: LoginState;
+  readonly detail: string;
+  /** When the token in use was given, and when it ends. */
+  readonly since: number | null;
+  readonly until: number | null;
+  /** False when this site's Meridian answered 401 to the token Sentinel gave. */
+  readonly meridian: boolean;
+}
+
+interface Login {
+  token: string | null; since: number | null; until: number; state: LoginState; detail: string;
+  /** How long before its end the token is renewed. */
+  lead: number;
+  nextAt: number; lastCallAt: number; failures: number; refusedFor: string | null; meridianRefused: boolean; busy: boolean;
+}
+
+/** A token is renewed this long before it ends, and is not used in its last minute. */
+export const REFRESH_AHEAD_MS = 2 * 3_600_000;
+const TOKEN_MARGIN_MS = 60_000;
+const MAX_TOKEN_MS = 24 * 3_600_000;
+/** A token with less life than this is not kept. */
+export const MIN_TOKEN_MS = 10 * 60_000;
+/** Never two login calls to one site closer than this, whatever happened. */
+export const LOGIN_GAP_MS = 30_000;
+/** Sentinel counts five failed logins a minute and then answers 429 for a minute. */
+const LIMITED_WAIT_MS = 90_000;
+const LOGIN_RETRY_MS = [30_000, 60_000, 120_000, 300_000, 600_000] as const;
+const fingerprint = (password: string): string => createHash('sha256').update(password).digest('hex');
 
 export class Guard {
   private paused = false;
@@ -157,11 +199,124 @@ export class Guard {
   private readonly maxBytes: number;
   /** Counters for the access summary. */
   readonly stats = { sent: 0, refused: 0, failed: 0 };
+  private readonly creds: Credentials;
+  private readonly logins = new Map<Site, Login>();
 
   constructor(private readonly opts: GuardOptions) {
     this.now = opts.now ?? Date.now;
     this.timeoutMs = opts.timeoutMs ?? 4000;
     this.maxBytes = opts.maxBytes ?? 8 * 1024 * 1024;
+    this.creds = opts.credentials ?? NO_CREDENTIALS;
+  }
+
+  // ---------------------------------------------------------------- the read-only login
+
+  private loginOf(site: Site): Login {
+    let l = this.logins.get(site);
+    if (!l) { l = { token: null, since: null, until: 0, lead: REFRESH_AHEAD_MS, state: 'not tried', detail: '', nextAt: 0, lastCallAt: -Infinity, failures: 0, refusedFor: null, meridianRefused: false, busy: false }; this.logins.set(site, l); }
+    return l;
+  }
+
+  private tokenFor(site: Site, service: Service): string | null {
+    const l = this.logins.get(site);
+    if (!l || l.token === null || this.now() >= l.until - TOKEN_MARGIN_MS) return null;
+    if (service === 'meridian' && l.meridianRefused) return null;
+    return l.token;
+  }
+
+  loginView(site: Site): LoginView {
+    const l = this.loginOf(site);
+    const live = l.token !== null && this.now() < l.until - TOKEN_MARGIN_MS;
+    return { state: l.state === 'logged in' && !live ? 'not tried' : l.state, detail: l.detail, since: live ? l.since : null, until: live ? l.until : null, meridian: !l.meridianRefused };
+  }
+
+  /** Forgets a site's token. The next `ensureLogin` logs in again if a password is set. */
+  dropToken(site: Site): void {
+    const l = this.loginOf(site);
+    l.token = null; l.since = null; l.until = 0; l.meridianRefused = false;
+    if (l.state === 'logged in') { l.state = 'not tried'; l.detail = ''; }
+  }
+
+  /**
+   * Makes sure the site has a token, when it can have one: logs in, or renews a token that ends soon.
+   * It is safe to call often: it does nothing while a token is good, while paused, while a call is out,
+   * inside the gap between two calls, and for a password that was already refused.
+   */
+  async ensureLogin(site: Site): Promise<LoginView> {
+    if (!isSite(site)) throw new GuardRefusal('bad-site', 'unknown site');
+    const l = this.loginOf(site);
+    const t = this.now();
+    if (this.paused || l.busy) return this.loginView(site);
+    const password = this.creds.password(site, 'login');
+    if (password === null) {
+      // The password was taken away (or never set): the token goes with it.
+      this.dropToken(site);
+      l.state = 'no password'; l.detail = this.creds.problem() ?? 'no password is set for this site'; l.refusedFor = null; l.failures = 0;
+      return this.loginView(site);
+    }
+    if (l.state === 'no password') { l.state = 'not tried'; l.detail = ''; }
+    const live = l.token !== null && t < l.until - TOKEN_MARGIN_MS;
+    if (live && t < l.until - l.lead) return this.loginView(site);
+    if (l.refusedFor !== null && l.refusedFor === fingerprint(password)) return this.loginView(site);
+    if (t < l.nextAt || t - l.lastCallAt < LOGIN_GAP_MS) return this.loginView(site);
+
+    l.busy = true; l.lastCallAt = t;
+    const renew = live && l.token !== null;
+    const path = renew ? REFRESH_PATH : LOGIN_PATH;
+    const base = { ts: new Date(t).toISOString(), site, service: 'sentinel', path };
+    const retry = (detail: string): void => {
+      l.failures += 1; l.detail = detail;
+      if (!live) { l.state = 'failed'; }
+      l.nextAt = this.now() + (LOGIN_RETRY_MS[Math.min(l.failures - 1, LOGIN_RETRY_MS.length - 1)] as number);
+    };
+    try {
+      let raw: RawResponse;
+      try {
+        raw = await this.opts.transport.login(`http://127.0.0.1:${lanePort(site, 'sentinel')}${path}`, renew ? { bearer: l.token as string } : { username: CONTROL_USER, password }, { timeoutMs: this.timeoutMs, maxBytes: 64 * 1024 });
+      } catch (e) {
+        this.stats.failed++;
+        this.opts.log.write({ ...base, decision: 'sent', error: e instanceof TransportError ? e.kind : 'error' });
+        retry('Sentinel did not answer the login');
+        return this.loginView(site);
+      }
+      this.stats.sent++;
+      // The answer holds the token: only its status and size are ever written anywhere.
+      this.opts.log.write({ ...base, decision: 'sent', status: raw.status, ms: raw.ms, bytes: raw.body.length, dropped: 0 });
+      // A pause that came while the call was out: no token of its answer is kept. A refusal is remembered all the
+      // same, or the refused password would go out again after the pause.
+      const paused = this.paused;
+      if (raw.status === 401) {
+        if (renew) { this.dropToken(site); l.state = 'failed'; l.detail = 'the token could not be renewed'; l.nextAt = this.now() + LOGIN_GAP_MS; }
+        else { this.dropToken(site); l.state = 'refused'; l.detail = 'Sentinel refused the name or the password; it is not tried again until the password is changed'; l.refusedFor = fingerprint(password); }
+        return this.loginView(site);
+      }
+      if (raw.status === 429) { if (!live) l.state = 'waiting'; l.detail = 'Sentinel is limiting logins from this address'; l.nextAt = this.now() + LIMITED_WAIT_MS; return this.loginView(site); }
+      if (paused) return this.loginView(site);
+      if (raw.status < 200 || raw.status >= 300) { retry(`the login was answered with status ${raw.status}`); return this.loginView(site); }
+      let j: unknown;
+      try { j = JSON.parse(raw.body); } catch { j = null; }
+      const o = (j !== null && typeof j === 'object' ? j : {}) as Record<string, unknown>;
+      const token = o['token']; const exp = o['expires_at'];
+      let ok = typeof token === 'string';
+      if (ok) { try { assertToken(token as string); } catch { ok = false; } }
+      if (!ok) { retry('the login answer held no usable token'); return this.loginView(site); }
+      if (o['role'] !== 'readonly') {
+        // A token that may do more than read is not something this application holds, even for a moment longer.
+        this.dropToken(site);
+        l.state = 'refused'; l.detail = 'the login is not of the read-only role; its token was not kept'; l.refusedFor = fingerprint(password);
+        return this.loginView(site);
+      }
+      const now = this.now();
+      const until = typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : now + MAX_TOKEN_MS / 2;
+      // A token that has ended, or ends in minutes, is not a login: keeping it would mean a new call every 30 seconds
+      // for ever (this PC's clock ahead of the box's, or a lifetime nobody expects). It is a failure, tried again slowly.
+      if (until - now < MIN_TOKEN_MS) { this.dropToken(site); retry('the token Sentinel gave has already ended, or nearly: is this PC\'s clock right?'); l.state = 'failed'; return this.loginView(site); }
+      l.token = token as string; l.since = now; l.until = Math.min(until, now + MAX_TOKEN_MS);
+      // Renewed two hours before its end, or at half its life when it is shorter than four hours.
+      l.lead = Math.min(REFRESH_AHEAD_MS, Math.floor((l.until - now) / 2));
+      l.state = 'logged in'; l.detail = renew ? 'token renewed' : 'logged in'; l.failures = 0; l.nextAt = 0; l.refusedFor = null; l.meridianRefused = false;
+      return this.loginView(site);
+    } finally { l.busy = false; }
   }
 
   /** "Pause all collection": every request is refused until resume(). */
@@ -170,8 +325,7 @@ export class Guard {
   get isPaused(): boolean { return this.paused; }
 
   check(req: GetRequest): Decision {
-    // No read-only login exists yet (it arrives with CTRLLOGIN), so no site has a token.
-    return decide(req, { paused: this.paused, hasToken: () => false, lastSent: this.lastSent, now: this.now() });
+    return decide(req, { paused: this.paused, hasToken: (site, service) => this.tokenFor(site, service) !== null, lastSent: this.lastSent, now: this.now() });
   }
 
   async get(req: GetRequest): Promise<GuardResponse> {
@@ -184,11 +338,26 @@ export class Guard {
     }
     // From here on only the checked copies in the decision are used, never the caller's object.
     const base = { ts, site: d.site, service: d.service, path: d.path };
+    // The token goes only on a route whose rule says it needs it; an open route is asked without one.
+    const bearer = d.rule.needsToken ? this.tokenFor(d.site, d.service) : null;
+    if (d.rule.needsToken && bearer === null) {
+      // The token ended between the decision and here: the request is not sent without one (hard limit L4).
+      this.stats.refused++;
+      this.opts.log.write({ ...base, decision: 'refused', code: 'needs-login' });
+      throw new GuardRefusal('needs-login', 'the token ended before the request was sent');
+    }
     this.lastSent.set(`${d.site} ${d.service} ${d.path}`, this.now());
     this.stats.sent++;
     try {
-      const raw = await this.opts.transport.get(d.url, { timeoutMs: this.timeoutMs, maxBytes: this.maxBytes });
+      const raw = await this.opts.transport.get(d.url, { timeoutMs: this.timeoutMs, maxBytes: this.maxBytes, ...(bearer !== null ? { bearer } : {}) });
       const okStatus = raw.status >= 200 && raw.status < 300;
+      if (raw.status === 401 && d.rule.needsToken) {
+        // Sentinel no longer takes the token: it is dropped, and the next login decides. A Meridian that does
+        // not take it (another signing key) is not asked with it again; Sentinel's routes go on.
+        const l = this.loginOf(d.site);
+        if (d.service === 'meridian') l.meridianRefused = true;
+        else if (l.token === bearer) { this.dropToken(d.site); l.state = 'failed'; l.detail = 'Sentinel no longer accepts the token'; l.nextAt = this.now() + LOGIN_GAP_MS; }
+      }
       // An error answer's body is never kept: only its status matters, and it is not a known shape.
       const body = okStatus
         ? scrubBody(raw.body, d.rule.body === 'json' ? 'json' : 'text', new Set(NON_DISPLAY_IDS[d.site]))

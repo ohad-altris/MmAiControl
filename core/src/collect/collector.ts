@@ -1,8 +1,9 @@
 /**
  * The collector: reads the estate again and again, at fixed rates, and nothing else.
  *
- * It owns no way to reach a box. Every HTTP read is Guard.get and every box read is BoxReader.read,
- * so what it can ask for is exactly what the Guard allows. What it adds is a schedule:
+ * It owns no way to reach a box. Every HTTP read is Guard.get, every box read is BoxReader.read and
+ * every database read is DbReader.read, so what it can ask for is exactly what the Guard allows. What
+ * it adds is a schedule:
  *
  *  - Each task has a tier and each tier a rate. One task never runs twice at once, and a site never
  *    has more than a few requests in flight.
@@ -15,6 +16,8 @@
  *  - Paused means paused: nothing is sent, and the caller closes the links.
  */
 import { BoxRefusal, type BoxReader, type BoxResult, type BoxTemplate } from '../guard/boxread.js';
+import { DbRefusal, type DbQueryName, type DbReader, type DbRows } from '../guard/dbread.js';
+import { PgError } from '../guard/pgwire.js';
 import { GuardRefusal, type Guard, type GuardResponse } from '../guard/guard.js';
 import { TransportError } from '../guard/transport.js';
 import type { Service, Site } from '../sites.js';
@@ -65,6 +68,8 @@ export function mergeRates(current: Rates, input: unknown): Rates {
 }
 
 export const SLOW_ANSWER_MS = 1000;
+/** How long a database read waits after its plan was refused. */
+export const PLAN_HOLD_MS = 600_000;
 export const STRIKES = 3;
 export const MAX_INTERVAL_MS = 60_000;
 export const GOOD_TO_RECOVER = 20;
@@ -100,9 +105,17 @@ export interface BoxTask extends TaskBase {
   readonly template: BoxTemplate;
   readonly done: (r: BoxResult | null, failure: string | null) => void;
 }
-export type Task = HttpTask | BoxTask;
+export interface DbTask extends TaskBase {
+  readonly kind: 'db';
+  readonly name: DbQueryName;
+  /** The one parameter of the named read: a cursor. */
+  readonly param: () => string;
+  readonly done: (r: DbRows | null, failure: string | null) => void;
+}
+export type Task = HttpTask | BoxTask | DbTask;
 
-export type TaskState = 'waiting' | 'ok' | 'slow' | 'failing' | 'backed off' | 'stopped';
+/** `not asked`: the read is in the plan but its condition does not hold now (no login at the site, a seat the site does not carry). */
+export type TaskState = 'waiting' | 'not asked' | 'ok' | 'slow' | 'failing' | 'backed off' | 'stopped';
 export interface TaskView {
   readonly id: string; readonly tier: Tier; readonly what: string; readonly state: TaskState; readonly intervalMs: number; readonly baseMs: number;
   readonly lastAt: number | null; readonly lastMs: number | null; readonly lastResult: string | null; readonly runs: number; readonly failures: number;
@@ -156,6 +169,8 @@ interface SiteSlot {
 export interface CollectorOptions {
   readonly guard: Guard;
   readonly box: BoxReader;
+  /** The named database reads. Absent: a plan with a database task is a mistake and the task stops. */
+  readonly db?: DbReader;
   /** Opens a site's link; resolves with whether it is up and why not. Absent when no link is needed (replay). */
   readonly openLink?: (site: Site) => Promise<{ readonly up: boolean; readonly detail: string }>;
   /** Whether a site's link is still ours. Absent when no link is needed. */
@@ -250,9 +265,11 @@ export class Collector {
     if (!s) return [];
     return s.slots.map((sl) => {
       const base = this.rates[sl.task.tier];
-      const state: TaskState = sl.stopped ? 'stopped' : sl.lastAt === null ? 'waiting' : sl.interval > base ? 'backed off' : sl.lastBad ? (sl.lastResult === 'slow' ? 'slow' : 'failing') : 'ok';
+      let off = false;
+      try { off = sl.task.enabled !== undefined && !sl.task.enabled(); } catch { off = true; }
+      const state: TaskState = sl.stopped ? 'stopped' : off ? 'not asked' : sl.lastAt === null ? 'waiting' : sl.interval > base ? 'backed off' : sl.lastBad ? (sl.lastResult === 'slow' ? 'slow' : 'failing') : 'ok';
       return {
-        id: sl.task.id, tier: sl.task.tier, what: sl.task.kind === 'get' ? `${sl.task.service} ${sl.task.path}` : `box ${sl.task.template}`, state,
+        id: sl.task.id, tier: sl.task.tier, what: sl.task.kind === 'get' ? `${sl.task.service} ${sl.task.path}` : sl.task.kind === 'db' ? `database ${sl.task.name}` : `box ${sl.task.template}`, state,
         intervalMs: sl.interval, baseMs: base, lastAt: sl.lastAt, lastMs: sl.lastMs, lastResult: sl.stopped ?? sl.lastResult, runs: sl.runs, failures: sl.failures,
       };
     });
@@ -281,7 +298,9 @@ export class Collector {
         if (sl.running || sl.stopped || t < sl.nextAt) continue;
         // Health and the box reads have their own allowance, so a service that hangs cannot hold them back.
         if (sl.task.whenDown ? s.inFlightKeep >= MAX_IN_FLIGHT_PER_SITE * 2 : s.inFlight >= MAX_IN_FLIGHT_PER_SITE) continue;
-        if (sl.task.enabled && !sl.task.enabled()) { sl.nextAt = t + sl.interval; continue; }
+        // A read whose condition does not hold is looked at again at every tick, which costs nothing, so that it goes
+        // as soon as the condition holds (a login that was just accepted) and not a whole interval later.
+        if (sl.task.enabled) { let on = false; try { on = sl.task.enabled(); } catch { on = false; } if (!on) continue; }
         // Health comes first: until a site is known to have a service answering, nothing else is asked of it.
         if (s.stackUp !== true && !sl.task.whenDown) continue;
         this.run(s, sl);
@@ -351,15 +370,22 @@ export class Collector {
       sl.nextAt = Math.max(this.now(), from + every);
     };
     const failed = (e: unknown): void => {
-      if (e instanceof GuardRefusal || e instanceof BoxRefusal) {
+      if (e instanceof GuardRefusal || e instanceof BoxRefusal || e instanceof DbRefusal) {
         const code = e instanceof GuardRefusal ? e.code : e.reason;
-        // Paused or too soon is a matter of timing. Anything else will be refused every time.
-        const again = code === 'paused' || code === 'too-soon';
+        // Paused, too soon or a login that just ended is a matter of timing. Anything else will be refused every time.
+        const again = code === 'paused' || code === 'too-soon' || code === 'needs-login' || code === 'closed';
+        // A plan the database would not run cheaply can change with the table: it is a failure, asked again rarely.
+        if (code.startsWith('plan-')) {
+          try { (sl.task.done as (r: null, f: string) => void)(null, `refused: ${code}`); } catch { /* a reader must not stop the schedule */ }
+          finish(null, `refused: ${code}`, true, null);
+          sl.nextAt = Math.max(sl.nextAt, this.now() + PLAN_HOLD_MS);
+          return;
+        }
         try { (sl.task.done as (r: null, f: string) => void)(null, `refused: ${code}`); } catch { /* a reader must not stop the schedule */ }
         finish(null, `refused: ${code}`, false, again ? null : `refused by the Guard: ${code}`);
         return;
       }
-      const kind = e instanceof TransportError ? e.kind : 'error';
+      const kind = e instanceof TransportError || e instanceof PgError ? e.kind : 'error';
       try { (sl.task.done as (r: null, f: string) => void)(null, kind); } catch { /* as above */ }
       finish(null, kind, true, null);
     };
@@ -371,6 +397,14 @@ export class Collector {
           let result = r.ok ? (r.ms > SLOW_ANSWER_MS ? 'slow' : 'ok') : `status ${r.status}`;
           try { task.done(r, r.ok ? null : `status ${r.status}`); } catch { result = 'unreadable answer'; }
           finish(r.ms, result, result !== 'ok' && !(task.statusIsAnswer && !r.ok && result !== 'unreadable answer'), null);
+        }, failed);
+      } else if (sl.task.kind === 'db') {
+        const task = sl.task;
+        if (!this.o.db) { finish(null, 'no database reader', false, 'there is no database reader'); return; }
+        this.o.db.read(s.site, task.name, task.param()).then((r) => {
+          let result = r.ms > SLOW_ANSWER_MS * 3 ? 'slow' : 'ok';
+          try { task.done(r, null); } catch { result = 'unreadable answer'; }
+          finish(r.ms, result, result !== 'ok', null);
         }, failed);
       } else {
         const task = sl.task;

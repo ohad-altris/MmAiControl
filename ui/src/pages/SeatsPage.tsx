@@ -15,7 +15,14 @@ function Seat({ s, now }: { s: SeatView; now: number }): JSX.Element {
         <dt title="P&amp;L of the instruments this seat owns in the site's catalogue. It is not the seat's own book, which needs a read per seat.">P&amp;L (owned instruments)</dt><dd><V stamp={s.positionsStamp} now={now}><Money v={s.pnl?.total} />{s.pnl ? <span className="note"> · realised <Money v={s.pnl.realised} /> · open <Money v={s.pnl.unrealised} /></span> : null}</V></dd>
         <dt>Positions</dt><dd><a href={`#/trading/positions/${s.site}/${s.group}`}>{s.openPositions} open</a></dd>
         <dt>Fills</dt><dd><a href={`#/trading/fills/${s.site}/${s.group}`}>{s.fills} in the last day</a>{s.lastFillAt ? <span className="note"> · last {age(s.lastFillAt, now)}</span> : null}</dd>
-      </dl></div>
+        <dt title="The seat's own book, as Meridian keeps it">Own book</dt><dd>{s.book === null ? <span className="pill off" title={s.bookError ?? ''}>not read</span> : <V stamp={s.bookStamp} now={now}><a href={`#/trading/books/${s.site}`}><Money v={s.book.total} /></a><span className="note"> · {s.book.open} open</span></V>}</dd>
+        <dt>TRADER</dt><dd>{s.trader === null ? <span className="pill off">not read</span> : <V stamp={s.traderStamp} now={now}><OnOff on={s.trader.seat} />{s.trader.site === false ? <span className="pill bad">✕ site TRADER off</span> : null}{s.trader.by ? <span className="note"> · {s.trader.by}</span> : null}</V>}</dd>
+        <dt>Blackout</dt><dd>{s.blackout === null ? <span className="pill off">not read</span> : <V stamp={s.blackoutStamp} now={now}><OnOff on={s.blackout.enabled} yes="switch on" no="switch off" />{s.blackout.locked ? <span className="pill warn">‖ window on</span> : null}</V>}</dd>
+        <dt title="Whether the seat's Guardian watchdog reports the seat as present">Guardian</dt><dd>{s.guardian === null ? <span className="pill off">not read</span> : <V stamp={s.guardianStamp} now={now}>{s.guardian.present === null ? <span className="pill off">no watchdog session</span> : <OnOff on={s.guardian.present} yes="sees the seat" no="does NOT see the seat" />}{s.guardian.sessions.some((g) => g.state === 'killed') ? <span className="pill bad">✕ fired</span> : null}{s.guardian.sessions.some((g) => g.quoteStopFired) ? <span className="pill bad">✕ quote-stop sent</span> : null}</V>}</dd>
+        {s.hedgeAuto !== null ? <><dt>Hedge-auto</dt><dd><OnOff on={s.hedgeAuto} /></dd></> : null}
+      </dl>
+      {s.reasons.length > 0 ? <div className="why" data-why={`${s.site}:${s.group}`}><b>Not quoting.</b> What was read that explains it:<ul>{s.reasons.map((x) => <li key={x}>{x}</li>)}</ul></div> : null}
+      </div>
     </section>
   );
 }
@@ -41,7 +48,8 @@ export function SeatsPage({ estate }: { estate: Estate | null }): JSX.Element {
       {d && d.seats.length === 0 ? <p className="note">No seat is in what has been read so far.</p> : null}
       <div className="grid3">{d?.seats.map((s) => <Seat key={`${s.site}:${s.group}`} s={s} now={now} />)}</div>
       <p className="note" style={{ marginTop: 14 }}>
-        "Windows" counts the trading windows a seat has logged in to the box. It is not the Guardian's presence check, and TRADER state, blackout and hunters are not here either: those need the read-only login, which arrives in iteration 4.
+        "Windows" counts the trading windows a seat has logged in to the box. TRADER, blackout and the Guardian's presence check are read with the read-only login; where a site has none they say "not read".
+        A reason given for a seat that is not quoting is a fact that was read, never a guess: when nothing that was read explains it, no reason is shown.
         A seat is matched to an instrument by the seat label on its positions and fills, so an instrument a seat has never traded is not counted under "Quoting".
       </p>
     </>

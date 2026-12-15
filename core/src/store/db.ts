@@ -32,6 +32,8 @@ export const RETENTION = {
   metricRawMs: DAY,
   metricMinuteMs: 90 * DAY,
   fillMs: 90 * DAY,
+  /** Timeline events: operator messages, executed hunts, configuration versions. */
+  eventMs: 90 * DAY,
 } as const;
 
 export const DEFAULT_CAP_BYTES = 1024 * 1024 * 1024;
@@ -63,6 +65,15 @@ export interface FillFilter {
   readonly beforeTs?: number; readonly beforeId?: string;
   readonly limit?: number;
 }
+export interface EventIn { readonly kind: string; readonly id: string; readonly ts: number; readonly type: string; readonly seat?: string | null; readonly severity?: string | null }
+export interface EventRow { readonly site: string; readonly event: unknown }
+export interface EventFilter {
+  readonly site?: string; readonly kind?: string; readonly seat?: string; readonly severity?: string;
+  readonly sinceTs?: number; readonly beforeTs?: number; readonly beforeId?: string; readonly limit?: number;
+  /** With `beforeTs` and `beforeId`: the site and the kind of the last event of the page before. Two sites can hold an
+   *  event with the same time and the same id, so the place in the list is all four. */
+  readonly beforeSite?: string; readonly beforeKind?: string;
+}
 export interface StoreStats { readonly bytes: number; readonly capBytes: number; readonly rows: Readonly<Record<string, number>>; readonly oldestMs: number | null; readonly faults: number; readonly lastFault: string | null }
 
 const SCHEMA = `
@@ -87,10 +98,12 @@ CREATE INDEX IF NOT EXISTS metric_minute_ts ON metric_minute (ts);
 CREATE TABLE IF NOT EXISTS fill_cache (site TEXT NOT NULL, fill_id TEXT NOT NULL, ts INTEGER NOT NULL, seat TEXT, strategy TEXT, json TEXT NOT NULL, PRIMARY KEY (site, fill_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS fill_ts ON fill_cache (ts, fill_id);
 CREATE INDEX IF NOT EXISTS fill_site_seat ON fill_cache (site, seat, ts);
+CREATE TABLE IF NOT EXISTS event (site TEXT NOT NULL, kind TEXT NOT NULL, event_id TEXT NOT NULL, ts INTEGER NOT NULL, seat TEXT, type TEXT NOT NULL, severity TEXT, json TEXT NOT NULL, PRIMARY KEY (site, kind, event_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS event_ts ON event (ts, event_id);
 CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 `;
 
-const TABLES = ['access_log', 'access_minute', 'link_sample', 'metric_sample', 'metric_minute', 'fill_cache', 'setting'] as const;
+const TABLES = ['access_log', 'access_minute', 'link_sample', 'metric_sample', 'metric_minute', 'fill_cache', 'event', 'setting'] as const;
 const clampInt = (v: unknown, lo: number, hi: number, dflt: number): number => (typeof v === 'number' && Number.isInteger(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
 const short = (v: unknown, n: number): string => (typeof v === 'string' ? v : v === null || v === undefined ? '' : typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint' ? String(v) : JSON.stringify(v) ?? '').slice(0, n);
 const textOrNull = (v: unknown, n: number): string | null => (typeof v === 'string' && v.length > 0 ? v.slice(0, n) : null);
@@ -268,6 +281,48 @@ export class Store implements AccessLog {
     ).map((r) => String((r as { strategy: string }).strategy)));
   }
 
+  // ---------------------------------------------------------------- timeline events
+
+  /** Keeps events by site, kind and id. One already known is left as it is. Returns how many were new. */
+  keepEvents(site: string, events: readonly EventIn[]): number {
+    let fresh = 0;
+    if (events.length === 0) return 0;
+    this.safe('events', () => {
+      const ins = this.q('INSERT OR IGNORE INTO event (site, kind, event_id, ts, seat, type, severity, json) VALUES (?,?,?,?,?,?,?,?)');
+      this.db.exec('BEGIN');
+      try {
+        for (const e of events) fresh += Number(ins.run(short(site, 40), short(e.kind, 16), short(e.id, 80), e.ts, textOrNull(e.seat, 40), short(e.type, 64), textOrNull(e.severity, 16), JSON.stringify(e)).changes);
+        this.db.exec('COMMIT');
+      } catch (e) { try { this.db.exec('ROLLBACK'); } catch { /* nothing open */ } throw e; }
+    });
+    return fresh;
+  }
+
+  /** Newest first, filtered in the database. */
+  events(f: EventFilter = {}): EventRow[] {
+    return this.read([], () => {
+      const where: string[] = []; const args: (string | number)[] = [];
+      if (f.site !== undefined) { where.push('site = ?'); args.push(short(f.site, 40)); }
+      if (f.kind !== undefined) { where.push('kind = ?'); args.push(short(f.kind, 16)); }
+      if (f.seat !== undefined) { where.push('seat = ?'); args.push(short(f.seat, 40)); }
+      if (f.severity !== undefined) { where.push('severity = ?'); args.push(short(f.severity, 16)); }
+      if (f.sinceTs !== undefined) { where.push('ts >= ?'); args.push(f.sinceTs); }
+      if (f.beforeTs !== undefined && f.beforeId !== undefined) { where.push('(ts < ? OR (ts = ? AND (site, kind, event_id) < (?, ?, ?)))'); args.push(f.beforeTs, f.beforeTs, short(f.beforeSite ?? '\uffff', 40), short(f.beforeKind ?? '\uffff', 16), short(f.beforeId, 80)); }
+      else if (f.beforeTs !== undefined) { where.push('ts < ?'); args.push(f.beforeTs); }
+      args.push(clampInt(f.limit, 1, 1001, 200));
+      const rows = this.q(`SELECT site, json FROM event ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ts DESC, site DESC, kind DESC, event_id DESC LIMIT ?`).all(...args) as unknown as { site: string; json: string }[];
+      return rows.map((r) => ({ site: r.site, event: JSON.parse(r.json) as unknown }));
+    });
+  }
+
+  /** How many events there are per ten minutes since a time, for the strip above the timeline. */
+  eventCounts(sinceMs: number, site?: string): { ts: number; n: number; bad: number }[] {
+    return this.read([], () => (site === undefined
+      ? this.q("SELECT (ts / 600000) * 600000 AS ts, count(*) AS n, sum(severity IN ('CRITICAL','ERROR','WARNING','WARN')) AS bad FROM event WHERE ts >= ? GROUP BY ts / 600000 ORDER BY 1").all(sinceMs)
+      : this.q("SELECT (ts / 600000) * 600000 AS ts, count(*) AS n, sum(severity IN ('CRITICAL','ERROR','WARNING','WARN')) AS bad FROM event WHERE ts >= ? AND site = ? GROUP BY ts / 600000 ORDER BY 1").all(sinceMs, short(site, 40))
+    ) as never);
+  }
+
   // ---------------------------------------------------------------- settings
 
   setting(key: string): string | null {
@@ -329,6 +384,7 @@ export class Store implements AccessLog {
       run('DELETE FROM access_minute WHERE minute < ?', slice('access_minute', 'minute', Math.floor((t - RETENTION.accessMinuteMs) / 60_000), 1440));
       run('DELETE FROM link_sample WHERE ts < ?', slice('link_sample', 'ts', t - RETENTION.linkMs, 7 * DAY));
       run('DELETE FROM fill_cache WHERE ts < ?', slice('fill_cache', 'ts', t - RETENTION.fillMs, 7 * DAY));
+      run('DELETE FROM event WHERE ts < ?', slice('event', 'ts', t - RETENTION.eventMs, 7 * DAY));
       // Over the cap: the oldest tenth of the bulk history (single requests that went well, samples,
       // per-minute counts). Fills and the record of refusals and failures go only when nothing else is left.
       for (let round = 0; round < 2 && this.bytes() > this.capBytes; round++) {
@@ -339,6 +395,7 @@ export class Store implements AccessLog {
         if (n < 100) {
           n += run('DELETE FROM access_log WHERE id IN (SELECT id FROM access_log ORDER BY id LIMIT (SELECT max(1, count(*) / 10) FROM access_log))');
           n += run('DELETE FROM fill_cache WHERE ts <= (SELECT ts FROM fill_cache ORDER BY ts LIMIT 1 OFFSET (SELECT count(*) / 10 FROM fill_cache))');
+          n += run('DELETE FROM event WHERE ts <= (SELECT ts FROM event ORDER BY ts LIMIT 1 OFFSET (SELECT count(*) / 10 FROM event))');
         }
         this.db.exec('PRAGMA incremental_vacuum;');
         if (n === 0) break;

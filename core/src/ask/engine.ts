@@ -23,9 +23,9 @@ import { NON_DISPLAY_IDS, SITES, type Site } from '../sites.js';
 import { cleanLine, cleaner, hasFigure, isKind, namesCrudeWide, noPaths, WITHHELD_NON_DISPLAY, type Kind, type Knowledge } from '../store/knowledge.js';
 
 /** The whole menu. A reading that is not one of these is not made. */
-export const TOOLS = ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'problems', 'collection', 'knowledge'] as const;
+export const TOOLS = ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'collection', 'knowledge'] as const;
 export type Tool = (typeof TOOLS)[number];
-const SITE_TOOLS: readonly Tool[] = ['site', 'positions', 'fills'];
+export const SITE_TOOLS: readonly Tool[] = ['site', 'positions', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference'];
 
 export interface Request { readonly tool: Tool; readonly site?: Site; readonly query?: string; readonly kind?: Kind }
 
@@ -41,7 +41,7 @@ export interface Card {
   readonly stale: boolean;
   readonly lines: readonly string[];
   /** Where a person can see the same thing. */
-  readonly page: 'estate' | 'sites' | 'seats' | 'trading' | 'access' | 'settings' | 'knowledge';
+  readonly page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge';
   readonly doc: { readonly id: number; readonly from: number; readonly path: string } | null;
   readonly cut: boolean;
 }
@@ -218,6 +218,28 @@ function siteLines(s: Record<string, unknown>): { lines: string[]; stamps: Stamp
   return { lines, stamps };
 }
 
+/** The states of the login in words that the cleaner of a card lets through: it withholds a line that looks like it holds a secret. */
+const LOGIN_SAYS: Readonly<Record<string, string>> = {
+  'no password': 'not set up for this site', 'not tried': 'not tried', 'logged in': 'logged in', 'waiting': 'waiting: Sentinel is limiting logins',
+  'refused': 'REFUSED by Sentinel; it is not tried again until a person sets it anew', 'failed': 'failed; it is tried again later',
+};
+const MAX_BOOK_ROWS = 15;
+const MAX_TIMELINE_ROWS = 80;
+/** The first line of a card that rests on the read-only login: without the login the card is empty, and says why. */
+function loginLine(v: Record<string, unknown>): string {
+  const l = obj(v['login']);
+  return l['state'] === 'logged in' ? `read with the read-only login at ${str(v['site'])}` : `the read-only login at ${str(v['site'])}: ${LOGIN_SAYS[str(l['state'])] ?? str(l['state'])}. What needs it below is NOT read`;
+}
+/** The time of one part of a card, noted for the card's own time; and what to say beside it when it is old or failed. */
+function part(p: Record<string, unknown>, stamps: Stamp[]): string {
+  const s = stamp(p['stamp']);
+  stamps.push(s);
+  return `${old(s)}${p['error'] ? ` (reading failed: ${str(p['error'])})` : ''}`;
+}
+
+/** Whether a part of a view was ever read: a count of its rows means nothing when it was not. */
+const seen = (p: Record<string, unknown>): boolean => stamp(p['stamp']).at !== null;
+
 function collectionLine(o: Record<string, unknown>): string {
   if (o['source'] === 'off') return 'collection: the Core was started without a source; nothing is being read';
   const how = o['source'] === 'replay' ? 'from a recorded file, not from the boxes' : 'live from the boxes';
@@ -280,7 +302,18 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
         const p = obj(s['pnl']);
         const q = obj(s['quoting']);
         stamps.push(stamp(s['windowsStamp']), stamp(s['gatewayStamp']), stamp(s['positionsStamp']));
+        // What the login adds dates the card too, where it was read: a card with an old own book is not a fresh card.
+        for (const [value, at] of [['trader', 'traderStamp'], ['blackout', 'blackoutStamp'], ['guardian', 'guardianStamp'], ['book', 'bookStamp']] as const) if (s[value] !== null && s[value] !== undefined) stamps.push(stamp(s[at]));
         lines.push(`seat ${str(s['group'])} at ${str(s['site'])}: ${num(s['windows'])} windows connected${old(stamp(s['windowsStamp']))}; gateway ${g['open'] === true ? 'open' : g['open'] === false ? 'CLOSED' : 'not read'}${g['siteDisabled'] === true ? ' (site disabled)' : ''}${old(stamp(s['gatewayStamp']))}; P&L ${num(p['total'])}; open positions ${num(s['openPositions'])}${oldIf(s['positionsStamp'])}; quoting ${num(q['both'])} two-sided, ${num(q['one'])} one-sided; fills ${num(s['fills'])}, the most recent at ${utc(s['lastFillAt'])}`);
+        // What the read-only login adds. Without it these are "not read", and nothing is said in their place.
+        const tr = s['trader'] === null || s['trader'] === undefined ? null : obj(s['trader']);
+        const bl = s['blackout'] === null || s['blackout'] === undefined ? null : obj(s['blackout']);
+        const gd = s['guardian'] === null || s['guardian'] === undefined ? null : obj(s['guardian']);
+        const bk = s['book'] === null || s['book'] === undefined ? null : obj(s['book']);
+        lines.push(`  TRADER ${tr === null ? 'not read' : `site ${tr['site'] === true ? 'on' : tr['site'] === false ? 'OFF' : 'not read'}, seat ${tr['seat'] === true ? 'on' : tr['seat'] === false ? 'OFF' : 'not read'}${tr['by'] ? ` (set by ${str(tr['by'])} at ${utc(tr['at'])})` : ''}`}${oldIf(tr === null ? null : s['traderStamp'])}; blackout switch ${bl === null ? 'not read' : `${bl['enabled'] === true ? 'on' : bl['enabled'] === false ? 'off' : 'not read'}${bl['locked'] === true ? ', a window is ON now' : bl['locked'] === false ? ', no window is on' : ', whether a window is on was not read'}`}${oldIf(bl === null ? null : s['blackoutStamp'])}; Guardian watchdog ${gd === null ? 'not read' : gd['present'] === true ? 'sees the seat' : gd['present'] === false ? 'does NOT see the seat' : 'has no session for the seat'}${oldIf(gd === null ? null : s['guardianStamp'])}; hedge-auto ${yes(s['hedgeAuto'])}`);
+        lines.push(`  the seat's own book: ${bk === null ? `not read${s['bookError'] ? ` (${str(s['bookError'])})` : ''}` : `total ${num(bk['total'])} (realised ${num(bk['realised'])}, unrealised ${num(bk['unrealised'])}), ${num(bk['open'])} open positions`}${oldIf(bk === null ? null : s['bookStamp'])}`);
+        const why = Array.isArray(s['reasons']) ? s['reasons'].filter((x): x is string => typeof x === 'string') : [];
+        if (why.length) lines.push(`  not quoting; what was read that explains it: ${why.join('; ')}`);
       }
       for (const s of arr(v['sites'])) {
         const dm = s['deadman'] === null ? null : obj(s['deadman']);
@@ -326,6 +359,141 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       const lines = [`fills at ${String(site)}, session ${str(info['sessionDate'])}: ${num(info['total'])} in all; the latest ${rows.length} follow, newest first${info['error'] ? `; reading failed: ${str(info['error'])}` : ''}`];
       for (const r of rows) lines.push(`  ${utc(r['ts'])} ${str(r['side'])} ${num(r['qty'])} ${str(r['symbol'])} at ${num(r['price'], 4)} on ${str(r['venue'])}; seat ${str(r['seat'])}; strategy ${str(r['strategy'])}`);
       return [{ title: `Fills at ${String(site)}`, stamp: stamp(info['stamp']), lines, page: 'trading' }];
+    }
+    case 'books': {
+      const v = live.books(site);
+      const lines: string[] = [loginLine(v)];
+      const stamps: Stamp[] = [];
+      for (const b of arr(v['seats'])) {
+        const p = obj(b['pnl']);
+        stamps.push(stamp(b['stamp']));
+        lines.push(`seat ${str(b['group'])}, its own book: ${b['pnl'] === null ? 'not read' : `total ${num(p['total'])} (realised ${num(p['realised'])}, unrealised ${num(p['unrealised'])})`}; ${num(b['open'])} open positions; ${num(b['staleMarks'])} with a stale mark${old(stamp(b['stamp']))}${b['error'] ? `; reading failed: ${str(b['error'])}` : ''}`);
+        const rows = arr(b['rows']);
+        for (const r of rows.slice(0, MAX_BOOK_ROWS)) {
+          const nets = [['futures', 'netFutures'], ['ETF', 'netEtf'], ['revcon', 'netRevcon'], ['revcon stock', 'netRevconStock']].filter(([, k]) => typeof r[k as string] === 'number' && r[k as string] !== 0).map(([n, k]) => `${n} ${num(r[k as string])}`);
+          lines.push(`  ${str(r['symbol'])}: net ${nets.join(', ') || 'flat'}; P&L total ${num(r['total'])}${r['markStale'] === true ? '; mark is stale' : ''}`);
+        }
+        if (rows.length > MAX_BOOK_ROWS) lines.push(`  … ${rows.length - MAX_BOOK_ROWS} more rows of this book are NOT listed on this card`);
+      }
+      const bd = obj(v['breakdown']);
+      lines.push(`books against the physical position${part(bd, stamps)}: ${seen(bd) ? `${num(bd['drift'])} instruments where the seats' books do not add up to it` : 'not read'}`);
+      for (const r of arr(bd['rows']).filter((x) => x['drift'] === true).slice(0, 12)) lines.push(`  drift on ${str(r['symbol'])}: physical futures ${num(obj(r['physical'])['futures'])}, ETF ${num(obj(r['physical'])['etf'])}; by seat ${Object.entries(obj(r['books'])).map(([g, n]) => `${g} futures ${num(obj(n)['futures'])} ETF ${num(obj(n)['etf'])}`).join(', ') || 'none'}`);
+      const cr = obj(v['credit']); const c = obj(cr['value']);
+      lines.push(`credit line${part(cr, stamps)}: ${cr['value'] ? `${str(c['state'])}, level ${str(c['level'])}, ${num(c['utilPct'])}% used of ${num(c['limitUsd'])}; file of ${str(c['fileDate'])}${c['fileStale'] === true ? ' (STALE file)' : ''}${c['available'] === false ? `; not available: ${str(c['reason'])}` : ''}` : 'not read'}`);
+      const pc = obj(v['posCheck']); const k = obj(pc['value']); const chk = obj(k['lastRun']);
+      lines.push(`position check against the clearer${part(pc, stamps)}: ${pc['value'] ? (k['available'] === false ? `not available: ${str(k['reason'])}` : k['lastRun'] === null || k['lastRun'] === undefined ? 'no check has been run' : `${k['ok'] === true ? 'matches' : chk['result'] === 'BREAKS' ? 'DOES NOT match' : `not a match that counts (result ${str(chk['result'])}${chk['stale'] === true ? ', the run is old' : ''})`}; ${num(k['rowsNotMatch'])} of ${num(k['rowsTotal'])} rows differ; made by ${str(chk['pressedBy'])} at ${utc(chk['pressedAt'])} for ${str(chk['businessDate'])}, result ${str(chk['result'])}`) : 'not read'}`);
+      for (const r of arr(k['rows']).slice(0, 12)) lines.push(`  ${str(r['instrument'])}: clearer ${num(r['abnNet'])}, ours ${num(r['oursNet'])}, difference ${num(r['diff'])}, ${str(r['status'])}${r['explanation'] ? ` (${str(r['explanation'])})` : ''}`);
+      const fw = obj(v['forward']);
+      lines.push(`forward bookings${part(fw, stamps)}: ${seen(fw) ? `${arr(fw['rows']).length} instruments with open entries` : 'not read'}`);
+      for (const r of arr(fw['rows']).slice(0, 12)) lines.push(`  ${str(r['symbol'])}: ${num(r['lots'])} lots in ${num(r['openEntries'])} open entries`);
+      const ot = obj(v['otc']);
+      const deals = arr(ot['value']);
+      lines.push(`OTC deals of the session${part(ot, stamps)}: ${seen(ot) ? `${deals.length}, ${deals.filter((d) => d['voided'] === true).length} voided` : 'not read'}`);
+      for (const d of deals.slice(0, 12)) lines.push(`  deal ${num(d['id'])} ${str(d['symbol'])} (seat ${str(d['seat'])}): ETF ${num(d['etfQty'])}, futures ${num(d['futuresQty'])}; ${str(d['kind'])} by ${str(d['bookedBy'])} at ${utc(d['bookedAt'])}; engine ${str(d['engineAck'])}${d['voided'] === true ? '; VOIDED' : ''}`);
+      return [{ title: `Books at ${String(site)}: each seat's own book, reconciliation, credit line`, stamp: worst(stamps), lines, page: 'trading' }];
+    }
+    case 'hunters': {
+      const v = live.hunters(site);
+      const stamps: Stamp[] = [];
+      const h = obj(v['hunter']); const a = obj(v['auto']); const ha = obj(v['hedgeAuto']); const hu = obj(v['hunts']);
+      const lines = [loginLine(v), `hunters${part(h, stamps)}: ${seen(h) ? `${arr(h['rows']).length} instruments, ${num(h['armed'])} armed, ${num(h['halted'])} halted, ${arr(h['rows']).filter((r) => typeof r['uncoveredNow'] === 'number' && r['uncoveredNow'] !== 0).length} with uncovered lots (${num(h['uncovered'])} lots in all)` : 'not read'}`];
+      const notable = arr(h['rows']).filter((r) => r['halted'] === true || (typeof r['uncoveredNow'] === 'number' && r['uncoveredNow'] !== 0) || (typeof r['engineArmed'] === 'boolean' && r['armed'] !== r['engineArmed']) || (typeof r['usedBuy'] === 'number' && r['usedBuy'] > 0) || (typeof r['usedSell'] === 'number' && r['usedSell'] > 0));
+      for (const r of notable.slice(0, 30)) lines.push(`  ${str(r['symbol'])} (seat ${str(r['seat'])}): set ${r['armed'] === true ? 'armed' : 'not armed'}, engine ${r['engineArmed'] === true ? 'armed' : r['engineArmed'] === false ? 'not armed' : 'has not reported'}${r['halted'] === true ? `, HALTED (reason ${num(r['haltReason'])})` : ''}; stack used buy ${num(r['usedBuy'])} of ${num(r['stackMax'])}, sell ${num(r['usedSell'])} of ${num(r['sellStackMax'])}; uncovered now ${num(r['uncoveredNow'])}; misses ${num(r['misses'])}`);
+      if (notable.length > 30) lines.push(`  … ${notable.length - 30} more such instruments are NOT listed on this card`);
+      lines.push(`automatic thresholds${part(a, stamps)}: ${seen(a) ? `${a['enabled'] === true ? 'on' : a['enabled'] === false ? 'off' : 'not read'}, study of ${str(a['studyDate'])}, ${arr(a['rows']).length} quoters` : 'not read'}`);
+      for (const r of arr(a['rows']).filter((x) => Array.isArray(x['flags']) && x['flags'].length > 0).slice(0, 15)) lines.push(`  ${str(r['quoter'])}: flags ${(r['flags'] as unknown[]).map(str).join(', ')}`);
+      const groups = Object.entries(obj(obj(ha['value'])['groups']));
+      lines.push(`hedge-auto${part(ha, stamps)}: ${ha['value'] ? groups.map(([g, on]) => `${g} ${on === true ? 'on' : 'off'}`).join(', ') || 'no seat reported' : 'not read'}`);
+      const hunts = arr(hu['rows']);
+      lines.push(`executed hunts, from the database (${str(hu['database'])})${hu['database'] === 'reading' ? part(hu, stamps) : ''}: the latest ${Math.min(hunts.length, 20)}`);
+      for (const r of hunts.slice(0, 20)) lines.push(`  ${utc(r['ts'])} ${str(r['instrument'])} (seat ${str(r['seat'])}): ${str(r['text'])}`);
+      return [{ title: `Hunters at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
+    }
+    case 'rolls': {
+      const v = live.rolls(site);
+      const stamps: Stamp[] = [];
+      const pr = obj(v['pairs']); const ck = obj(v['checks']); const rh = obj(v['hunter']); const hd = obj(v['hedge']);
+      const lines = [loginLine(v), `roll pairs${part(pr, stamps)}: ${seen(pr) ? `${arr(pr['rows']).length}` : 'not read'}`];
+      for (const r of arr(pr['rows']).slice(0, 20)) lines.push(`  ${str(r['pairId'])}: roll ${str(r['roll'])}, near ${str(r['near'])} (settles ${str(r['nearSettlement'])}), far ${str(r['far'])} (settles ${str(r['farSettlement'])}), ETF ${str(r['etf'])}; saved version ${num(r['version'])} by ${str(r['updatedBy'])} at ${utc(r['updatedAt'])}, applied version ${num(r['appliedVersion'])}${r['pending'] === true ? ' (a saved change is NOT applied yet)' : ''}`);
+      const cv = obj(ck['value']);
+      lines.push(`roll checks of ${str(cv['sessionDay'])}${part(ck, stamps)}: ${ck['value'] ? `${cv['enabled'] === true ? 'on' : 'off'}, block ${cv['blockEnforced'] === true ? 'enforced' : 'not enforced'}` : 'not read'}`);
+      for (const r of arr(cv['checks']).slice(0, 20)) lines.push(`  ${str(r['pairId'])} ${str(r['symbol'])}: ${str(r['overall'])}${Array.isArray(r['failed']) && r['failed'].length ? `; failed: ${r['failed'].map(str).join(', ')}` : ''}${r['blocked'] === true ? '; BLOCKED' : ''}${r['released'] === true ? `; released by ${str(r['releasedBy'])}` : ''}`);
+      lines.push(`roll hunter${part(rh, stamps)}: ${seen(rh) ? `${arr(rh['value']).length} instruments` : 'not read'}`);
+      for (const r of arr(rh['value']).slice(0, 20)) lines.push(`  ${str(r['symbol'])}: ${str(r['state'])}; rates valid ${yes(r['ratesValid'])}; two-sided ${yes(r['twoSided'])}; stale ${yes(r['stale'])}; available buy ${num(r['buyAvail'])} of ${num(r['buyCap'])}, sell ${num(r['sellAvail'])} of ${num(r['sellCap'])}`);
+      lines.push(`roll hedge${part(hd, stamps)}: ${seen(hd) ? `${arr(hd['value']).length} pairs` : 'not read'}`);
+      for (const r of arr(hd['value']).slice(0, 20)) lines.push(`  ${str(r['pairId'])} (ETF ${str(r['etfSymbol'])}): ${str(r['state'])}, reference data ${str(r['rdState'])}${r['flag'] ? `; flag ${str(r['flag'])}` : ''}`);
+      return [{ title: `Rolls at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
+    }
+    case 'volbot': {
+      const v = live.volbot(site);
+      const stamps: Stamp[] = [];
+      const vb = obj(v['volbot']); const ac = obj(v['autoCenter']); const rg = obj(v['regulation']);
+      const lines = [loginLine(v), `VolBot${part(vb, stamps)}: ${seen(vb) ? `${arr(vb['rows']).length} instruments` : 'not read'}`];
+      for (const r of arr(vb['rows']).slice(0, 25)) lines.push(`  ${str(r['symbol'])} (seat ${str(r['seat'])}): ${str(r['state'])}, ${r['active'] === true ? 'active' : 'not active'}; net position ${num(r['netPosition'])}; session volume ${num(r['sessionVolume'])}; resting ${str(r['restingSide'])} ${num(r['restingQty'])}; timeouts ${num(r['timeouts'])}${r['killSwitch'] === true ? '; KILL SWITCH on' : ''}${r['sessionLimit'] === true ? '; session limit reached' : ''}${r['hasOrphan'] === true ? '; has an ORPHAN order' : ''}${r['degradedTape'] === true ? '; tape degraded' : ''}${r['lastAbort'] ? `; last abort: ${str(r['lastAbort'])}` : ''}`);
+      const acRows = arr(ac['rows']);
+      const odd = acRows.filter((r) => r['saturated'] === true || r['warn'] === true || r['frozen'] === true);
+      lines.push(`auto-centre${part(ac, stamps)}: ${seen(ac) ? `${acRows.length} instruments, ${acRows.filter((r) => r['autoOn'] === true).length} on, ${odd.length} saturated, warned or frozen` : 'not read'}`);
+      for (const r of odd.slice(0, 20)) lines.push(`  ${str(r['symbol'])} (seat ${str(r['seat'])}): ${str(r['state'])}${r['saturated'] === true ? ', saturated' : ''}${r['warn'] === true ? ', warning' : ''}${r['frozen'] === true ? ', FROZEN' : ''}; applied ${num(r['appliedTicks'])} of ${num(r['capTicks'])} ticks`);
+      const rv = obj(rg['value']);
+      const cards = arr(rv['cards']);
+      const out = cards.filter((c) => c['enabled'] === true && c['compliantNow'] === false);
+      lines.push(`quoting obligation${part(rg, stamps)}: ${rg['value'] ? `${cards.length} instruments watched, ${out.length} NOT compliant now${rv['available'] === false ? `; not available: ${str(rv['reason'])}` : ''}` : 'not read'}`);
+      for (const c of out.slice(0, 20)) lines.push(`  ${str(c['symbol'])} (seat ${str(c['seat'])}): ${str(c['state'])}; spread ${str(c['spread'])}, amount ${str(c['amount'])}; out for ${num(c['outSeconds'])} s`);
+      for (const e of arr(rv['events']).slice(0, 12)) lines.push(`  event ${utc(e['at'])} ${str(e['symbol'])} (seat ${str(e['seat'])}): ${str(e['event'])}, ${str(e['severity'])}`);
+      return [{ title: `VolBot, auto-centre and quoting obligation at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
+    }
+    case 'reference': {
+      const v = live.reference(site);
+      const stamps: Stamp[] = [];
+      const q = obj(v['quoters']); const cat = obj(v['catalogue']); const cy = obj(v['carry']); const cc = obj(v['carryChecks']); const mi = obj(v['maInt']); const sg = obj(v['stockGuards']); const cal = obj(v['calendar']); const bl = obj(v['blackout']); const tr = obj(v['trader']);
+      const cards = arr(q['rows']);
+      const lines = [loginLine(v), `quoter configurations${part(q, stamps)}: ${seen(q) ? `${cards.length}, ${num(q['enabled'])} enabled, ${num(q['pending'])} with a saved version the engine has NOT acknowledged` : 'not read'}`];
+      const odd = cards.filter((c) => c['enabled'] !== true || (c['pushStatus'] !== null && c['pushStatus'] !== 'ACKNOWLEDGED') || c['versionId'] !== c['latestVersionId']);
+      for (const c of odd.slice(0, MAX_BOOK_ROWS * 2)) lines.push(`  ${str(c['id'])} (seat ${str(c['seat'])}): ${c['enabled'] === true ? 'enabled' : 'DISABLED'}; version ${num(c['versionId'])}, latest saved ${num(c['latestVersionId'])}, push ${str(c['pushStatus'])}`);
+      if (odd.length > MAX_BOOK_ROWS * 2) lines.push(`  … ${odd.length - MAX_BOOK_ROWS * 2} more such quoters are NOT listed on this card`);
+      lines.push(`instrument table${part(cat, stamps)}: ${seen(cat) ? `${num(cat['count'])} instruments` : 'not read'}`);
+      const carry = arr(cy['value']);
+      lines.push(`carry reference${part(cy, stamps)}: ${seen(cy) ? `${carry.length} instruments, ${carry.filter((r) => r['dateMismatch'] === true).length} with a date mismatch, ${carry.filter((r) => r['dteSuspect'] === true).length} with suspect days to expiry` : 'not read'}`);
+      for (const r of carry.filter((x) => x['dateMismatch'] === true || x['dteSuspect'] === true).slice(0, 15)) lines.push(`  ${str(r['index'])}/${str(r['etf'])}: date ${str(r['date'])}, NAV date ${str(r['navDate'])}, base date ${str(r['baseDate'])}${r['dateMismatch'] === true ? ' (MISMATCH)' : ''}; days to expiry ${num(r['daysToExp'])}${r['dteSuspect'] === true ? ' (suspect)' : ''}`);
+      const ccv = obj(cc['value']);
+      const failing = arr(ccv['checks']).filter((r) => r['overall'] !== 'PASS');
+      lines.push(`carry checks of ${str(ccv['sessionDay'])}${part(cc, stamps)}: ${cc['value'] ? `${arr(ccv['checks']).length} instruments, ${failing.length} not passing; block ${ccv['blockEnforced'] === true ? 'enforced' : 'not enforced'}` : 'not read'}`);
+      for (const r of failing.slice(0, 15)) lines.push(`  ${str(r['symbol'])}: ${str(r['overall'])}${Array.isArray(r['failed']) && r['failed'].length ? `; failed: ${r['failed'].map(str).join(', ')}` : ''}${r['blocked'] === true ? '; BLOCKED' : ''}${r['released'] === true ? `; released by ${str(r['releasedBy'])}` : ''}`);
+      const mv = obj(mi['value']); const job = obj(mv['job']);
+      lines.push(`MA-INT${part(mi, stamps)}: ${mi['value'] ? `saved for ${num(mv['saved'])} instruments; schema ok ${yes(mv['schemaOk'])}; job ${job['enabled'] === true ? 'on' : job['enabled'] === false ? 'off' : 'not read'}, fires at ${str(job['fireAt'])}, last fired ${str(job['lastFired'])}` : 'not read'}`);
+      const sv = obj(sg['value']);
+      lines.push(`stock guards${part(sg, stamps)}: ${sg['value'] ? `single order cap ${num(sv['singleCap'])}, outstanding cap ${num(sv['outstandingCap'])}, max single ${num(sv['maxSingle'])}; set by ${str(sv['by'])} at ${utc(sv['at'])}` : 'not read'}`);
+      const bv = obj(bl['value']); const tv = obj(tr['value']);
+      lines.push(`TRADER${part(tr, stamps)}: ${tr['value'] ? `site ${tv['enabled'] === true ? 'on' : tv['enabled'] === false ? 'OFF' : 'not read'}; ${Object.entries(obj(tv['groups'])).map(([g, x]) => `${g} ${obj(x)['enabled'] === true ? 'on' : obj(x)['enabled'] === false ? 'OFF' : 'not read'}`).join(', ')}` : 'not read'}`);
+      lines.push(`blackout${part(bl, stamps)}: ${bl['value'] ? `${bv['locked'] === true ? `a window is ON until ${utc(bv['lockedUntil'])}` : bv['locked'] === false ? 'no window is on' : 'whether a window is on was not read (Sentinel could not read its calendar)'}; switch per seat: ${arr(bv['seats']).map((x) => `${str(x['group'])} ${x['enabled'] === true ? 'on' : x['enabled'] === false ? 'off' : 'not read'}`).join(', ')}` : 'not read'}`);
+      const cv = obj(cal['value']); const st = obj(cv['settings']);
+      lines.push(`blackout calendar${part(cal, stamps)}: ${cal['value'] ? `master switch ${st['masterEnabled'] === true ? 'on' : st['masterEnabled'] === false ? 'OFF' : 'not read'}, lead ${num(st['leadSec'])} s, resume ${num(st['resumeSec'])} s; the events still to come:` : 'not read'}`);
+      // The calendar is read from two hours back; only what has not happened yet is "to come". An event a person forced
+      // off will not cause a blackout, and one forced on will whatever its relevance: both are said.
+      const ahead = arr(cv['events']).filter((e) => typeof e['at'] === 'number' && typeof v['now'] === 'number' && e['at'] >= v['now']);
+      for (const e of ahead.slice(0, 12)) lines.push(`  ${utc(e['at'])} ${str(e['country'])} ${str(e['name'])} (relevance ${num(e['relevance'])})${e['override'] === true ? '; FORCED ON by a person' : e['override'] === false ? '; forced OFF by a person: it will not cause a blackout' : ''}`);
+      if (ahead.length > 12) lines.push(`  … ${ahead.length - 12} more events are NOT listed on this card`);
+      return [{ title: `Reference at ${String(site)}: configurations, carry, blackout`, stamp: worst(stamps), lines, page: 'reference' }];
+    }
+    case 'timeline': {
+      const v = live.timeline({ hours: 24, limit: MAX_TIMELINE_ROWS });
+      const rows = arr(v['rows']);
+      const lines = [`events of the last 24 hours from every site, newest first: operator messages, executed hunts, configuration versions. ${rows.length} listed${v['more'] === true ? '; there are MORE that this card does not show' : ''}`];
+      const stamps: Stamp[] = [];
+      for (const s of arr(v['sites'])) {
+        if (s['verdict'] === 'not read' || s['verdict'] === 'no stack') { lines.push(`  ${str(s['site'])}: not read`); continue; }
+        const m = obj(s['messages']);
+        stamps.push(stamp(m['stamp']));
+        lines.push(`  ${str(s['site'])}: messages${old(stamp(m['stamp']))}${m['error'] ? ` (reading failed: ${str(m['error'])})` : ''}; hunts and versions from the database: ${str(obj(s['login'])['database'])}`);
+      }
+      for (const r of rows) lines.push(`${utc(r['ts'])} ${str(r['site'])} ${str(r['kind'])} ${str(r['type'])}${r['severity'] ? ` [${str(r['severity'])}]` : ''}${r['seat'] ? ` seat ${str(r['seat'])}` : ''}${r['instrument'] ? ` ${str(r['instrument'])}` : ''}: ${r['text'] ? str(r['text']) : ''}${r['by'] ? ` (by ${str(r['by'])})` : ''}`);
+      return [{ title: 'Timeline: the last 24 hours', stamp: worst(stamps), lines, page: 'timeline' }];
+    }
+    case 'login': {
+      const v = live.logins();
+      const lines = ['the read-only login of this application at each site (user control.center, role readonly), and its database role'];
+      for (const s of arr(v['sites'])) lines.push(`  ${str(s['site'])}: login ${LOGIN_SAYS[str(s['state'])] ?? str(s['state'])}${s['until'] ? `, token good until ${utc(s['until'])}` : ''}; Meridian ${s['meridian'] === false ? 'does NOT accept the token' : 'accepts it or was not asked'}; database: ${str(s['database'])}${s['problem'] ? '; the private file of the login cannot be used (see the Settings page)' : ''}`);
+      return [{ title: 'Read-only login: every site', stamp: { at: typeof v['now'] === 'number' ? v['now'] : null, stale: false }, lines, page: 'settings' }];
     }
     case 'problems': {
       const v = live.access({ kind: 'problem', limit: 30 });
@@ -373,6 +541,14 @@ const WORDS: readonly [Tool, RegExp][] = [
   ['fills', /\b(fills?|filled|trades?|traded|executions?|executed|bought|sold|volume)\b/i],
   ['seats', /\b(seats?|windows?|operators?|dead-?man|guardian|logged|session|trader|desk)\b/i],
   ['site', /\b(health|healthy|unhealthy|down|up|service|meridian|sentinel|pulse|conduit|oracle|prism|engine|apex|clock|ptp|build|version|deployed|link|unhedged|cover|quot\w*|gateway|feed|stale|dealerweb|latency|status|ok|wrong|problem|issue)\b/i],
+  ['books', /\b(books?|credit line|position check|reconcil\w*|forwards?|otc|deals?|breakdown|drift)\b/i],
+  ['hunters', /\b(hunt\w*|hedge-?auto)\b/i],
+  ['rolls', /\b(roll\w*|pairs?)\b/i],
+  ['volbot', /\b(vol ?bot|auto-?cent\w*|regulation|obligation|compliant)\b/i],
+  ['reference', /\b(carry|ma-?int|blackout|calendar|config\w*|quoter cards?|stock guards?|reference)\b/i],
+  ['timeline', /\b(timeline|events?|happened|history|messages?|alerts?|who (changed|saved|pressed|booked)|when did)\b/i],
+  // The application's own login, not an operator's: only words that can mean nothing else.
+  ['login', /\b(read-?only (log-?in|role|user)|control\.center|ai_read|estate log-?in|(application|control cent\w+)(['’]s)? log-?in)\b/i],
   ['problems', /\b(refus\w*|errors?|fail\w*|access log|problems?|collector|readings?|slow|timeouts?|unreachable)\b/i],
   ['collection', /\b(paus\w*|collection|collecting|rates?|polling)\b/i],
 ];
@@ -397,10 +573,17 @@ export function plan(question: string, readSites: readonly Site[]): Request[] {
 export const READINGS: Readonly<Record<Tool, string>> = {
   estate: 'Every site of the estate in one reading: verdict, link, engine, build, P&L total, open positions, fills today, quoting.',
   site: 'One site in detail (give site): each service, engine, clock, dead-man, unhedged lots, quoting, this application\'s own readings of it.',
-  seats: 'Every seat: its windows, its site, whether it is connected, the dead-man.',
+  seats: 'Every seat: its windows, its site, whether it is connected, the dead-man; with the login also TRADER, blackout, Guardian presence, the seat\'s own book, and what explains a seat that is not quoting.',
   positions: 'The physical book of one site (give site): the open positions of the desk, by instrument and seat.',
   pnl: 'P&L by site and by seat: total, realised, unrealised.',
   fills: 'The latest fills of the desk at one site (give site): time, seat, strategy, side, quantity, the desk\'s own fill price.',
+  books: 'One site (give site): each seat\'s own book as Meridian keeps it, the books against the physical position, the credit line, the position check against the clearer, forward bookings, OTC deals.',
+  hunters: 'One site (give site): hunter state per instrument, automatic thresholds, hedge-auto per seat, and the executed hunts.',
+  rolls: 'One site (give site): roll pairs and their versions, roll checks, roll hunter, roll hedge.',
+  volbot: 'One site (give site): VolBot state per instrument, auto-centre, and the quoting-obligation state.',
+  reference: 'One site (give site): quoter configurations and whether the engine took them, carry and its checks, MA-INT, stock guards, TRADER, blackout and its calendar.',
+  timeline: 'The last 24 hours of events from every site, newest first: operator messages, executed hunts, configuration versions.',
+  login: 'Whether this application\'s read-only login and database role work at each site.',
   problems: 'This application\'s own failed or refused reads of the estate, from its access log.',
   collection: 'Whether collection is running or paused, since when, and how often each thing is read.',
   knowledge: 'Search the desk\'s records, runbooks, code registries and documents (give query: a few words; kind is optional).',
@@ -465,7 +648,11 @@ export function buildPrompt(input: { question: string; cards: readonly Card[]; n
   const menu = [
     '{"tool":"estate"}  every site in one card', '{"tool":"site","site":"aur|ny51|ny5"}  one site in detail: services, engine, dead-man, unhedged lots',
     '{"tool":"seats"}  every seat', '{"tool":"positions","site":"…"}  the physical book of a site', '{"tool":"pnl"}  P&L by site and seat',
-    '{"tool":"fills","site":"…"}  the latest fills of a site', '{"tool":"problems"}  the application\'s own failed or refused reads',
+    '{"tool":"fills","site":"…"}  the latest fills of a site',
+    '{"tool":"books","site":"…"}  each seat\'s own book, reconciliation, credit line, forward and OTC', '{"tool":"hunters","site":"…"}  hunters, thresholds, executed hunts',
+    '{"tool":"rolls","site":"…"}  roll pairs, checks, roll hunter and hedge', '{"tool":"volbot","site":"…"}  VolBot, auto-centre, quoting obligation',
+    '{"tool":"reference","site":"…"}  quoter configurations, carry, MA-INT, TRADER, blackout and its calendar', '{"tool":"timeline"}  the last 24 hours of events from every site',
+    '{"tool":"login"}  whether the read-only login works at each site', '{"tool":"problems"}  the application\'s own failed or refused reads',
     '{"tool":"collection"}  whether collection is paused, and its rates',
     '{"tool":"knowledge","query":"a few words","kind":"record|runbook|registry|doc (optional)"}  the desk\'s records, runbooks and code registries',
   ];

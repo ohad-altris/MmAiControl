@@ -84,7 +84,7 @@ try {
     await page.locator('.chip.ny51', { hasText: 'NY51 · up' }).waitFor();
     await page.locator('.chip.ny5', { hasText: 'NY5 · no stack' }).waitFor();
     await page.getByText('012345678').first().waitFor();
-    if ((await page.locator('nav.rail a').count()) !== 14) throw new Error('the rail does not list the 14 pages');
+    if ((await page.locator('nav.rail a').count()) !== 15) throw new Error('the rail does not list the 15 pages');
   });
 
   await step('the estate map draws, says what it shows in words, and a click selects', async () => {
@@ -179,9 +179,76 @@ try {
     await page.locator('nav.rail a', { hasText: 'Estate' }).click();
   });
 
-  await step('a page that is not built yet says in which iteration it arrives', async () => {
+  await step('the read-only login: Settings says each site is logged in, as which user, and nothing of the password or the token', async () => {
+    await page.goto(`${BASE}/#/settings`);
+    const card = page.locator('[data-card="logins"]');
+    await card.getByText('control.center').waitFor();
+    await card.locator('tr', { hasText: 'AUR' }).getByText('logged in').waitFor({ timeout: 20000 });
+    await card.locator('tr', { hasText: 'NY51' }).getByText('logged in').waitFor({ timeout: 20000 });
+    const text = await page.evaluate(() => document.body.innerText);
+    if (/replay\.token|eyJ/.test(text)) throw new Error('a token is on the Settings page');
+    const logins = await page.evaluate(async () => JSON.stringify(await (await fetch('/api/live/logins', { headers: { authorization: `Bearer ${sessionStorage.getItem('mmctl.token')}` } })).json()));
+    if (/token|password"\s*:\s*"|hash/i.test(logins.replace(/"problem":"[^"]*"/g, '').replace(/"detail":"[^"]*"/g, ''))) throw new Error(`the logins answer carries a secret field: ${logins.slice(0, 200)}`);
+    await page.screenshot({ path: join(shots, '02h-login.png') });
+  });
+
+  await step('Trading with the login: books by seat, hunters, rolls and VolBot; Seats say TRADER, blackout and the Guardian', async () => {
+    await page.goto(`${BASE}/#/trading/books/aur`);
+    await page.locator('[data-view="books"] [data-book]').first().waitFor({ timeout: 20000 });
+    await page.screenshot({ path: join(shots, '04a-books.png') });
+    await page.goto(`${BASE}/#/trading/hunters/aur`);
+    await page.locator('[data-table="hunters"] tbody tr').first().waitFor();
+    await page.locator('[data-table="hunts"] tbody tr').first().waitFor();
+    await page.screenshot({ path: join(shots, '04b-hunters.png') });
+    await page.goto(`${BASE}/#/trading/rolls/aur`);
+    await page.locator('[data-table="pairs"] tbody tr').first().waitFor();
+    await page.goto(`${BASE}/#/trading/volbot/aur`);
+    await page.locator('[data-table="volbot"] tbody tr').first().waitFor();
+    await page.screenshot({ path: join(shots, '04c-volbot.png') });
+    await page.goto(`${BASE}/#/seats`);
+    const mm = page.locator('[data-seat="aur:MM"]');
+    for (const t of ['TRADER', 'Blackout', 'Guardian', 'Own book']) await mm.getByText(t, { exact: true }).waitFor();
+    if ((await mm.getByText('not read').count()) > 0) throw new Error('a part of the AUR MM seat is not read although the site is logged in');
+    await page.screenshot({ path: join(shots, '04d-seats.png') });
+  });
+
+  await step('Reference: quoter configurations, carry and its checks, TRADER and blackout, instruments', async () => {
+    await page.locator('nav.rail a', { hasText: 'Reference' }).click();
+    await page.locator('[data-table="quoters"] tbody tr b').first().waitFor({ timeout: 20000 });
+    await page.screenshot({ path: join(shots, '04e-quoters.png') });
+    await page.goto(`${BASE}/#/reference/carry/aur`);
+    await page.locator('[data-table="carry"] tbody tr b').first().waitFor();
+    await page.goto(`${BASE}/#/reference/blackout/aur`);
+    await page.locator('[data-table="trader"] tbody tr b').first().waitFor();
+    await page.screenshot({ path: join(shots, '04f-blackout.png') });
+    await page.goto(`${BASE}/#/reference/instruments/aur`);
+    await page.locator('[data-table="instruments"] tbody tr b').first().waitFor();
+    const text = await page.evaluate(() => document.body.innerText);
+    if (/\bCL[FGHJKMNQUVXZ]\d\b/.test(text)) throw new Error('a crude contract is in the instrument table');
+  });
+
+  await step('Timeline: messages, hunts and configuration versions in one stream; filters narrow it', async () => {
     await page.locator('nav.rail a', { hasText: 'Timeline' }).click();
-    await page.getByText('This page arrives in iteration 4.').waitFor();
+    await page.locator('[data-table="timeline"] tbody tr td.mono').first().waitFor({ timeout: 20000 });
+    await page.getByLabel('Span', { exact: true }).selectOption('720');
+    await page.waitForFunction(() => { const t = document.querySelector('[data-table="timeline"]')?.textContent ?? ''; return t.includes('message') && t.includes('hunt') && t.includes('configuration'); }, null, { timeout: 20000 });
+    await page.locator('svg.density rect').first().waitFor();
+    const all = await page.locator('[data-table="timeline"] tbody tr').count();
+    await page.getByLabel('Kind', { exact: true }).selectOption('hunt');
+    await page.waitForFunction((n) => { const r = [...document.querySelectorAll('[data-table="timeline"] tbody tr')]; return r.length > 0 && r.length < n && r.every((x) => x.children[2]?.textContent === 'hunt'); }, all);
+    await page.screenshot({ path: join(shots, '04g-timeline.png') });
+    for (const pg of ['trading/books/aur', 'trading/hunters/aur', 'trading/rolls/aur', 'trading/volbot/aur', 'reference/quoters/aur', 'reference/carry/aur', 'reference/blackout/aur', 'reference/instruments/aur', 'timeline', 'seats']) {
+      await page.goto(`${BASE}/#/${pg}`);
+      await page.waitForTimeout(700);
+      const text = await page.evaluate(() => document.body.innerText);
+      for (const bad of ['71.23', 'CLF7', '987.65', 'ACC-SAMPLE', 'sample-ledger-host', 'replay.token']) if (text.includes(bad)) throw new Error(`"${bad}" is on the ${pg} page`);
+    }
+    await page.goto(`${BASE}/#/estate`);
+  });
+
+  await step('a page that is not built yet says in which iteration it arrives', async () => {
+    await page.locator('nav.rail a', { hasText: 'Incidents' }).click();
+    await page.getByText('This page arrives in iteration 6.').waitFor();
   });
 
   await step('connect two accounts through the login terminal', async () => {
@@ -314,7 +381,7 @@ try {
     const symbol = positions.rows?.[0]?.symbol ?? positions.rows?.[0]?.instrument;
     if (symbol && !out.includes(String(symbol))) throw new Error(`the reading does not show ${symbol}, the first row of the Trading page`);
     if (!/fresh|OLD READING/.test(out)) throw new Error('the reading does not say whether it is fresh');
-    await page.locator('.msg.ai', { hasText: 'The estate tools list 9 readings.' }).waitFor();
+    await page.locator('.msg.ai', { hasText: 'The estate tools list 16 readings.' }).waitFor();
     await page.locator('.msg.ai', { hasText: 'A tool that is not on the menu answered: refused.' }).waitFor();
     await page.locator('.chatfoot .foot', { hasText: 'claude-fable-5' }).waitFor();
     await page.locator('.chatfoot .foot', { hasText: 'estate readings connected' }).waitFor();
@@ -454,6 +521,7 @@ try {
   });
 } catch {
   failed = true;
+  if (problems.length) console.log(`      the page said: ${problems.join(' | ')}`);
 } finally {
   await browser?.close();
   core.kill('SIGTERM');

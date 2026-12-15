@@ -45,6 +45,8 @@ const SINCE = /^\d{1,15}$/;
  * The books Meridian knows (meridian/internal/seatbook): the whole desk, or one seat. A caller that
  * names no book is given the MM seat's book, not the desk, so the collectors always name one.
  */
+/** A time as Sentinel reads it: whole seconds, UTC. */
+const RFC3339_Z = /^20\d\d-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d:[0-5]\dZ$/;
 const BOOK_NAME = /^(?:physical|MM|SP_SECTORS|CREDIT_FUTURES|ROLL|CRYPTO_CFE)$/;
 
 export const NEVER: readonly NeverRule[] = [
@@ -113,21 +115,27 @@ export const ALLOW: readonly AllowRule[] = [
   { service: 'pulse', path: '/health.dealerweb', body: 'json', gives: 'Dealerweb feed health' },
   { service: 'pulse', path: '/api/v1/eco/status', body: 'json', gives: 'economic calendar status' },
 
-  // ---- Sentinel, read-only login (design 6.2)
-  s('/trader/state', 'TRADER state per seat'),
-  s('/quoters', 'quoter cards'),
-  s('/quoters/configs', 'quoter configurations'),
-  s('/quoters/:id', 'one quoter card', { params: { id: ID } }),
+  // ---- Sentinel, read-only login (design 6.2). Each was read in the MarketMaking source: none writes for this role.
+  // Any error status past Sentinel's token check writes an audit row there, so none of these takes a free
+  // parameter, and the collection plan holds a route back after an error answer.
+  s('/trader/state', 'TRADER state of the site and of each seat'),
+  // Served from a body cache that Conduit and Meridian keep warm.
+  s('/quoters/configs', 'every quoter configuration'),
+  // `/quoters/:id` is deliberately not here: it answers 404 for a name with no active version, and a 404
+  // writes an audit row on Sentinel. The same body is an element of /quoters/configs. `/quoters` (the names
+  // alone) is not here either: Sentinel fetches every configuration to build it, and the names are in the same answer.
   s('/instruments', 'instrument table'),
-  s('/seat-groups', 'seat groups'),
-  s('/blackout/seat-states', 'blackout state per seat'),
-  s('/blackout/calendar', 'blackout calendar'),
+  s('/seat-groups', 'which seat owns which instrument'),
+  s('/blackout/seat-states', 'blackout switch per seat, and whether a window is on'),
+  // Without a window it answers 40 days of events. An unreadable time is silently ignored by Sentinel, so the
+  // shape is checked here: whole seconds, UTC.
+  s('/blackout/calendar', 'blackout calendar', { query: { from: { re: RFC3339_Z, required: true }, to: { re: RFC3339_Z, required: true } } }),
   s('/carry', 'carry reference'),
-  s('/carry/daily', 'daily carry'),
-  s('/carry/checks', 'carry checks'),
-  s('/hunters/auto-state', 'hunter auto state'),
+  s('/carry/daily', 'the day\'s recorded carry references'),
+  s('/carry/checks', 'carry checks of the day'),
+  s('/hunters/auto-state', 'hunter auto thresholds'),
   s('/roll/pairs', 'roll pairs'),
-  s('/roll/checks', 'roll checks'),
+  s('/roll/checks', 'roll checks of the day'),
   s('/ma-int/state', 'MA-INT state'),
   s('/guards/stock', 'stock guards'),
 
@@ -136,15 +144,19 @@ export const ALLOW: readonly AllowRule[] = [
   mt('/quoter/auto-center/state', 'auto-centre state'),
   mt('/volbot/state', 'VolBot state'),
   mt('/roll-hunter/state', 'roll hunter state'),
-  mt('/roll-hedge/state', 'roll hedge state'),
-  mt('/positions/breakdown', 'position breakdown'),
-  // Calls the other site's Meridian when the remote link is set: at most once a minute.
+  // Reads Sentinel's pair list through a 10 s cache of Meridian's own.
+  mt('/roll-hedge/state', 'roll hedge state', { minIntervalMs: 10_000 }),
+  mt('/positions/breakdown', 'net position of each seat\'s book, per instrument'),
+  // These two call the other site's Meridian when a remote link is set: at most once a minute.
   mt('/credit-line', 'credit line', { minIntervalMs: 60_000 }),
-  mt('/forward', 'forward bookings'),
-  mt('/regulation/state', 'regulation state'),
-  mt('/position-check/latest', 'latest position check'),
-  mt('/guardian/sessions', 'Guardian sessions'),
-  mt('/deals/otc', 'OTC deals'),
-  mt('/audit/messages', 'audit messages'),
+  mt('/position-check/latest', 'latest position check', { minIntervalMs: 60_000 }),
+  // With no book the read-only login is given the MM seat's entries: the book is always named.
+  mt('/forward', 'forward bookings', { query: { book: { re: BOOK_NAME, required: true } } }),
+  mt('/regulation/state', 'quoting-obligation state'),
+  mt('/guardian/sessions', 'Guardian watchdog sessions'),
+  // One session's bookings of one book. The plain form (no session) is not allowed.
+  mt('/deals/otc', 'OTC deals of the current session', { query: { session: { re: /^current$/, required: true }, book: { re: BOOK_NAME, required: true } } }),
+  // Without a recent `since` Meridian reads 30 days of its audit table: both keys are required.
+  mt('/audit/messages', 'operator messages since a time', { query: { since: { re: /^1\d{12}$/, required: true }, limit: { re: /^(?:[1-9]\d{0,2}|1000)$/, required: true } } }),
   mt('/hunter/hedge-auto/state', 'hedge-auto state'),
 ];

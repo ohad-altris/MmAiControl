@@ -52,6 +52,73 @@ export interface Pnl { realised: number; unrealised: number; basis: number; tota
 export interface SeatView {
   site: SiteId; group: string; label: string; windows: number | null; windowsStamp: Stamp; gateway: { open: boolean | null; siteDisabled: boolean; siteOpen?: boolean | null } | null; gatewayStamp: Stamp;
   pnl: { realised: number; unrealised: number; total: number } | null; openPositions: number; positionsStamp: Stamp; quoting: { both: number; one: number }; fills: number; lastFillAt: number | null;
+  // With the read-only login (iteration 4). Null where it was not read.
+  trader: { site: boolean | null; seat: boolean | null; by: string | null; at: number | null } | null; traderStamp: Stamp;
+  blackout: { enabled: boolean | null; locked: boolean | null; lockedUntil: number | null; by: string | null; at: number | null } | null; blackoutStamp: Stamp;
+  guardian: { present: boolean | null; sessions: { state: string | null; killOnly: boolean; fresh: boolean | null; presence: string | null; heartbeatAgeMs: number | null; quoteStopFired: boolean; controller: string | null }[] } | null; guardianStamp: Stamp;
+  hedgeAuto: boolean | null; book: (Pnl & { open: number }) | null; bookStamp: Stamp; bookError: string | null; reasons: string[];
+}
+/** The state of this application's read-only login at a site. Never a password or a token. */
+export interface LoginView { user: string; state: 'no password' | 'not tried' | 'logged in' | 'refused' | 'waiting' | 'failed'; detail: string; since: number | null; until: number | null; meridian: boolean; database: 'no password' | 'not tried' | 'reading' | 'refused' | 'failing'; problem: string | null }
+export interface Logins { now: number; source: string; sites: (LoginView & { site: SiteId; verdict: string })[] }
+/** A part of a view: its value, when it was read, and why the last read failed. */
+export interface Part<T> { value: T | null; stamp: Stamp; error: string | null }
+export interface Listed<T> { stamp: Stamp; error: string | null; rows: T[] }
+export interface Nets { futures: number; etf: number; revcon: number }
+export interface Books {
+  site: SiteId; now: number; login: LoginView;
+  seats: { group: string; label: string; stamp: Stamp; error: string | null; pnl: Pnl | null; open: number; staleMarks: number; rows: PositionRow[] }[];
+  breakdown: Listed<{ instrumentId: number; symbol: string; physical: Nets; books: Record<string, Nets>; drift: boolean }> & { drift: number };
+  credit: Part<{ enabled: boolean | null; available: boolean | null; reason: string | null; ageSeconds: number | null; remote: boolean | null; state: string | null; level: string | null; utilPct: number | null; limitUsd: number | null; long: number | null; short: number | null; total: number | null; fileDate: string | null; fileStale: boolean | null; groups: { name: string; total: number | null; limitUsd: number | null; utilPct: number | null; level: string | null }[] }>;
+  posCheck: Part<{ enabled: boolean | null; available: boolean | null; reason: string | null; ok: boolean | null; ageSeconds: number | null; lastRun: { pressedAt: number | null; pressedBy: string | null; businessDate: string | null; stale: boolean | null; result: string | null; failure: string | null } | null; rowsTotal: number | null; rowsNotMatch: number | null; rows: { instrument: string | null; type: string | null; abnNet: number | null; oursNet: number | null; diff: number | null; status: string | null; explanation: string | null }[] }>;
+  forward: Listed<{ instrumentId: number; symbol: string; lots: number | null; openEntries: number | null; entries: { id: number; seat: string | null; type: string | null; strike: number | null; expiry: string | null; lots: number | null; status: string | null; bookedBy: string | null; bookedAt: number | null }[] }> & { gateMode: string | null };
+  otc: Part<{ id: number; symbol: string | null; etfPrice: number | null; etfQty: number | null; futuresPrice: number | null; futuresQty: number | null; kind: string | null; bookedBy: string | null; bookedAt: number | null; seat: string | null; voided: boolean; engineAck: string | null; countsInPnl: boolean | null }[]>;
+}
+export interface TimelineEvent { site: SiteId; kind: 'message' | 'hunt' | 'config'; id: string; ts: number; type: string; severity: string | null; source: string | null; seat: string | null; instrument: string | null; text: string | null; by: string | null }
+export interface Hunters {
+  site: SiteId; now: number; login: LoginView;
+  hunter: Listed<{ instrumentId: number; symbol: string; seat: string | null; armed: boolean | null; engineArmed: boolean | null; orderAmount: number | null; stackMax: number | null; sellStackMax: number | null; usedBuy: number | null; usedSell: number | null; availBuy: number | null; availSell: number | null; uncoveredNow: number | null; uncoveredTotal: number | null; misses: number | null; halted: boolean | null; haltReason: number | null; set: { armed: boolean | null; buySteps: number | null; sellSteps: number | null; stack: number | null; sellStack: number | null; orderAmount: number | null } | null }> & { armed: number; halted: number; uncovered: number };
+  auto: Listed<{ quoter: string; seat: string | null; buySource: string | null; sellSource: string | null; buyWritten: number | null; sellWritten: number | null; sessions: number | null; positionLots: number | null; flags: string[]; rule: string | null; writtenAt: number | null }> & { enabled: boolean | null; studyDate: string | null };
+  hedgeAuto: Part<{ available: boolean | null; known: boolean | null; ageMs: number | null; groups: Record<string, boolean> }>;
+  hunts: Listed<TimelineEvent> & { database: LoginView['database'] }; series: Point[];
+}
+export interface Checks { overall: string | null; failed: string[]; blocked: boolean; released: boolean; releasedBy: string | null; checkedAt: number | null; symbol?: string | null; pairId?: string | null; instrumentId?: string | null }
+export interface Rolls {
+  site: SiteId; now: number; login: LoginView;
+  pairs: Listed<{ pairId: string; roll: string | null; near: string | null; far: string | null; etf: string | null; nearSettlement: string | null; farSettlement: string | null; version: number | null; appliedVersion: number | null; updatedBy: string | null; updatedAt: number | null; appliedBy: string | null; appliedAt: number | null; etfPerFuture: number | null; rollDays: number | null; pending: boolean }>;
+  checks: Part<{ sessionDay: string | null; enabled: boolean | null; blockEnforced: boolean | null; checks: Checks[] }>;
+  hunter: Part<{ symbol: string | null; instrumentId: number; state: string | null; ratesValid: boolean | null; twoSided: boolean | null; stale: boolean | null; buyAvail: number | null; sellAvail: number | null; buyCap: number | null; sellCap: number | null; appliedVersion: number | null }[]>;
+  hedge: Part<{ pairId: string | null; etfSymbol: string | null; etfPerFuture: number | null; state: string | null; rdState: string | null; ageMs: number | null; flag: string | null; savedVersion: number | null }[]>;
+}
+export interface VolBot {
+  site: SiteId; now: number; login: LoginView;
+  volbot: Listed<{ symbol: string | null; instrumentId: number; seat: string | null; state: string | null; active: boolean | null; netPosition: number | null; totalVolume: number | null; sessionVolume: number | null; iterations: number | null; timeouts: number | null; participation: number | null; restingSide: string | null; restingQty: number | null; killSwitch: boolean | null; sessionLimit: boolean | null; hasOrphan: boolean | null; degradedTape: boolean | null; lastAbort: string | null }>;
+  autoCenter: Listed<{ symbol: string | null; instrumentId: number; seat: string | null; state: string | null; autoOn: boolean | null; quoting: boolean | null; saturated: boolean | null; warn: boolean | null; frozen: boolean | null; appliedTicks: number | null; capTicks: number | null; sampleAgeMs: number | null }>;
+  regulation: Part<{ enabled: boolean | null; available: boolean | null; reason: string | null; cards: { id: string; symbol: string | null; seat: string | null; state: string | null; enabled: boolean | null; inSession: boolean | null; compliantNow: boolean | null; spread: string | null; amount: string | null; outSeconds: number | null; blocked: string | null }[]; events: { event: string | null; severity: string | null; at: number | null; symbol: string | null; seat: string | null }[] }>;
+}
+export interface QuoterCard {
+  id: string; seat: string | null; versionId: number | null; latestVersionId: number | null; pushStatus: string | null; enabled: boolean; pricing: number | null; quoteSide: number | null; instrumentId: number | null; etfInstrumentId: number | null;
+  bidDistance: number | null; askDistance: number | null; qty: number | null; bidQty: number | null; askQty: number | null; autoCenter: boolean | null;
+  guards: { enabled: boolean | null; maxSingle: number | null; maxOutstanding: number | null; maxLong: number | null; maxShort: number | null } | null; cover: { mode: number | null; etfQty: number | null } | null;
+  hunter: { armed: boolean | null; buySteps: number | null; sellSteps: number | null; stack: number | null } | null; volbot: unknown; rollHunter: unknown; roll: unknown; regulation: unknown;
+}
+export interface Reference {
+  site: SiteId; now: number; login: LoginView;
+  quoters: Listed<QuoterCard> & { enabled: number; pending: number };
+  catalogue: Listed<{ instrumentId: number; symbol: string | null; type: string | null; role: string | null; exchange: string | null; active: boolean | null; seat: string | null; tickSize: number | null; multiplier: number | null; expiry: string | null; referenceOnly: boolean; isSpread: boolean }> & { count: number | null };
+  seatGroups: { stamp: Stamp; error: string | null; instruments: number | null; shared: number | null; bySeat: { group: string; instruments: number }[] };
+  carry: Part<{ instrumentId: string; index: string | null; etf: string | null; date: string | null; navDate: string | null; baseDate: string | null; dateMismatch: boolean | null; daysToExp: number | null; etfQty: number | null; updatedAt: number | null; dteSuspect: boolean | null }[]>;
+  carryChecks: Part<{ enabled: boolean | null; announce: boolean | null; blockEnforced: boolean | null; recorded: boolean | null; sessionDay: string | null; checks: Checks[] }>;
+  carryDaily: Part<{ enabled: boolean | null; recorded: boolean | null; sessionDay: string | null; rows: { instrumentId: string; symbol: string | null; kind: string | null; writtenAt: number | null; writtenBy: string | null; daysToExp: number | null }[] }>;
+  maInt: Part<{ serverDate: string | null; schemaOk: boolean | null; days: number | null; windowMin: number | null; saved: number | null; rows: { instrumentId: string; tradeDate: string | null; validSamples: number | null; savedAt: number | null; savedBy: string | null }[]; job: { enabled: boolean | null; fireAt: string | null; lastFired: string | null } | null }>;
+  stockGuards: Part<{ singleCap: number | null; outstandingCap: number | null; diffPct: number | null; maxSingle: number | null; by: string | null; at: number | null }>;
+  calendar: Part<{ settings: { masterEnabled: boolean | null; leadSec: number | null; resumeSec: number | null; threshold: number | null; by: string | null; at: number | null } | null; events: { id: number; at: number | null; country: string | null; name: string | null; relevance: number | null; source: string | null; override: boolean | null; noTime: boolean | null }[]; lastImport: { at: number | null; status: string | null; rows: number | null } | null }>;
+  blackout: Part<{ seats: { group: string; enabled: boolean | null; by: string | null; at: number | null }[]; locked: boolean | null; lockedUntil: number | null; leadSec: number | null }>;
+  trader: Part<{ enabled: boolean | null; groups: Record<string, { enabled: boolean | null; by: string | null; at: number | null }> }>;
+}
+export interface Timeline {
+  now: number; hours: number; rows: TimelineEvent[]; more: boolean; counts: { ts: number; n: number; bad: number }[];
+  sites: { site: SiteId; verdict: string; login: LoginView; messages: { stamp: Stamp; error: string | null }; hunts: { stamp: Stamp; error: string | null }; configs: { stamp: Stamp; error: string | null } }[];
 }
 export interface Health { service: string; label: string; state: string; ms: number | null; at: number | null; stale?: boolean }
 export interface SiteView {
@@ -61,7 +128,7 @@ export interface SiteView {
   outstanding: number | null; outstandingStamp: Stamp; quoting: { both: number; one: number; orders: number; stamp: Stamp; feedAlive: boolean | null };
   flags: { trader: boolean | null; quoter: boolean | null; submitReady: boolean | null; coverHaltInstruments: number | null } | null; staleFeeds: number | null;
   windows: number | null; windowsStamp: Stamp; deadman: { enabled: boolean | null; armed: boolean | null; disableAll?: boolean | null } | null; deadmanStamp: Stamp; unhedged: number | null; seats: SeatView[];
-  collectors: { total: number; ok: number; slow: number; failing: number; backedOff: number; stopped: number; waiting: number };
+  collectors: { total: number; ok: number; slow: number; failing: number; backedOff: number; stopped: number; waiting: number; notAsked: number }; login: LoginView;
 }
 export interface Master { sha: string; asOf: number }
 export interface Estate {
@@ -101,7 +168,7 @@ export interface Access {
 export interface Settings {
   source: string; paused: boolean; pausedBy: string | null; rates: { tier: string; ms: number; min: number; max: number; dflt: number }[]; nonDisplay: { site: SiteId; ids: number[] }[];
   fault: string | null; pauseSaved: boolean;
-  store: { bytes: number; capBytes: number; rows: Record<string, number>; oldestMs: number | null; faults: number; lastFault: string | null }; sites: { site: SiteId; link: Link; reads: number }[];
+  store: { bytes: number; capBytes: number; rows: Record<string, number>; oldestMs: number | null; faults: number; lastFault: string | null }; sites: { site: SiteId; link: Link; reads: number; login: LoginView }[];
 }
 export interface UsageWindow { usedPct: number | null; resetsAt: number | null; passed: boolean }
 export interface Account {
@@ -117,7 +184,7 @@ export interface Sessions { sessions: SessionRec[]; cap: number; running: number
 
 export interface AskCard {
   id: string; tool: string; site: SiteId | null; query: string | null; title: string; at: number | null; stale: boolean; lines: string[];
-  page: 'estate' | 'sites' | 'seats' | 'trading' | 'access' | 'settings' | 'knowledge'; doc: { id: number; from: number; path: string } | null; cut: boolean;
+  page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge'; doc: { id: number; from: number; path: string } | null; cut: boolean;
 }
 export interface AskCall { at: number; round: number; by: 'core' | 'ai'; tool: string; site: string | null; query: string | null; ok: boolean; card: string | null; note: string; ms: number }
 export interface AskAction { title: string; steps: string[]; why: string; cautions: string[] }
@@ -167,6 +234,13 @@ export const api = {
   positions: (site: string, book: string) => call<Positions>(`/api/live/positions?site=${encodeURIComponent(site)}&book=${encodeURIComponent(book)}`),
   pnl: () => call<PnlView>('/api/live/pnl'),
   fills: (q: Record<string, string>) => call<Fills>(`/api/live/fills?${new URLSearchParams(q).toString()}`),
+  books: (site: string) => call<Books>(`/api/live/books?site=${encodeURIComponent(site)}`),
+  hunters: (site: string) => call<Hunters>(`/api/live/hunters?site=${encodeURIComponent(site)}`),
+  rolls: (site: string) => call<Rolls>(`/api/live/rolls?site=${encodeURIComponent(site)}`),
+  volbot: (site: string) => call<VolBot>(`/api/live/volbot?site=${encodeURIComponent(site)}`),
+  reference: (site: string) => call<Reference>(`/api/live/reference?site=${encodeURIComponent(site)}`),
+  timeline: (q: Record<string, string>) => call<Timeline>(`/api/live/timeline?${new URLSearchParams(q).toString()}`),
+  logins: () => call<Logins>('/api/live/logins'),
   access: (q: Record<string, string>) => call<Access>(`/api/access?${new URLSearchParams(q).toString()}`),
   settings: () => call<Settings>('/api/settings'),
   setRates: (rates: Record<string, number>) => call<Settings>('/api/settings/rates', { rates }),

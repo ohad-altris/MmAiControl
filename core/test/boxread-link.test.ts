@@ -74,20 +74,25 @@ test('lanes: every local port is in the 46xxx range, unique, and collides with n
 
 test('links: ssh only forwards, to allowed loopback ports, on its own connection', () => {
   for (const site of SITES) {
-    const args = sshArgs(site);
+    // Without a password for the site's database there is no lane to it.
+    assert.equal(sshArgs(site).filter((x) => x.endsWith(':5432')).length, 0, 'the database lane is opened without being asked for');
+    assert.equal(forwardsFor(site).length + 1, forwardsFor(site, true).length);
+    const args = sshArgs(site, true);
     assert.equal(args[0], '-N');
     assert.equal(args.at(-1), site === 'aur' ? 'aur' : site);
     assert.equal(args.at(-2), '--');
     assert.ok(args.includes('BatchMode=yes') && args.includes('ExitOnForwardFailure=yes') && args.includes('ControlMaster=no') && args.includes('ControlPath=none'));
     for (const flag of ['-R', '-D', '-A', '-X', '-Y', '-f', '-t', '-g', '-W', '-J']) assert.ok(!args.includes(flag), `${site} uses ${flag}`);
     const specs = args.filter((_, i) => args[i - 1] === '-L');
-    assert.equal(specs.length, forwardsFor(site).length);
+    assert.equal(specs.length, forwardsFor(site, true).length);
+    assert.equal(specs.filter((x) => x.endsWith(':127.0.0.1:5432')).length, 1, 'one database lane per site');
     for (const spec of specs) {
       const m = /^127\.0\.0\.1:(\d+):127\.0\.0\.1:(\d+)$/.exec(spec);
       assert.ok(m, spec);
       assert.ok(Number(m[1]) >= LANE_MIN && Number(m[1]) <= LANE_MAX);
       assert.ok(!FORBIDDEN_REMOTE_PORTS.includes(Number(m[2])), `${spec} forwards a forbidden port`);
-      assert.ok(![5432, 4222, 6379].includes(Number(m[2])), `${spec}: database and bus lanes are not opened in this iteration`);
+      // Since iteration 4 the database lane is opened (named reads only, guard/dbread.ts). The bus and the cache are not.
+      assert.ok(![4222, 6379, 8222].includes(Number(m[2])), `${spec}: no lane is opened to the bus or the cache`);
     }
     const nonForward = args.filter((a, i) => args[i - 1] !== '-L' && args[i - 1] !== '-o' && !a.startsWith('-') && a !== args.at(-1));
     assert.deepEqual(nonForward, [], 'ssh must be given no remote command');
@@ -146,4 +151,35 @@ test('links: an ssh that exits early, or never comes up, is reported as failed',
   const st2 = await lm2.up('aur');
   assert.equal(st2.state, 'failed');
   assert.equal(slow.killed, true);
+});
+
+test('audit 4: the database lane is opened only for a site whose database a person set a password for', async () => {
+  const made: string[][] = [];
+  let want = false;
+  let listening = false;
+  const lm = new LinkManager({
+    spawn: (args) => { made.push([...args]); listening = true; const c = fakeChild(); return { ...c, kill: () => { listening = false; c.kill(); } }; },
+    probe: async () => listening, sleep: async () => undefined, withDatabase: () => want,
+  });
+  assert.equal((await lm.up('aur')).state, 'up');
+  assert.equal(made[0]?.some((a) => a.endsWith(':5432')), false, 'the database of a box was put on this PC without a password for it');
+  assert.equal(lm.carriesDatabase('aur'), false);
+  lm.down('aur');
+  assert.equal(lm.carriesDatabase('aur'), false);
+  want = true;
+  assert.equal((await lm.up('aur')).state, 'up');
+  assert.equal(made[1]?.filter((a) => a.endsWith(':127.0.0.1:5432')).length, 1);
+  assert.equal(lm.carriesDatabase('aur'), true);
+  assert.equal(lm.carriesDatabase('ny51'), false);
+  lm.down('aur');
+  assert.equal(lm.carriesDatabase('aur'), false);
+  // A question that cannot be answered is "no"; and the default is "no".
+  const odd = new LinkManager({ spawn: (args) => { made.push([...args]); listening = true; return fakeChild(); }, probe: async () => listening, sleep: async () => undefined, withDatabase: () => { throw new Error('x'); } });
+  listening = false;
+  await odd.up('ny51');
+  assert.equal(made[2]?.some((a) => a.endsWith(':5432')), false);
+  listening = false;
+  const plain = new LinkManager({ spawn: (args) => { made.push([...args]); listening = true; return fakeChild(); }, probe: async () => listening, sleep: async () => undefined });
+  await plain.up('ny5');
+  assert.equal(made[3]?.some((a) => a.endsWith(':5432')), false);
 });

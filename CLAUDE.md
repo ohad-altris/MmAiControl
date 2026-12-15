@@ -29,7 +29,7 @@ wrong command here stops quotes. On this PC, never:
 | S7 | Copy or commit `AUR-TRADER-01_BUILD_GUIDE.md`, a root `.env`, `~/.dxoeg` or any key | They hold credentials |
 | S8 | Reboot the PC or change its Windows settings | It reboots by itself every Sunday at 23:59 Israel time |
 
-The application's own ports (46100 for the interface, 46180–46394 for the lanes) are visible to every
+The application's own ports (46100 for the interface, 46180–46395 for the lanes) are visible to every
 Windows user of this PC. The interface must have a login before it is left running. Before the first
 listen of a run, confirm the range is free from Windows:
 `netstat -ano | findstr "LISTENING" | findstr ":46"`.
@@ -41,13 +41,13 @@ one of them relaxed is a design decision for the owner, not a code change.
 
 | # | The application never | Enforced by |
 |---|---|---|
-| L1 | Sends anything but GET to a box | `guard/transport.ts` has only `get`; `architecture.test.ts` |
+| L1 | Sends anything but GET to a box. One exception since iteration 4 (owner's design decision): the read-only login's own two calls to Sentinel, `POST /api/auth/login` and `/api/auth/refresh` | `guard/transport.ts` has `get` and `login` and nothing else; `login` takes one of those two paths on a Sentinel lane and no other; `architecture.test.ts` |
 | L2 | Opens Conduit's or Oracle's socket (ports 9090, 9200, 9201) | No lane exists for them (`sites.ts`); no socket client in the code |
 | L3 | Calls a GET that changes state: Meridian `/orders/outstanding` and `/orders/outstanding/:id`, Pulse `/dte/probe`, Pulse report downloads, Sentinel `/quoters/:id/templates` | `guard/routes.ts`: only the allow-list is sent; the never-list names these |
-| L4 | Sends a malformed or unauthenticated GET to Sentinel (a failed one writes an audit row) | Parameters validated before sending; Sentinel API routes are refused until the read-only login exists |
+| L4 | Sends a malformed or unauthenticated GET to Sentinel (a failed one writes an audit row) | Parameters and required query keys validated before sending; a route that needs the login is refused (`needs-login`) while there is no valid token, never sent without one; a Sentinel route that answered an error is not asked again for 10 minutes |
 | L5 | Stores, shows, logs or forwards a NYMEX crude price | `guard/redact.ts` scrubs every answer before anything else sees it |
 | L6 | Runs `deploy.sh`, `full_cycle.sh`, a seat tunnel script, or binds a seat port | `.claude/settings.json` deny rules; `config/workbench-settings.json` for the application's sessions and chats (pinned by `deny-rules.test.ts`; it also refuses ssh, scp, sftp and rsync to a box); the application's ports are 46100–46399 only |
-| L7 | Runs a free command on a box | `guard/boxread.ts`: a fixed list of read commands chosen by name |
+| L7 | Runs a free command on a box, or a free statement on its database | `guard/boxread.ts`: a fixed list of read commands chosen by name; `guard/dbread.ts`: a fixed list of SELECTs chosen by name |
 | L8 | Opens Remote Desktop as a seat user | There is no such feature |
 | L9 | Acts on the estate for an AI | A Claude Code chat or session works on this PC only, inside this seat's deny rules and a person's approval. Towards the estate the application gives it the Core's own read-only readings and nothing else; what should be done there is described for a person |
 
@@ -87,13 +87,13 @@ person presses "Pause all collection". These bind every change to them:
 
 | # | Collection never | Enforced by |
 |---|---|---|
-| C1 | Reaches a box except by `Guard.get` and the four named box reads | `collector.ts` is handed a Guard and a BoxReader and nothing else; `architecture.test.ts` |
+| C1 | Reaches a box except by `Guard.get`, the four named box reads and the two named database reads | `collector.ts` is handed a Guard, a BoxReader and a DbReader and nothing else; `architecture.test.ts` |
 | C2 | Asks for anything outside the plan in `collect/live.ts` (`plan()`) | `collect.test.ts` pins the list of reads; a new read is a new line there, after the route was checked for side effects |
 | C3 | Asks more often than a tier's lower bound (`RATE_BOUNDS`), whatever a person sets | `cleanRates`; the engine's metrics port serves one caller at a time, so `metrics` is never under 10 s |
 | C4 | Keeps hammering a box that is slow or down | Three slow or failed answers halve a read's rate, down to once a minute; a site where nothing answers gets health only, every 30 s; a failed link is retried after 5 s, then up to 5 min |
 | C5 | Reads while paused, or starts reading again by itself | Pause stops the schedule, makes the Guard and the box reader refuse, and closes every link in the same call; it is kept in the database, so a restart of the Core stays paused |
 | C9 | Makes a read it cannot log | A failed write to the database pauses collection in the name of the Core; a database file that cannot be opened is put aside and collection starts paused |
-| C6 | Keeps or shows a market price (bid, ask, mid, mark, last) | `collect/model.ts` copies named fields only. The desk has not ruled whether showing them is a display use (READONLYROLE-1204, section 8). The desk's own fill and order prices are kept |
+| C6 | Keeps or shows a market price (bid, ask, mid, mark, last) | `collect/model.ts` copies named fields only. The desk has not ruled whether showing them is a display use (READONLYROLE-1204, section 8). The desk's own fill and order prices are kept. Nor a figure a reference price can be worked out of: the realised P&L of the legs of an OTC deal, the total of a credit group that holds one symbol. A name from a box (a kind, a severity, a symbol) that is not a name is dropped, so a number cannot pass as one (`collect/trading.ts`) |
 | C7 | Asks for the whole desk without naming it | Meridian answers an unlabeled caller for the MM book only: positions, P&L and fills are asked with `book=physical` |
 | C8 | Lets its history grow without bound | `store/db.ts`: a time per table and a size cap (1 GiB unless `--db-cap-mb`); the boxes remain the record |
 
@@ -102,6 +102,39 @@ pause and rate settings are lost. A real recording (`npm run collect -- --live -
 the desk's positions and fills, and market prices as the boxes sent them: keep it under `var/`, which git ignores, and never commit it. The
 fixture in the repository, `fixtures/live-sample.json`, is invented data in the real shapes
 (`npm run sample` writes it).
+
+## The read-only login and the database reads (since iteration 4)
+
+The application logs in to each site's Sentinel as the fixed user `control.center` (role `readonly`:
+Sentinel and Meridian refuse it everything but GET) and reads two fixed statements from each box's
+database as the role `ai_read`. Until a person has set a password for a site, nothing of this is
+sent there and the pages say "not read". These bind every change:
+
+| # | The login and the database reads never | Enforced by |
+|---|---|---|
+| R1 | Take a user name, a role or a database name from anywhere but the source (`sites.ts`) | `CONTROL_USER`, `DB_USER`, `DB_NAME`; nothing reads them from a file or an argument |
+| R2 | Keep a password anywhere but the private file `~/.config/mm-ai-control/estate-login.json` (mode 600, a plain file of this user, in a private folder), or take one as an argument | `guard/credentials.ts`; `npm run estate-login` asks for it on the terminal; a file with another mode, owner or a link is refused and the page says why |
+| R3 | Write, show, log or record a password or a token | The token lives in the Guard's memory only; the access log, the database, the views, the fixtures and every error text are checked for both by `login.test.ts` and `trading.test.ts` |
+| R4 | Send the token anywhere but on a route marked `needsToken`, to the site that issued it, on a Sentinel or Meridian lane of this PC | `Guard.get`; `transport.ts` (`assertToken`, `TOKEN_LANES`, no redirects) |
+| R5 | Keep a token whose role is not `readonly`, or one with less than ten minutes to live (this PC's clock ahead of the box's) | `guard.ts`: such a login is dropped and reported as a problem; a token is renewed two hours before its end, or at half its life when that is sooner |
+| R6 | Send a password Sentinel refused a second time, or try a login more often than every 30 s (then 60, 120, 300, 600 s; 90 s after a 429) | `guard.ts`; a refusal that arrives during a pause is remembered too; Sentinel's limiter allows five failures a minute. The memory is the Core's: a restart tries a refused password once more |
+| R7 | Log in where Sentinel is not known to be up, or while collection is paused | `loginTick` in `collect/live.ts`: health 200 within 90 s, link up, not paused |
+| R8 | Speak to a database in clear text or MD5, or believe a server that cannot prove it knows the password | `guard/pgwire.ts`: SCRAM-SHA-256 (or trust) only, the server's signature is checked |
+| R9 | Run a statement that is not on the list, that writes, that names a denied table, that reads a large table whole, or that may run longer than 5 s | `guard/dbread.ts`: the runner sends only the exact text of an entry of `DB_QUERIES` (`isListed`; `assertStatement` checks the shape of the list itself), in a read-only transaction that is always rolled back, after the plan was asked and accepted (`planProblem`), with a limit in the statement and on the rows. A refused plan is asked again after ten minutes, not every minute |
+| R10 | Send a database password the server refused a second time, or give a password up for anything but a refusal | `DbReader.usable`; only the server's own "wrong password" or "not allowed" (28P01, 28000) counts: a database that is starting, full, or not the database is a failure that is tried again |
+| R11 | Open a lane to a box's database for a site whose database password nobody set | `link/manager.ts` (`withDatabase`, asked when a link is opened); `collect/live.ts` opens a site's link again when its database password is set or removed. The lane is on this PC's loopback, where every Windows user of this PC can reach it: whether the box's database trusts its own loopback without a password is to be checked on the box before a database password is set here |
+| R12 | Run a database read, or keep a session, after a pause | `PgDbRunner` counts its closes: a read that waited its turn or was still connecting when the pause came ends there; what did reach the box is logged as sent |
+
+The client of the database is the application's own (`guard/pgwire.ts`, about 300 lines over
+`node:net`), so the login adds no dependency. The lane of the database is 46x95 (`postgres` in
+`sites.ts`): the box's own loopback port, through the same ssh forward as the other lanes, and only
+when R11 allows it.
+
+What is read with the login is the list `PLAN_LOGIN` in `collect.test.ts`; a route is on it only
+after its handler in the MarketMaking source was read for side effects. Still never asked, login or
+not: Meridian's two outstanding-order lists, Pulse `/dte/probe` and report downloads, Sentinel
+`/quoters/:id/templates`. Sentinel `/quoters` and `/quoters/:id` are not asked either: the names are
+in `/quoters/configs`, and the plain list comes back emptied by the non-display scrub at AUR.
 
 ## Chats: Claude Code in the page (since 2026-12-15)
 
@@ -186,7 +219,9 @@ Remote Desktop, which is how the owner views the application.
 - Measured budgets are in `docs/ITERATION_0_RESULTS.md`. Run `npm run budget` to measure again.
 - What iteration 1 built, proved and left unproven is in `docs/ITERATION_1_RESULTS.md`; iteration 2
   (collectors, database, estate pages) is in `docs/ITERATION_2_RESULTS.md`; iteration 3 (Ask and
-  Knowledge) is in `docs/ITERATION_3_RESULTS.md`; the chats are in `docs/ITERATION_3B_RESULTS.md`.
+  Knowledge) is in `docs/ITERATION_3_RESULTS.md`; the chats are in `docs/ITERATION_3B_RESULTS.md`;
+  iteration 4 (the read-only login, the trading views, Reference, Timeline) is in
+  `docs/ITERATION_4_RESULTS.md`.
 
 ## Layout
 
@@ -197,6 +232,9 @@ core/src/guard/guard.ts      decide() and Guard.get(): the only HTTP read path
 core/src/guard/transport.ts  the only fetch; GET, 127.0.0.1, lane ports, no redirects
 core/src/guard/redact.ts     non-display scrub
 core/src/guard/boxread.ts    named ssh reads
+core/src/guard/credentials.ts the private password file of the read-only login (read, check, write)
+core/src/guard/pgwire.ts     the application's own PostgreSQL client: SCRAM-SHA-256, extended query, limits
+core/src/guard/dbread.ts     named database reads: the list, the plan check, the read-only transaction
 core/src/guard/access-log.ts every read tried, sent or refused (var/access-log/)
 core/src/link/manager.ts     ssh forwards for the lanes
 core/src/fixtures/fixture.ts record and replay
@@ -204,8 +242,9 @@ core/src/estate.ts           estate status collector
 core/src/estate-run.ts       one status run, live or replay (the status command uses it)
 core/src/collect/collector.ts the schedule: tiers, rates, back-off, pause; owns no way to reach a box
 core/src/collect/model.ts    readers from an answer to the live model; no market price is kept
+core/src/collect/trading.ts  readers for what the login opens: TRADER, blackout, Guardian, hunters, rolls, VolBot, configurations, carry, messages
 core/src/collect/live.ts     the plan (every read and its tier), the model, the views the interface reads
-core/src/store/db.ts         the local database (node:sqlite): access log, samples, fills, settings; retention and cap
+core/src/store/db.ts         the local database (node:sqlite): access log, samples, fills, events, settings; retention and cap
 core/src/store/knowledge.ts  the knowledge index (FTS5): which files, how a line is cleaned, search
 core/src/ask/engine.ts       Ask: the menu of readings, evidence cards, the prompt, checking the answer; starts nothing itself
 core/src/local/server.ts     the interface server: the only listener; API, static files, terminal channel
@@ -219,7 +258,7 @@ core/src/local/mcp.ts        the estate tools of a chat: the menu of readings, s
 core/src/local/ask.ts        which account a question runs under
 core/src/local/pty.ts        node-pty adapter (the one runtime dependency)
 core/src/local/portcheck.ts  asks Windows which ports are listening, machine-wide
-core/src/cli/                commands: estate-status, serve, user, collect
+core/src/cli/                commands: estate-status, serve, user, collect, estate-login
 core/test/                   tests (node:test)
 config/workbench-settings.json  deny rules given to every Workbench session
 ui/                          the interface (React, Vite); built to ui/dist/ and served by the Core
@@ -244,6 +283,9 @@ npm run status -- --record var/fixtures/<name>.json   # a real recording: under 
 npm run budget            # measure memory and canvas frame time on this PC
 npm run build:ui          # type-check and build the interface into ui/dist/
 npm run user -- set <name>   # create an application user or change its password (typed, never an argument)
+npm run estate-login -- set <site>      # the read-only login's password for aur, ny51 or ny5 (typed, never an argument)
+npm run estate-login -- set-db <site>   # the database read role's password for a site
+npm run estate-login -- list            # which sites have one; never the value.  remove <site> takes both away
 npm run serve             # the interface on http://127.0.0.1:46100/ ; nothing is read
 npm run serve -- --replay fixtures/live-sample.json   # the estate pages from the invented sample
 npm run serve -- --live   # LIVE: the collectors read the estate until a person pauses them
@@ -263,7 +305,8 @@ Linux with PowerShell (`Get-NetTCPConnection -State Listen`, see `docs/ITERATION
 forwards and closes them when it ends. Do not run it, or `collect --live`, while `serve --live` is
 collecting: the lanes are already held by the Core, so the second program refuses to open its own.
 
-`serve --live` makes about 440 reads a minute at the default rates (about 220 per box). It refuses
+`serve --live` makes about 480 reads a minute at the default rates (about 240 per box) without the
+login, and about 650 with it (about 325 per box): measured on the sample on 2026-12-15, not on the estate. It refuses
 to start when a lane port is already in use on this PC.
 
 ## Working rules
@@ -278,8 +321,15 @@ to start when a lane port is already in use on this PC.
   `npm run serve -- --live` touch the estate.
 - To let collection read something new: first the route into `ALLOW` as above, then one line in
   `plan()` with its tier, a narrow reader in `model.ts`, and the line in `collect.test.ts`.
+- A route that needs the login is marked `needsToken` in `ALLOW` and listed in `PLAN_LOGIN`; its reader goes
+  in `collect/trading.ts` and copies named fields only. A new database read is a name in `DB_QUERIES` with
+  named columns, a row limit and a cursor, after the table's size and indexes were looked at; never `SELECT *`.
+- Never print, log or commit `~/.config/mm-ai-control/estate-login.json`, and never put a password of the
+  estate on a command line.
 - The account folders are `~/.claude-accounts/a1..a5`. They hold the company's logins: never copy,
   commit, print or open a `.credentials.json`, and never make one of them this working session's folder.
+- A page or a card never turns "not read" into a statement: a value that was not read, or is old, is said to be so. A reason
+  given for something (a seat that is not quoting) is built only on readings that are fresh now.
 - Interface code lives in `core/src/local/` and `ui/`. It gets estate data only from the views of `collect/live.ts`.
 - To let Ask and the chats use a new reading: a name in `TOOLS`, a case in `gather` that reads a view of
   the live estate or the index and nothing else, its line in `READINGS` and in the prompt's menu, and tests. Never hand the AI a

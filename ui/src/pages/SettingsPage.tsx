@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ApiError, api, type Settings } from '../api';
 import { useNow, usePoll } from '../hooks';
-import { age, n0 } from '../live';
+import { age, loginPill, n0, when } from '../live';
 
 const TIER_TEXT: Record<string, string> = {
   fast: 'Our orders, the site gateway, the count of orders', normal: 'Positions, P&L, new fills, instrument feed state', metrics: 'Engine and Conduit metrics',
@@ -67,6 +67,15 @@ export function SettingsPage(): JSX.Element {
                   <dt>Oldest read</dt><dd>{d.store.oldestMs === null ? '—' : age(d.store.oldestMs, now)}</dd>
                 </dl>
                 <p className="note" style={{ marginBottom: 0 }}>{d.source === 'live' ? 'Kept in var/app/control.db.' : 'With this source history is kept in memory only and is gone when the Core stops.'} When the cap is reached the oldest history is dropped first. The boxes remain the record.</p>
+              </div>
+            </section>
+            <section className="card" data-card="logins">
+              <div className="hd"><h2>Read-only login</h2><span className="sp" /><span className="note">user {d.sites[0]?.login.user ?? 'control.center'} · role readonly</span></div>
+              <table className="tbl"><thead><tr><th>Site</th><th>Sentinel login</th><th>Token until</th><th>Database</th></tr></thead>
+                <tbody>{d.sites.map((x) => <tr key={x.site}><td><b>{x.site.toUpperCase()}</b></td><td>{loginPill(x.login)}{x.login.state !== 'logged in' && x.login.detail ? <span className="note"> {x.login.detail}</span> : null}{x.login.state === 'logged in' && !x.login.meridian ? <span className="pill warn">Meridian does not accept it</span> : null}</td><td className="mono">{x.login.until === null ? '—' : when(x.login.until)}</td><td>{x.login.database}</td></tr>)}</tbody></table>
+              <div className="bd">
+                {d.sites[0]?.login.problem ? <p className="banner2 warn">{d.sites[0].login.problem}.</p> : null}
+                <p className="note" style={{ margin: 0 }}>The login reads the states an operator sees (TRADER, blackout, hunters, rolls, VolBot, configurations) and can change nothing: Sentinel gives the role GET only. It is set by a person on this PC, typed and never shown: <span className="mono">npm run estate-login -- set &lt;site&gt;</span> for the login, <span className="mono">set-db &lt;site&gt;</span> for the database role. A password Sentinel refused is not sent again until it is set anew. A lane to a box's database is opened only for a site whose database password is set; it is on this PC's loopback, like every lane, where each Windows user of this PC can reach it.</p>
               </div>
             </section>
             <section className="card">

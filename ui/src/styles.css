@@ -278,3 +278,9 @@ mark{background:rgba(56,189,248,.22);color:var(--ink);border-radius:2px;padding:
   .chatfoot{padding:8px 8px 6px}.chatfoot .foot .sent{display:none}
   .stephead .peek{display:none}
 }
+
+/* Iteration 4: why a seat is dark, the density strip of the timeline, a row that is over. */
+.why{margin-top:10px;padding:8px 10px;border:1px solid var(--line2);border-left:3px solid var(--warn);border-radius:5px;font-size:12.5px}
+.why ul{margin:4px 0 0;padding-left:18px}
+svg.density{display:block} svg.density rect{fill:var(--accent);opacity:.7} svg.density rect.bad{fill:var(--bad);opacity:.95}
+.tbl tr.dim td{opacity:.55}

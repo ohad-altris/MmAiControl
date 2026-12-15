@@ -57,7 +57,17 @@ test('HTTP leaves the application only through the Guard transport', () => {
   assert.equal(chatHost.match(/['"](node:)?http['"]/g)?.length, 1);
   assert.ok(chatHost.includes("{ mcpServers: { estate: { type: 'http', url: `http://127.0.0.1:${this.o.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }"), 'the estate tools of a chat are no longer the Core\'s own loopback address');
   assert.equal(chatHost.match(/https?:\/\//g)?.length, 1, 'the chat host names another address');
-  only(/['"](node:)?net['"]/, ['link/manager.ts'], 'node:net');
+  // node:net is the port check of the links, and since iteration 4 the database client: one socket, to
+  // 127.0.0.1, on a database lane, and nothing else in the file dials.
+  only(/['"](node:)?net['"]/, ['link/manager.ts', 'guard/pgwire.ts'], 'node:net');
+  const wire = all.find((f) => f.rel === 'guard/pgwire.ts')?.text ?? '';
+  assert.ok(/^import \{ Socket \} from 'node:net';$/m.test(wire), 'the database client imports more than a socket');
+  assert.deepEqual([...wire.matchAll(/\.connect\(([^\n]{0,48})/g)].map((m) => m[1]), ["{ host: '127.0.0.1', port: this.target.port }, ("], 'the database client dials somewhere else');
+  assert.ok(/const DB_LANES = new Set\(SITES\.map\(\(s\) => lanePort\(s, 'postgres'\)\)\);/.test(wire) && /if \(!DB_LANES\.has\(target\.port\)\) throw/.test(wire), 'the database client no longer checks its port against the database lanes');
+  assert.ok(!/createConnection|createServer|\.listen\(|node:tls|node:dgram/.test(wire), 'the database client opens something else');
+  // The client is made in one place, the database reader of the Guard, which is made in the live estate and the collect command.
+  only(/new\s+PgSession\b/, ['guard/dbread.ts'], 'the database client');
+  only(/new\s+PgDbRunner\b/, ['collect/live.ts'], 'the database runner');
   only(/\bXMLHttpRequest\b|\baxios\b|\bgot\(/, [], 'another HTTP client');
 });
 
@@ -120,7 +130,7 @@ test('the collectors and the database have no way out of their own', () => {
   // box reader. It never calls them: every line that names one is one of these.
   const handOver = [
     /^\s*readonly (transport|runner)\?: /, /^\s*let transport = o\.transport; let runner = o\.runner;$/, /^\s*transport \?\?= new (ReplayTransport|LiveTransport)\(/,
-    /^\s*runner \?\?= new (ReplayBoxRunner|SshBoxRunner)\(/, /^\s*this\.guard = new Guard\(\{ transport, log: this\.store, now: this\.now \}\);$/, /^\s*this\.box = new BoxReader\(runner, this\.store, this\.now\);$/,
+    /^\s*runner \?\?= new (ReplayBoxRunner|SshBoxRunner)\(/, /^\s*this\.guard = new Guard\(\{ transport, log: this\.store, now: this\.now, credentials: creds \}\);$/, /^\s*this\.box = new BoxReader\(runner, this\.store, this\.now\);$/,
     /^\s*(\/\*\*|\*|\/\/) /, /^import /,
   ];
   const liveFile = all.find((x) => x.rel === 'collect/live.ts');
@@ -131,10 +141,20 @@ test('the collectors and the database have no way out of their own', () => {
   // In collect/ a box is asked in one file only, the scheduler, and only through the Guard and the box reader.
   for (const f of inner.filter((x) => x.rel.startsWith('collect/'))) {
     const asks = [...f.text.matchAll(/\.\s*(get|read|run)\s*\(/g)].length;
-    const known = f.rel === 'collect/collector.ts' ? [...f.text.matchAll(/this\.o\.guard\.get\(|this\.o\.box\.read\(|this\.run\(s, sl\)/g)].length
+    const known = f.rel === 'collect/collector.ts' ? [...f.text.matchAll(/this\.o\.guard\.get\(|this\.o\.box\.read\(|this\.o\.db\.read\(|this\.run\(s, sl\)/g)].length
       : [...f.text.matchAll(/(?:\?|\b(?:lastSample|linkRtt|filled|seatOf))\.get\(/g)].length; // look-ups in a Map
     assert.equal(asks, known, `${f.rel} calls get, read or run on something this test does not know`);
   }
+  // The database runner and the passwords are handed over the same way: made here, given to the Guard and the database reader, never called.
+  const handDb = [/^\s*readonly (dbRunner|credentials)\?: /, /^\s*let dbRunner = o\.dbRunner; let creds = o\.credentials;$/, /^\s*dbRunner \?\?= new (ReplayDbRunner\(f, |PgDbRunner\(\);$)/,
+    /^\s*creds \?\?= (f\.login \? fixedCredentials\(|new FileCredentials\(\);$)/, /^\s*this\.creds = creds;$/, /^\s*this\.guard = new Guard\(\{ transport, log: this\.store, now: this\.now, credentials: creds \}\);$/,
+    /^\s*this\.db = new DbReader\(dbRunner, creds, this\.store, this\.now\);$/, /^\s*private readonly creds: Credentials/, /this\.creds\.problem\(\)/, /^\s*(\/\*\*|\*|\/\/) /, /^import /];
+  for (const line of liveFile.text.split('\n')) {
+    if (/\b(dbRunner|creds|DbRunner|credentials)\b/.test(line)) assert.ok(handDb.some((re) => re.test(line)), `collect/live.ts uses the database runner or the passwords itself: ${line.trim().slice(0, 100)}`);
+  }
+  // A password is asked for in two files of the Guard and nowhere else; the live estate asks only whether the file is in order.
+  only(/\.password\(\s*\w/, ['guard/guard.ts', 'guard/dbread.ts'], 'a password of the estate');
+  only(/\.login\(\s*`/, ['guard/guard.ts'], 'the login call');
   only(/['"]node:sqlite['"]/, ['store/db.ts', 'store/knowledge.ts'], 'SQLite');
   // The database is given values, never a statement: no SQL text is built from a variable outside two fixed table lists.
   const db = all.find((x) => x.rel === 'store/db.ts');
@@ -185,7 +205,7 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
   }
   // The engine sees the live estate as a type, and calls only its views.
   assert.ok(/import type \{ LiveEstate \} from '\.\.\/collect\/live\.js';/.test(engine.text), 'the engine imports more than the type of the live estate');
-  const VIEWS = ['overview', 'siteDetail', 'seats', 'positions', 'pnl', 'fills', 'access', 'settings'];
+  const VIEWS = ['overview', 'siteDetail', 'seats', 'positions', 'pnl', 'fills', 'access', 'settings', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'logins'];
   const calls = [...engine.text.matchAll(/\blive\.(\w+)\s*\(/g)].map((m) => m[1] as string);
   assert.ok(calls.length >= 8);
   for (const c of calls) assert.ok(VIEWS.includes(c), `the engine calls live.${c}()`);
@@ -358,12 +378,28 @@ test('no socket client exists', () => {
   assert.ok(!/new\s+WebSocket|\bconnect\s*\(|createConnection|['"]node:(net|http|tls)['"]/.test(channel.text), 'the terminal channel can dial out');
 });
 
-test('only GET exists as a method', () => {
-  // The interface server accepts POST from its own page. Nothing in the source sends one.
-  only(/['"`](POST|post)['"`]/, ['local/server.ts'], 'POST');
+test('only GET exists as a method, but for the two calls of the read-only login', () => {
+  // The interface server accepts POST from its own page. The transport sends one, in one function, to the
+  // two paths of the login on a Sentinel lane (the planned exception of hard limit L1): each send is pinned here.
+  only(/['"`](POST|post)['"`]/, ['local/server.ts', 'guard/transport.ts'], 'POST');
+  const tr = all.find((f) => f.rel === 'guard/transport.ts')?.text ?? '';
+  assert.equal(tr.match(/method: 'POST'/g)?.length, 2, 'the transport sends POST in another place');
+  const loginFn = tr.slice(tr.indexOf('  async login(url: string, body: LoginBody'), tr.indexOf('  private async send('));
+  assert.equal(loginFn.match(/method: 'POST'/g)?.length, 2, 'POST is sent outside the login call');
+  assert.ok(loginFn.includes('const u = assertLoginUrl(url, body);') && loginFn.indexOf('assertLoginUrl') < loginFn.indexOf("method: 'POST'"), 'the login call no longer checks its address first');
+  assert.ok(tr.includes("export const LOGIN_PATH = '/api/auth/login';") && tr.includes("export const REFRESH_PATH = '/api/auth/refresh';"));
+  assert.ok(/if \(!SENTINEL_LANES\.has\(Number\(u\.port\)\) \|\| u\.search !== ''\) throw/.test(tr) && /if \(u\.pathname !== want\) throw/.test(tr), 'the login call may go to another path or service');
+  assert.equal(tr.match(/\bfetch\(/g)?.length, 1, 'the transport fetches in a second place');
+  // The body of a login is the fixed name and the password, built in one place; nothing else is ever posted.
+  assert.equal(tr.match(/JSON\.stringify\(/g)?.length, 1);
+  assert.ok(tr.includes('body: JSON.stringify({ username: body.username, password: body.password })'));
+  // The Guard is the only caller, with the fixed user name.
+  const guardFile = all.find((f) => f.rel === 'guard/guard.ts')?.text ?? '';
+  assert.equal(guardFile.match(/\.transport\.login\(/g)?.length, 1, 'the login is called in a second place');
+  assert.ok(guardFile.includes('{ username: CONTROL_USER, password'), 'the login is made under another name');
   only(/['"`](PUT|PATCH|DELETE|OPTIONS|CONNECT|put|patch|delete)['"`]/, [], 'a write method');
   for (const f of all) {
-    for (const m of f.text.matchAll(/\bmethod\s*:\s*['"`]?(\w+)/g)) assert.equal(m[1], 'GET', `${f.rel} sets method ${m[1]}`);
+    for (const m of f.text.matchAll(/\bmethod\s*:\s*['"`]?(\w+)/g)) assert.ok(m[1] === 'GET' || (f.rel === 'guard/transport.ts' && m[1] === 'POST'), `${f.rel} sets method ${m[1]}`);
   }
 });
 
