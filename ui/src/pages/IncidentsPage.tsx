@@ -80,7 +80,7 @@ function Detail({ id, replay, reload, source, clearS }: { id: number; replay: nu
           {d.closed === null && d.unknownSince !== null ? ' Since then the reading has been old or collection paused: whether the condition still holds is not known.' : ''}</p>
       </div>
       {live ? (
-        <div className="bd row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <div className="bd row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button className="tbtn" disabled={busy || d.acked !== null} title="Says that a person has seen it. It stays open." onClick={() => { act(api.incidentAck(d.id), 'Not saved.'); }}>{d.acked !== null ? 'Acknowledged' : 'Acknowledge'}</button>
           <button className="tbtn" disabled={busy || d.closed !== null} title="Closes it by hand. While its condition still holds it is not opened again; once the condition has cleared, a new occurrence is a new incident."
             onClick={() => { if (confirm('Close this incident by hand? While its condition still holds, the Watcher will not open it again.')) act(api.incidentClose(d.id), 'Not closed.'); }}>Close</button>
@@ -128,11 +128,11 @@ export function IncidentsPage({ estate, selected }: { estate: Estate | null; sel
       {d && replay === null && d.blind ? <p className="banner2 warn" data-watch="blind">The Watcher is not judging the estate now: {d.blind}. No incident about the estate opens or closes by itself; one shown as open was open when it was last checked. What is about this PC (collection that stopped itself, the Claude accounts) is still judged.</p> : null}
       {d && replay === null && !d.blind && note !== null ? <p className="banner2 warn" data-watch="behind">What is listed may be behind: {note}.</p> : null}
       {replay !== null ? <p className="banner2">The incidents as they stood at the moment shown: which had been opened and were not closed then, without what was done to them afterwards. The words of an incident are those of the last time its condition was seen. Whether an incident was being checked at that very moment is not kept{d?.replay?.covered === false ? ', and the application was not looking at this moment: nothing was judged then' : ''}.</p> : null}
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
         <div className="tabs" role="group" aria-label="Which incidents">{STATES.map(([v, l]) => <button key={v} aria-pressed={open === v} className={open === v ? 'on' : ''} onClick={() => { setOpen(v); }}>{l}</button>)}</div>
-        <label className="row" style={{ gap: 6 }}>Site<select aria-label="Site" value={site} onChange={(e) => { setSite(e.target.value); }}><option value="">All</option><option value="aur">AUR</option><option value="ny51">NY51</option><option value="ny5">NY5</option></select></label>
-        <label className="row" style={{ gap: 6 }}>Severity<select aria-label="Severity" value={severity} onChange={(e) => { setSeverity(e.target.value); }}><option value="">All</option>{SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
-        <label className="row" style={{ gap: 6 }}>Rule<select aria-label="Rule" value={rule} onChange={(e) => { setRule(e.target.value); }}><option value="">All</option>{(rules.data?.rules ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Site<select aria-label="Site" value={site} onChange={(e) => { setSite(e.target.value); }}><option value="">All</option><option value="aur">AUR</option><option value="ny51">NY51</option><option value="ny5">NY5</option></select></label>
+        <label className="row" style={{ gap: 8 }}>Severity<select aria-label="Severity" value={severity} onChange={(e) => { setSeverity(e.target.value); }}><option value="">All</option>{SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Rule<select aria-label="Rule" value={rule} onChange={(e) => { setRule(e.target.value); }}><option value="">All</option>{(rules.data?.rules ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
         <span className="sp" /><a href="#/settings" className="note">Rules and limits are in Settings</a>
       </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
@@ -158,7 +158,7 @@ export function IncidentsPage({ estate, selected }: { estate: Estate | null; sel
         </section>
         {id !== null ? <Detail key={id} id={id} replay={replay} reload={r.reload} source={d?.source ?? 'off'} clearS={rules.data?.clearS ?? 20} /> : null}
       </div>
-      {rules.data ? <p className="note" style={{ marginTop: 10 }}>Not watched, because the application reads nothing it could rest on: {rules.data.notWatched.map((n) => n.name).join(' · ')}. {d?.source === 'live' ? 'An incident is kept on this PC for 90 days after it closed.' : 'With this source the incidents are kept in memory only and are gone when the Core stops.'}</p> : null}
+      {rules.data ? <p className="note" style={{ marginTop: 12 }}>Not watched, because the application reads nothing it could rest on: {rules.data.notWatched.map((n) => n.name).join(' · ')}. {d?.source === 'live' ? 'An incident is kept on this PC for 90 days after it closed.' : 'With this source the incidents are kept in memory only and are gone when the Core stops.'}</p> : null}
     </>
   );
 }

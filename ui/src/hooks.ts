@@ -139,3 +139,22 @@ export function useChat(id: string | null): { chat: ChatSummary | null; items: C
   }, [id]);
   return state;
 }
+
+/**
+ * The width of a box in whole pixels, followed as it changes. A chart is drawn at this width, one unit for one pixel,
+ * so that its text is the size it says and its edges fall on pixels: a drawing stretched to fit is soft.
+ */
+export function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
+  // The box is kept as state, so the watch is made once per box (also one that appears later), not at every drawing.
+  const [el, setEl] = useState<T | null>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    if (!el) return;
+    const fit = (): void => { const n = Math.floor(el.clientWidth); setW((was) => (was === n ? was : n)); };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => { ro.disconnect(); };
+  }, [el]);
+  return [setEl, w];
+}

@@ -76,8 +76,8 @@ export function DevelopmentPage(): JSX.Element {
       <p className="sub">What this PC knows about the code: the two clones, the build every box runs, the migrations and the program records. Always about now. To work on the code, open a chat in the <a href="#/code">Workbench</a> or a session in the <a href="#/workbench">Terminal</a>.</p>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <div className="grid2">{d.repos.map((x) => <Clone key={x.name} r={x} now={now} />)}</div>
-      <div style={{ marginTop: 14 }}><Builds b={d.builds} now={now} /></div>
-      <div className="grid2" style={{ marginTop: 14 }}>
+      <div style={{ marginTop: 16 }}><Builds b={d.builds} now={now} /></div>
+      <div className="grid2" style={{ marginTop: 16 }}>
         <section className="card" data-card="branches">
           <div className="hd"><h2>Branches at origin</h2><span className="sp" /><span className="note">MarketMaking{mm?.fetchedAt ? ` · as of ${age(mm.fetchedAt, now)}` : ''}</span></div>
           <div className="scroll" style={{ maxHeight: 320 }}><table className="tbl" data-table="branches">
@@ -103,7 +103,7 @@ export function DevelopmentPage(): JSX.Element {
           <div className="bd note">The newest twelve, by file name, in the working tree of the clone as it is checked out now. Which of them each box has applied is not read (see below).</div>
         </section>
       </div>
-      <section className="card" style={{ marginTop: 14 }} data-card="records">
+      <section className="card" style={{ marginTop: 16 }} data-card="records">
         <div className="hd"><h2>Program records</h2><span className="sp" /><span className="note">{d.records.length} in the index{d.index.builtAt ? ` · built ${age(d.index.builtAt, now)}` : ''}</span></div>
         <div className="bd row" style={{ flexWrap: 'wrap', gap: 6 }}>
           <input aria-label="Find a record by name" placeholder="Find by name" value={find} onChange={(e) => { setFind(e.target.value); }} style={{ width: 200 }} />
@@ -116,7 +116,7 @@ export function DevelopmentPage(): JSX.Element {
         </table></div>
         <div className="bd note">From the knowledge index of this PC: the records as they are in the clone's working tree. A record opens in <a href="#/knowledge">Knowledge</a>, cleaned as every indexed file is.</div>
       </section>
-      <section className="card" style={{ marginTop: 14 }} data-card="not-read">
+      <section className="card" style={{ marginTop: 16 }} data-card="not-read">
         <div className="hd"><h2>Not read</h2></div>
         <div className="bd"><dl className="kv wide">{d.notRead.map((x) => <div key={x.what} style={{ display: 'contents' }}><dt>{x.what}</dt><dd className="note">{x.why}</dd></div>)}</dl></div>
       </section>

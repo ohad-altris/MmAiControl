@@ -81,7 +81,7 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
         {work.map((s) => (
           <button key={s.id} className="sess" aria-current={s.id === selected} onClick={() => { pick(s.id); }}>
             <span className="t">{s.title}</span>
-            <span className="row" style={{ gap: 5 }}>
+            <span className="row" style={{ gap: 8 }}>
               <span className={`pill ${s.state === 'running' ? 'ok' : 'off'}`}>{s.state}</span><span className="pill">{s.repo}{s.repo && data?.branches?.[s.repo] ? ` · ${data.branches[s.repo]}` : ''}</span><span className="pill acc">{label(s.account)}</span>{s.remote && <span className="pill" title="Started with Remote Control">phone</span>}
             </span>
             <span className="note">active {ago(Date.parse(s.lastActiveAt), now)}</span>
@@ -100,7 +100,7 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
             {curAccount && <div className="g2"><Gauge name="5-hour" w={curAccount.usage.fiveHour} now={now} stop={100} /></div>}
             <span className="sp" />
             {allOthers.length > 0 && (
-              <span className="row" style={{ gap: 6 }}>
+              <span className="row" style={{ gap: 8 }}>
                 <select aria-label="Continue on another account" value={target} onChange={(e) => { setTarget(e.target.value); }}>
                   <option value="">Continue on…</option>
                   {allOthers.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %</option>)}

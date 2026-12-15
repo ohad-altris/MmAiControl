@@ -27,13 +27,13 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
   const rows = (d?.rows ?? []).filter((p) => flat || p.netFutures !== 0 || p.netEtf !== 0 || p.netRevcon !== 0 || p.netRevconStock !== 0);
   return (
     <>
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/positions/${s}/physical`; }} />
-        <label className="row" style={{ gap: 6 }} title="Whole desk, or the instruments one seat owns in the site's catalogue. A seat's own book can differ: it is on the Books tab.">Instruments of
+        <label className="row" style={{ gap: 8 }} title="Whole desk, or the instruments one seat owns in the site's catalogue. A seat's own book can differ: it is on the Books tab.">Instruments of
           <select value={book} onChange={(e) => { location.hash = `#/trading/positions/${site}/${e.target.value}`; }}>
             {[...new Set([...(d?.books ?? ['physical']), book])].map((b) => <option key={b} value={b}>{BOOK_LABEL[b] ?? b}</option>)}
           </select></label>
-        <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={flat} onChange={(e) => { setFlat(e.target.checked); }} />show flat positions with P&amp;L</label>
+        <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={flat} onChange={(e) => { setFlat(e.target.checked); }} />show flat positions with P&amp;L</label>
         <span className="sp" />
         {d ? <V stamp={d.stamp} now={now}><span className="note">read {age(d.stamp.at, now)}</span></V> : null}
       </div>
@@ -41,7 +41,7 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
       {d?.error && d.stamp.stale ? <p className="banner2 warn">The last read failed: {d.error}.</p> : null}
       <section className="card">
         <div className="hd"><h2>{SITE_NAME[site]} · {BOOK_LABEL[book] ?? book}</h2><span className="sp" />
-          {d ? <span className="row" style={{ gap: 14 }}><span>realised <Money v={d.totals.realised} /></span><span>open <Money v={d.totals.unrealised} /></span><span>total <b><Money v={d.totals.total} /></b></span>
+          {d ? <span className="row" style={{ gap: 16 }}><span>realised <Money v={d.totals.realised} /></span><span>open <Money v={d.totals.unrealised} /></span><span>total <b><Money v={d.totals.total} /></b></span>
             {d.unhedged > 0 ? <a className="pill warn" href={`#/sites/${site}`}>{d.unhedged} unhedged lots</a> : null}</span> : null}</div>
         <div className="scroll"><table className="tbl" data-table="positions">
           <thead><tr><th>Instrument</th><th title="The seat that owns the instrument in the site's catalogue">Owner seat</th><th>Net</th><th className="num">Avg entry</th><th className="num">Realised</th><th className="num">Open</th><th className="num">Total</th><th /></tr></thead>
@@ -58,7 +58,7 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
           </tbody>
         </table></div>
       </section>
-      <p className="note" style={{ marginTop: 10 }}>Market prices (bid, ask, last) are not shown or kept: whether this application may display them has not been decided by the desk. Average entry is the desk's own fill price.</p>
+      <p className="note" style={{ marginTop: 12 }}>Market prices (bid, ask, last) are not shown or kept: whether this application may display them has not been decided by the desk. Average entry is the desk's own fill price.</p>
     </>
   );
 }
@@ -78,7 +78,7 @@ function PnlView(): JSX.Element {
                 <>
                   <div className="big"><V stamp={s.stamp} now={now}><Money v={s.pnl.total} /></V></div>
                   <div className="note">realised <Money v={s.pnl.realised} /> · open <Money v={s.pnl.unrealised} />{s.pnl.basis !== 0 ? <> · basis <Money v={s.pnl.basis} /></> : null}</div>
-                  <div style={{ margin: '10px 0' }}><Spark points={s.series} width={300} height={56} label={`${s.site.toUpperCase()} total P&L since this application began reading, up to twelve hours`} zero /></div>
+                  <div style={{ margin: '10px 0' }}><Spark points={s.series} fit width={300} height={72} label={`${s.site.toUpperCase()} total P&L since this application began reading, up to twelve hours`} zero /></div>
                   <table className="tbl">
                     <thead><tr><th title="By the seat that owns each instrument in the site's catalogue; not the seat's own book">Owner seat</th><th className="num">Positions</th><th className="num">Realised</th><th className="num">Open</th><th className="num">Total</th></tr></thead>
                     <tbody>{s.bySeat.map((b) => <tr key={b.group}><td>{b.label}</td><td className="num mono">{b.positions}</td><td className="num"><Money v={b.realised} /></td><td className="num"><Money v={b.unrealised} /></td><td className="num"><Money v={b.total} /></td></tr>)}</tbody>
@@ -89,7 +89,7 @@ function PnlView(): JSX.Element {
           </section>
         ))}
       </div>
-      <p className="note" style={{ marginTop: 10 }}>The totals are Meridian's own for the whole desk. The chart is only as long as this application has been reading: the boxes remain the record.</p>
+      <p className="note" style={{ marginTop: 12 }}>The totals are Meridian's own for the whole desk. The chart is only as long as this application has been reading: the boxes remain the record.</p>
     </>
   );
 }
@@ -106,10 +106,10 @@ function FillsView({ site, seat }: { site: string; seat: string }): JSX.Element 
   const go = (s: string, g: string): void => { location.hash = `#/trading/fills/${s}/${g}`; };
   return (
     <>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <label className="row" style={{ gap: 6 }}>Site<select value={site} onChange={(e) => { go(e.target.value, seat); }}><option value="all">All</option>{SITES.map(([s, l]) => <option key={s} value={s}>{l}</option>)}</select></label>
-        <label className="row" style={{ gap: 6 }}>Seat<select value={seat} onChange={(e) => { go(site, e.target.value); }}><option value="all">All</option>{Object.entries(BOOK_LABEL).filter(([k]) => k !== 'physical').map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-        <label className="row" style={{ gap: 6 }}>Strategy<select value={strategy} onChange={(e) => { setStrategy(e.target.value); }}><option value="">All</option>{[...new Set([...(d?.strategies ?? []), ...(strategy ? [strategy] : [])])].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <label className="row" style={{ gap: 8 }}>Site<select value={site} onChange={(e) => { go(e.target.value, seat); }}><option value="all">All</option>{SITES.map(([s, l]) => <option key={s} value={s}>{l}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Seat<select value={seat} onChange={(e) => { go(site, e.target.value); }}><option value="all">All</option>{Object.entries(BOOK_LABEL).filter(([k]) => k !== 'physical').map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Strategy<select value={strategy} onChange={(e) => { setStrategy(e.target.value); }}><option value="">All</option>{[...new Set([...(d?.strategies ?? []), ...(strategy ? [strategy] : [])])].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
         <span className="sp" />
         {(d?.sites ?? []).filter((s) => s.total !== null).map((s) => <span key={s.site} className="note"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span> <V stamp={s.stamp} now={now}>{n0(s.total)} in session {s.sessionDate ?? ''}</V></span>)}
       </div>
@@ -130,7 +130,7 @@ function FillsView({ site, seat }: { site: string; seat: string }): JSX.Element 
         </table></div>
         {d?.more ? <div className="bd note">Showing the newest 300 that match. Narrow the filters to see older ones.</div> : null}
       </section>
-      <p className="note" style={{ marginTop: 10 }}>Fills are the desk's own executions, kept here for 90 days. Executed hunts are on the Hunters tab.</p>
+      <p className="note" style={{ marginTop: 12 }}>Fills are the desk's own executions, kept here for 90 days. Executed hunts are on the Hunters tab.</p>
     </>
   );
 }

@@ -25,7 +25,7 @@ function Status({ s, onBuilt }: { s: KnowledgeStatus; onBuilt: () => void }): JS
   const rebuild = (): void => { setBusy(true); setError(null); api.knowledgeRebuild().then(onBuilt, (e: unknown) => { setError(e instanceof Error ? e.message : 'failed'); }).finally(() => { setBusy(false); }); };
   const missing = s.roots.filter((r) => !r.present).map((r) => r.name);
   return (
-    <section className="card" style={{ marginBottom: 14 }} data-knowledge-status>
+    <section className="card" style={{ marginBottom: 16 }} data-knowledge-status>
       <div className="bd row">
         <span className={`pill ${s.ready ? 'ok' : 'warn'}`}>{s.ready ? '● index ready' : s.building ? 'building…' : '▲ not built'}</span>
         <span className="note">{s.byKind.record} records · {s.byKind.runbook} runbooks · {s.byKind.registry} registries · {s.byKind.doc} documents · built {age(s.builtAt, now)}</span>
@@ -83,7 +83,7 @@ export function KnowledgePage({ parts }: { parts: string[] }): JSX.Element {
       {d ? <Status s={d.status} onBuilt={r.reload} /> : null}
       {docId !== null ? <Doc id={docId} from={docFrom} /> : (
         <>
-          <div className="row" style={{ marginBottom: 10 }}>
+          <div className="row" style={{ marginBottom: 12 }}>
             <input aria-label="Search the records" autoFocus value={text} maxLength={200} placeholder="A record id, a reason code, a few words…" style={{ flex: '1 1 320px', maxWidth: 560 }} onChange={(e) => { setText(e.target.value); }} />
             <Tabs label="Kind" value={kind} options={KINDS} onChange={setKind} />
           </div>

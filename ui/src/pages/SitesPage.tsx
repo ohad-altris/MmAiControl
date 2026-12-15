@@ -31,8 +31,10 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
                   <td><span className={`pill ${s.state === '200' ? 'ok' : s.state === 'not read' ? 'off' : 'bad'}`}>{s.state === '200' ? '● 200' : s.state === 'not read' ? '○ not read' : `✕ ${s.state}`}</span>{s.at !== null && s.stale ? <span className="pill warn">stale · {age(s.at, now)}</span> : null}</td>
                   <td className="num mono">{s.ms === null ? '—' : `${s.ms} ms`}</td>
                   <td className="mono">{sha ? sha.slice(0, 9) : '—'}{' '}{s.build?.dirty ? <span className="pill bad">dirty</span> : null}{sha && master && sha !== master.sha ? <span className="pill warn">not master</span> : null}</td>
-                  <td className="note">{Object.entries(s.checks).filter(([k, v]) => v.length < 14 && k !== 'service' && k !== 'status').slice(0, 7).map(([k, v]) => <span key={k} className={/^(down|error|fail|false|unhealthy|disconnected|not_|degraded|stale)/i.test(v) ? 'neg' : ''}>{/^(down|error|fail|false|unhealthy|disconnected|not_|degraded|stale)/i.test(v) ? '✕ ' : ''}{k} {v}{'  '}</span>)}</td>
-                  <td><Spark points={s.latency} width={150} height={26} unit=" ms" label={`${s.label} answer time`} /></td>
+                  <td className="checks">{Object.entries(s.checks).filter(([k, v]) => v.length < 14 && k !== 'service' && k !== 'status').slice(0, 7)
+                    .map(([k, v]) => ({ k, v, bad: /^(down|error|fail|false|unhealthy|disconnected|not_|degraded|stale)/i.test(v) })).sort((a, b) => Number(b.bad) - Number(a.bad))
+                    .map(({ k, v, bad }) => <span key={k} className={`pill ${bad ? 'bad' : 'off'}`}>{bad ? '✕ ' : ''}{k} {v}</span>)}</td>
+                  <td><Spark points={s.latency} width={150} height={30} unit=" ms" label={`${s.label} answer time`} /></td>
                 </tr>
               );
             })}</tbody>
@@ -52,7 +54,7 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
             <dt>Built</dt><dd>{d.builtAt ?? '—'}</dd>
             <dt>Gateway</dt><dd><V stamp={d.gatewayStamp} now={now}>{d.gateway ?? '—'}</V></dd>
             <dt>Engine flags</dt><dd><V stamp={d.engineStateStamp} now={now}>
-              <span className="row" style={{ gap: 5 }}><OnOff on={d.engineState?.traderEnabled} yes="trader on" no="trader off" /><OnOff on={d.engineState?.submitReady} yes="can submit" no="cannot submit" /><OnOff on={d.engineState?.gatewayOpen} yes="gateway open" no="gateway closed" />
+              <span className="row" style={{ gap: 8 }}><OnOff on={d.engineState?.traderEnabled} yes="trader on" no="trader off" /><OnOff on={d.engineState?.submitReady} yes="can submit" no="cannot submit" /><OnOff on={d.engineState?.gatewayOpen} yes="gateway open" no="gateway closed" />
                 <span className="pill" title="apex_quoter_enabled, as the engine reports it">quoter flag {d.engineState?.quoterEnabled === null || d.engineState?.quoterEnabled === undefined ? '?' : d.engineState.quoterEnabled ? '1' : '0'}</span></span></V></dd>
             <dt>Orders resting</dt><dd><V stamp={d.engineStateStamp} now={now}>{n0(d.engineState?.resting)} instruments · {n0(d.engineState?.restingQty)} lots{' '}{(d.engineState?.tpsHeld ?? 0) > 0 ? <span className="pill warn">{d.engineState?.tpsHeld} held by the rate limit</span> : null}</V></dd>
             <dt>Market data</dt><dd><V stamp={d.engineStateStamp} now={now}>{d.engineState ? (d.engineState.staleFeeds === 0 ? 'every instrument ticked in the last minute' : <span className="pill warn">{d.engineState.staleFeeds} instruments with no tick for a minute</span>) : '—'}</V></dd>
@@ -65,11 +67,11 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
           </dl></div>
         </section>
       </div>
-      <div className="grid2" style={{ marginTop: 14 }}>
+      <div className="grid2" style={{ marginTop: 16 }}>
         <section className="card">
           <div className="hd"><h2>Link from this PC</h2><span className="sp" /><span className="note">{d.link.phase === 'up' ? `up · ${d.link.rttMs ?? '?'} ms now` : d.link.detail}</span></div>
           <div className="bd">
-            <Spark points={rtt} width={520} height={70} unit=" ms" label="Round trip to the box, last six hours" zero />
+            <Spark points={rtt} fit width={520} height={96} unit=" ms" label="Round trip to the box, last six hours" zero />
             <p className="note" style={{ margin: '6px 0 0' }}>Round trip of Meridian's health call through the link, last six hours.{drops > 0 ? ` The link was down at ${drops} of the samples.` : ''}</p>
           </div>
         </section>
@@ -83,7 +85,7 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
           )}
         </section>
       </div>
-      <section className="card" style={{ marginTop: 14 }}>
+      <section className="card" style={{ marginTop: 16 }}>
         <div className="hd"><h2>What is read here, and how often</h2><span className="sp" /><span className="note">{d.collectors.ok} of {d.collectors.total} on time</span></div>
         <div className="scroll"><table className="tbl">
           <thead><tr><th>Read</th><th>Tier</th><th>State</th><th className="num">Every</th><th className="num">Last answer</th><th>When</th><th className="num">Runs</th><th className="num">Failed</th></tr></thead>

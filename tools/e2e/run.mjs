@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const PORT = 46100;
+// 46100 unless another port of the interface's range is named: the application itself may be running on 46100.
+const PORT = Number(process.env.E2E_PORT ?? 46100);
+if (!Number.isInteger(PORT) || PORT < 46100 || PORT > 46179) throw new Error('E2E_PORT must be 46100 to 46179');
 const BASE = `http://127.0.0.1:${PORT}`;
 const PASSWORD = 'e2e test password 1';
 const shots = join(ROOT, 'var', 'e2e');
@@ -238,8 +240,9 @@ try {
 
   await step('Timeline: messages, hunts and configuration versions in one stream; filters narrow it', async () => {
     await page.locator('nav.rail a', { hasText: 'Timeline' }).click();
-    await page.locator('[data-table="timeline"] tbody tr td.mono').first().waitFor({ timeout: 20000 });
+    // The sample's events carry fixed times: the span is widened first, or a day later the first 24 hours hold none of them.
     await page.getByLabel('Span', { exact: true }).selectOption('720');
+    await page.locator('[data-table="timeline"] tbody tr td.mono').first().waitFor({ timeout: 20000 });
     await page.waitForFunction(() => { const t = document.querySelector('[data-table="timeline"]')?.textContent ?? ''; return t.includes('message') && t.includes('hunt') && t.includes('configuration'); }, null, { timeout: 20000 });
     await page.locator('svg.density rect').first().waitFor();
     const all = await page.locator('[data-table="timeline"] tbody tr').count();
@@ -463,6 +466,8 @@ try {
     await page.goto(`${BASE}/#/timeline`);
     await page.locator('table[data-table="timeline"] tbody tr').first().waitFor();
     const before = problems.length;
+    // The sample's events carry fixed times (14 December 2026): a day later they are outside the page's first span of 24 hours.
+    await page.getByLabel('Span', { exact: true }).selectOption('168');
     await page.locator('table[data-table="timeline"] tbody tr button.linkbtn').first().click();
     await page.waitForFunction(() => document.querySelector('.scrub')?.getAttribute('data-replay') !== 'now');
     // The sample's events are from before this run of the Core: nothing was written down then.
@@ -942,8 +947,19 @@ try {
               if (!inside && b.right > cb.right + 1) { out.push(`<${el.tagName.toLowerCase()} class="${el.className?.baseVal ?? el.className}"> runs ${Math.round(b.right - cb.right)} px over the edge of its card`); break; }
             }
           }
+          // The type standard: no text under 12 px, and no size between two pixels (both are soft on this screen).
+          const small = new Set();
+          for (const el of document.querySelectorAll('.top *, .rail *, main *, .scrub *')) {
+            if (el.closest('.xterm') || !shown(el)) continue;
+            if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+            const px = parseFloat(getComputedStyle(el).fontSize);
+            if (px < 12 || Math.abs(px - Math.round(px)) > 0.01) small.add(`text at ${px} px: <${el.tagName.toLowerCase()} class="${el.className?.baseVal ?? el.className}"> "${el.textContent.trim().slice(0, 24)}"`);
+          }
+          for (const x of [...small].slice(0, 6)) out.push(x);
           // Pills and chips that touch or lie over each other.
-          const marks = [...document.querySelectorAll('.pill, .chip, .tbtn')].filter(shown).map((el) => ({ el, b: el.getBoundingClientRect() }));
+          // What can be seen of a mark: its box inside every box that scrolls or hides around it. A row scrolled out of its list is not on the page.
+          const seen = (el) => { let { left, top, right, bottom } = el.getBoundingClientRect(); for (let x = el.parentElement; x && x !== document.body; x = x.parentElement) { const st = getComputedStyle(x); if (st.overflowX === 'visible' && st.overflowY === 'visible') continue; const c = x.getBoundingClientRect(); left = Math.max(left, c.left); top = Math.max(top, c.top); right = Math.min(right, c.right); bottom = Math.min(bottom, c.bottom); } return { left, top, right, bottom }; };
+          const marks = [...document.querySelectorAll('.pill, .chip, .tbtn')].filter(shown).map((el) => ({ el, b: seen(el) })).filter((m) => m.b.right - m.b.left > 1 && m.b.bottom - m.b.top > 1);
           for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) {
             const p = marks[i].b; const q = marks[j].b;
             if (marks[i].el.contains(marks[j].el) || marks[j].el.contains(marks[i].el)) continue;

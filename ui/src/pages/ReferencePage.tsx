@@ -40,15 +40,15 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
       {!d ? <p className="note">Loading…</p> : view === 'quoters' ? (
         <section className="card" data-view="quoters">
           <PartHead title={`${SITE_NAME[site]} · quoter configurations`} stamp={d.quoters.stamp} error={d.quoters.error} now={now}>
-            {d.quoters.stamp.at !== null ? <span className="row" style={{ gap: 8, marginLeft: 10 }}><span className="pill ok">{d.quoters.enabled} enabled</span>{d.quoters.pending > 0 ? <span className="pill warn">{d.quoters.pending} not acknowledged by the engine</span> : null}</span> : null}</PartHead>
-          <div className="bd row"><label className="row" style={{ gap: 6 }}>Find<input value={find} onChange={(e) => { setFind(e.target.value); }} placeholder="quoter name" /></label>
-            <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={onlyOdd} onChange={(e) => { setOnlyOdd(e.target.checked); }} />only disabled or not acknowledged</label></div>
+            {d.quoters.stamp.at !== null ? <span className="row" style={{ gap: 8, marginLeft: 12 }}><span className="pill ok">{d.quoters.enabled} enabled</span>{d.quoters.pending > 0 ? <span className="pill warn">{d.quoters.pending} not acknowledged by the engine</span> : null}</span> : null}</PartHead>
+          <div className="bd row"><label className="row" style={{ gap: 8 }}>Find<input value={find} onChange={(e) => { setFind(e.target.value); }} placeholder="quoter name" /></label>
+            <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={onlyOdd} onChange={(e) => { setOnlyOdd(e.target.checked); }} />only disabled or not acknowledged</label></div>
           <div className="scroll" style={{ maxHeight: '60vh' }}><table className="tbl" data-table="quoters">
             <thead><tr><th>Quoter</th><th>Seat</th><th>State</th><th>Version</th><th className="num" title="Distance of the bid and the ask, in the quoter's own unit">Distance</th><th className="num" title="Quoted size, bid / ask">Size</th><th title="The quoter's own limits">Guards</th><th>Hunter</th><th /></tr></thead>
             <tbody>
               {cards.map((c) => (
                 <tr key={c.id}><td><b>{c.id}</b></td><td>{seatName(c.seat)}</td><td><OnOff on={c.enabled} yes="enabled" no="disabled" /></td>
-                  <td>v{c.versionId ?? '—'}{' '}{' '}{c.latestVersionId !== null && c.latestVersionId !== c.versionId ? <span className="pill warn">v{c.latestVersionId} saved</span> : null}{c.pushStatus !== null && c.pushStatus !== 'ACKNOWLEDGED' ? <span className="pill warn">{c.pushStatus}</span> : null}</td>
+                  <td>v{c.versionId ?? '—'}{' '}{' '}{c.latestVersionId !== null && c.latestVersionId !== c.versionId ? <span className="pill warn gap">v{c.latestVersionId} saved</span> : null}{c.pushStatus !== null && c.pushStatus !== 'ACKNOWLEDGED' ? <span className="pill warn">{c.pushStatus}</span> : null}</td>
                   <td className="num mono">{c.bidDistance ?? '—'} / {c.askDistance ?? '—'}</td><td className="num mono">{n0(c.bidQty ?? c.qty)} / {n0(c.askQty ?? c.qty)}</td>
                   <td className="note">{c.guards ? c.guards.enabled === false ? 'off' : `single ${n0(c.guards.maxSingle)} · out ${n0(c.guards.maxOutstanding)} · long ${n0(c.guards.maxLong)} · short ${n0(c.guards.maxShort)}` : '—'}</td>
                   <td className="note">{c.hunter ? `${c.hunter.armed ? 'armed' : 'off'} · ${c.hunter.buySteps ?? '—'}/${c.hunter.sellSteps ?? '—'} · stack ${n0(c.hunter.stack)}` : '—'}</td>
@@ -72,7 +72,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
                 {(d.carry.value ?? []).length === 0 ? none(d.carry.stamp.at !== null, 9, 'No carry reference.') : null}
               </tbody></table></div>
           </section>
-          <div className="grid2" style={{ marginTop: 14 }}>
+          <div className="grid2" style={{ marginTop: 16 }}>
             <section className="card">
               <PartHead title="MA-INT" stamp={d.maInt.stamp} error={d.maInt.error} now={now} />
               <div className="bd">{ma ? <dl className="kv"><dt>Saved</dt><dd>{n0(ma.saved)} instruments · window {n0(ma.windowMin)} min over {n0(ma.days)} days</dd><dt>Job</dt><dd>{ma.job ? `${ma.job.enabled ? 'on' : 'off'} · fires ${ma.job.fireAt ?? '—'} · last fired ${ma.job.lastFired ?? '—'}` : '—'}</dd><dt>Schema</dt><dd>{ma.schemaOk === false ? <span className="pill bad">✕ not in order</span> : ma.schemaOk === true ? 'in order' : 'not read'}</dd></dl> : <p className="note" style={{ margin: 0 }}>Not read.</p>}</div>
@@ -82,18 +82,18 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
               <div className="bd">{sg ? <dl className="kv"><dt>Single</dt><dd>{n0(sg.singleCap)} · at most {n0(sg.maxSingle)} shares</dd><dt>Outstanding</dt><dd>{n0(sg.outstandingCap)}</dd><dt>Set by</dt><dd>{sg.by ?? '—'} · {when(sg.at)}</dd></dl> : <p className="note" style={{ margin: 0 }}>Not read.</p>}</div>
             </section>
           </div>
-          <p className="note" style={{ marginTop: 10 }}>The carry figures themselves (base, NAV, dividends, rates) are reference prices and are not read. What is shown is whether the reference is of today, and whether its checks passed.</p>
+          <p className="note" style={{ marginTop: 12 }}>The carry figures themselves (base, NAV, dividends, rates) are reference prices and are not read. What is shown is whether the reference is of today, and whether its checks passed.</p>
         </>
       ) : view === 'blackout' ? (
         <div className="grid2" data-view="blackout">
           <section className="card">
-            <PartHead title={`${SITE_NAME[site]} · TRADER`} stamp={d.trader.stamp} error={d.trader.error} now={now}>{tr ? <span style={{ marginLeft: 10 }}><OnOff on={tr.enabled} yes="site on" no="site OFF" /></span> : null}</PartHead>
+            <PartHead title={`${SITE_NAME[site]} · TRADER`} stamp={d.trader.stamp} error={d.trader.error} now={now}>{tr ? <span style={{ marginLeft: 12 }}><OnOff on={tr.enabled} yes="site on" no="site OFF" /></span> : null}</PartHead>
             <table className="tbl" data-table="trader"><thead><tr><th>Seat</th><th>TRADER</th><th>Blackout switch</th><th>Set by</th></tr></thead>
               <tbody>
                 {Object.entries(tr?.groups ?? {}).map(([g, x]) => { const b = bl?.seats.find((y) => y.group === g); return <tr key={g}><td><b>{seatName(g)}</b></td><td><OnOff on={x.enabled} /></td><td><OnOff on={b?.enabled} /></td><td className="note">{x.by ?? '—'} · {when(x.at)}{b?.by ? ` | blackout ${b.by} · ${when(b.at)}` : ''}</td></tr>; })}
                 {Object.keys(tr?.groups ?? {}).length === 0 ? none(d.trader.stamp.at !== null, 4, 'No seat.') : null}
               </tbody></table>
-            <div className="bd"><PartHead title="Blackout now" stamp={d.blackout.stamp} error={d.blackout.error} now={now}>{bl ? <span style={{ marginLeft: 10 }}>{bl.locked === true ? <span className="pill warn">‖ a window is on until {when(bl.lockedUntil)}</span> : bl.locked === false ? <span className="pill ok">● no window is on</span> : <span className="pill off" title="Sentinel did not say: it could not read its calendar">window not read</span>}</span> : null}</PartHead></div>
+            <div className="bd"><PartHead title="Blackout now" stamp={d.blackout.stamp} error={d.blackout.error} now={now}>{bl ? <span style={{ marginLeft: 12 }}>{bl.locked === true ? <span className="pill warn">‖ a window is on until {when(bl.lockedUntil)}</span> : bl.locked === false ? <span className="pill ok">● no window is on</span> : <span className="pill off" title="Sentinel did not say: it could not read its calendar">window not read</span>}</span> : null}</PartHead></div>
           </section>
           <section className="card">
             <PartHead title="Blackout calendar" stamp={d.calendar.stamp} error={d.calendar.error} now={now}>{cal?.settings ? <span className="note"> · master {cal.settings.masterEnabled === true ? 'on' : cal.settings.masterEnabled === false ? 'OFF' : 'not read'} · lead {n0(cal.settings.leadSec)} s · resume {n0(cal.settings.resumeSec)} s · relevance from {n0(cal.settings.threshold)}</span> : null}</PartHead>
@@ -108,7 +108,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
       ) : (
         <section className="card" data-view="instruments">
           <PartHead title={`${SITE_NAME[site]} · instruments`} stamp={d.catalogue.stamp} error={d.catalogue.error} now={now}>{d.catalogue.count !== null ? <span className="note"> · {d.catalogue.count} in the table · {d.seatGroups.bySeat.filter((s) => s.instruments > 0).map((s) => `${seatName(s.group)} ${s.instruments}`).join(' · ')}</span> : null}</PartHead>
-          <div className="bd"><label className="row" style={{ gap: 6 }}>Find<input value={find} onChange={(e) => { setFind(e.target.value); }} placeholder="symbol" /></label></div>
+          <div className="bd"><label className="row" style={{ gap: 8 }}>Find<input value={find} onChange={(e) => { setFind(e.target.value); }} placeholder="symbol" /></label></div>
           <div className="scroll" style={{ maxHeight: '60vh' }}><table className="tbl" data-table="instruments"><thead><tr><th>Symbol</th><th>Type</th><th>Role</th><th>Exchange</th><th>Seat</th><th>Expiry</th><th className="num">Tick</th><th className="num">Multiplier</th><th /></tr></thead>
             <tbody>
               {d.catalogue.rows.filter((x) => has(x.symbol)).map((x) => <tr key={x.instrumentId} className={x.active === false ? 'dim' : ''}><td><b>{x.symbol ?? `#${x.instrumentId}`}</b></td><td>{x.type ?? '—'}</td><td>{x.role ?? '—'}</td><td>{x.exchange ?? '—'}</td><td>{seatName(x.seat)}</td><td className="mono">{x.expiry ?? '—'}</td><td className="num mono">{x.tickSize ?? '—'}</td><td className="num mono">{n0(x.multiplier)}</td><td>{x.active === false ? <span className="pill off">inactive</span> : null}{x.referenceOnly ? <span className="pill off">reference only</span> : null}{x.isSpread ? <span className="pill off">spread</span> : null}</td></tr>)}

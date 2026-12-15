@@ -1,6 +1,6 @@
 // Small parts every estate page uses: how old a value is, a state pill, a line chart, numbers.
-import type { ReactNode } from 'react';
-import { useReplay } from './hooks';
+import { useRef, type ReactNode } from 'react';
+import { useReplay, useWidth } from './hooks';
 import type { LoginView, Point, Stamp } from './api';
 
 export const SITE_NAME: Record<string, string> = { aur: 'AUR · Chicago', ny51: 'NY51 · New York main', ny5: 'NY5 · New York standby' };
@@ -44,9 +44,21 @@ export const n0 = (v: number | null | undefined): string => (v === null || v ===
 export const price = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 }).format(v));
 /** Money with its sign, and a class so that a loss is red and also carries a minus. */
 export function Money({ v }: { v: number | null | undefined }): JSX.Element {
+  // A figure that changed since it was last drawn lights its ground for a moment (the key makes the mark new, so it plays again).
+  // Only while the page shows now: a step of the scrubber changes every figure, and that is not news.
+  const moment = useReplay();
+  const was = useRef<number | null | undefined>(v);
+  const turn = useRef(0);
+  const lit = useRef(false);
+  const at = useRef(moment);
+  const moved = at.current !== moment; at.current = moment;
+  const r0 = v === null || v === undefined ? null : Math.round(v);
+  const w0 = was.current === null || was.current === undefined ? null : Math.round(was.current);
+  if (r0 !== w0) { lit.current = w0 !== null && r0 !== null && moment === null && !moved; if (lit.current) turn.current += 1; was.current = v; }
+  else if (moved) lit.current = false;
   if (v === null || v === undefined) return <span className="dim">—</span>;
   const r = Math.round(v);
-  return <span className={`mono ${r > 0 ? 'pos' : r < 0 ? 'neg' : ''}`}>{r > 0 ? '+' : r < 0 ? '−' : ''}{NUM.format(Math.abs(r))}</span>;
+  return <span key={turn.current} className={`mono ${lit.current ? 'chg ' : ''}${r > 0 ? 'pos' : r < 0 ? 'neg' : ''}`}>{r > 0 ? '+' : r < 0 ? '−' : ''}{NUM.format(Math.abs(r))}</span>;
 }
 
 export function time(ts: number | null, zone = 'Asia/Jerusalem'): string {
@@ -55,7 +67,14 @@ export function time(ts: number | null, zone = 'Asia/Jerusalem'): string {
 }
 
 /** A small line chart in SVG. It draws once per data change and never animates. */
-export function Spark({ points, width = 240, height = 44, unit = '', label, zero = false }: { points: Point[]; width?: number; height?: number; unit?: string; label: string; zero?: boolean }): JSX.Element {
+export function Spark(p: { points: Point[]; width?: number; height?: number; unit?: string; label: string; zero?: boolean; fit?: boolean }): JSX.Element {
+  // `fit`: drawn at the width of its box, one unit for one pixel, instead of at a fixed width.
+  const [box, boxW] = useWidth<HTMLDivElement>();
+  if (!p.fit) return <SparkAt {...p} />;
+  return <div ref={box}><SparkAt {...p} width={Math.max(120, boxW || p.width || 240)} /></div>;
+}
+
+function SparkAt({ points, width = 240, height = 44, unit = '', label, zero = false }: { points: Point[]; width?: number; height?: number; unit?: string; label: string; zero?: boolean }): JSX.Element {
   if (points.length < 2) return <div className="spark none" style={{ width, height }} role="img" aria-label={`${label}: not enough readings yet`}>not enough readings yet</div>;
   const xs = points.map((p) => p.ts); const ys = points.map((p) => p.value);
   const x0 = Math.min(...xs); const x1 = Math.max(...xs);

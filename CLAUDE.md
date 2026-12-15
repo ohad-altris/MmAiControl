@@ -375,6 +375,7 @@ npm run serve -- --live   # LIVE: the collectors read the estate until a person 
 npm run collect -- --replay fixtures/live-sample.json   # the collectors without the interface; offline
 npm run collect -- --live --seconds 25   # LIVE: about 200 reads, then a summary and every link closed
 npm run e2e               # browser end-to-end proof with a stand-in for Claude Code; offline. Pictures of every page at 1440, 1024 and 390 px go to var/e2e/tour/
+E2E_PORT=46140 npm run e2e   # the same on another port of 46100–46179, while the application itself runs on 46100
 bash tools/launcher/install.sh   # writes the shortcut "MM AI Control Center" on this user's Windows desktop (--remove takes it away)
 npm run ask:evidence      # the acceptance questions and the cards the Core gathers for each; no AI, offline
 npm run serve -- --model <name>   # the model a new chat starts with: fable (default), opus, sonnet, haiku
@@ -423,6 +424,11 @@ to start when a lane port is already in use on this PC.
   name, every picture with a description. A table wider than its box scrolls inside it (the stylesheet does that for any box that
   holds a table). A load that is always about now passes `follows = false`. A reason is never only in a `title`.
 - The terminal takes every key; F6 leaves it. Do not take F6 away from the page.
+- Type and drawing (since the enhancement of 2026-12-15, `docs/UI_ENHANCEMENT_RESULTS_2026-12-15.md`): no text under 12 px and no
+  fractional font size, on a page, the map or a chart (the tour refuses both). Sizes are 12, 13, 14, 15, 16, 18, 24 and 32 px; small
+  mono text is weight 500. A chart is drawn at the width of its box (`useWidth` in `ui/src/hooks.ts`, `fit` on `Spark`), one unit
+  for one pixel, never stretched by a `viewBox`. The states canvas of the map is snapped to the pixel grid (`snap` in
+  `EstateMap.tsx`). Spacing between cards is 16 px. Under reduced motion colours may fade; nothing moves or animates (H10 stands).
 - To let Ask and the chats use a new reading: a name in `TOOLS`, a case in `gather` that reads a view of
   the live estate or the index and nothing else, its line in `READINGS` and in the prompt's menu, and tests. Never hand the AI a
   tool, a file path or a way to choose what is run; never render its text as anything but text.

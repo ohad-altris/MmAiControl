@@ -50,7 +50,7 @@ export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; account
         {chats.map((c) => (
           <button key={c.id} className="sess" aria-current={c.id === open} onClick={() => { pick(c.id); }}>
             <span className="t">{c.title}</span>
-            <span className="row" style={{ gap: 5 }}>
+            <span className="row" style={{ gap: 8 }}>
               <span className={`pill ${c.state === 'working' ? 'ok' : c.state === 'asking' ? 'warn' : c.state === 'ready' ? 'acc' : 'off'}`}>{c.state === 'asking' ? 'waiting for you' : c.state === 'idle' ? 'asleep' : c.state}</span>
               {c.repo && <span className="pill">{c.repo}</span>}<span className="pill">{c.model}</span><span className="pill acc">{c.accountLabel}{c.auto ? ' · auto' : ''}</span>
             </span>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, type Access, type Estate } from '../api';
-import { useNow, usePoll } from '../hooks';
+import { useNow, usePoll, useWidth } from '../hooks';
 import { Tabs, age, n0, time } from '../live';
 
 const KINDS = [['all', 'Everything'], ['problem', 'Refused or failed'], ['refused', 'Refused'], ['sent', 'Sent']] as const;
@@ -10,18 +10,22 @@ const SITES = [['all', 'All sites'], ['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', '
 function PerMinute({ d }: { d: Access }): JSX.Element {
   const end = Math.floor(d.now / 60_000); const start = end - 59;
   const max = Math.max(1, ...d.totals.map((t) => t.sent + t.refused));
-  const W = 3 * 60; const H = 30;
+  // Three charts side by side (one under the other on a narrow page), each bar a whole number of pixels.
+  const [box, boxW] = useWidth<HTMLDivElement>();
+  const each = (boxW || 900) < 700 ? (boxW || 900) : Math.floor(((boxW || 900) - 48) / 3);
+  const step = Math.max(3, Math.min(8, Math.floor(each / 60)));
+  const W = step * 60; const H = 56;
   return (
-    <div className="row" style={{ gap: 18, alignItems: 'flex-end' }}>
+    <div ref={box} className="row" style={{ gap: 24, alignItems: 'flex-end' }}>
       {(['aur', 'ny51', 'ny5'] as const).map((site) => {
         const rows = d.totals.filter((t) => t.site === site);
         const sum = (k: 'sent' | 'failed' | 'refused'): number => rows.reduce((a, t) => a + t[k], 0);
         return (
           <div key={site}>
-            <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${site.toUpperCase()}: ${sum('sent')} reads sent in the last hour, ${sum('failed')} failed, ${sum('refused')} refused`}>
+            <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} shapeRendering="crispEdges" role="img" aria-label={`${site.toUpperCase()}: ${sum('sent')} reads sent in the last hour, ${sum('failed')} failed, ${sum('refused')} refused`}>
               {rows.filter((t) => t.minute >= start).map((t) => {
-                const h = Math.max(1, ((t.sent + t.refused) / max) * (H - 2));
-                return <rect key={t.minute} x={(t.minute - start) * 3} y={H - h} width="2" height={h} className={t.refused > 0 ? 'b-bad' : t.failed > 0 ? 'b-warn' : `b-${site}`} />;
+                const h = Math.max(2, Math.round(((t.sent + t.refused) / max) * (H - 2)));
+                return <rect key={t.minute} x={(t.minute - start) * step} y={H - h} width={step - 1} height={h} className={t.refused > 0 ? 'b-bad' : t.failed > 0 ? 'b-warn' : `b-${site}`} />;
               })}
             </svg>
             <div className="note"><span className={`pill ${site}`}>{site.toUpperCase()}</span> {n0(sum('sent'))} sent · {n0(sum('failed'))} failed · {n0(sum('refused'))} refused</div>
@@ -47,8 +51,8 @@ export function AccessPage({ estate }: { estate: Estate | null }): JSX.Element {
       <p className="sub">Every read the application tried to make to the estate: sent or refused, an HTTP GET or one of the four fixed box commands. No answer is ever kept here, only that it was asked.</p>
       {estate?.source === 'replay' ? <p className="banner2">These are reads of a recorded fixture: nothing left this PC.</p> : null}
       {r.error && <p className="err" role="alert">{r.error}</p>}
-      {d ? <section className="card" style={{ marginBottom: 14 }}><div className="hd"><h2>Reads per minute, last hour</h2><span className="sp" /><span className="note">a red bar is a minute with a refusal, an amber one a minute with a failure</span></div><div className="bd"><PerMinute d={d} /></div></section> : null}
-      <div className="row" style={{ marginBottom: 10 }}>
+      {d ? <section className="card" style={{ marginBottom: 16 }}><div className="hd"><h2>Reads per minute, last hour</h2><span className="sp" /><span className="note">a red bar is a minute with a refusal, an amber one a minute with a failure</span></div><div className="bd"><PerMinute d={d} /></div></section> : null}
+      <div className="row" style={{ marginBottom: 12 }}>
         <Tabs label="Kind" value={kind} options={KINDS} onChange={setKind} />
         <Tabs label="Site" value={site} options={SITES} onChange={setSite} />
         <span className="sp" />

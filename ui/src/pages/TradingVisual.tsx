@@ -5,7 +5,7 @@
 // All follow the time scrubber, so pressing Play there shows the day moving.
 import { useState } from 'react';
 import { api, type PositionRow } from '../api';
-import { useNow, usePoll } from '../hooks';
+import { useNow, usePoll, useWidth } from '../hooks';
 import { Money, SITE_NAME, Tabs, V, age, n0, seatName, time } from '../live';
 
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
@@ -32,33 +32,35 @@ export function SkylineView({ site }: { site: string }): JSX.Element {
   const r = usePoll(() => api.positions(site, 'physical'), 3000, true, `sky/${site}`);
   const d = r.data;
   const groups = skyline(d?.rows ?? []);
-  const W = 1000; const H = 300; const top = 16; const bottom = 44; const mid = top + (H - top - bottom) / 2;
+  // Drawn at the card's own width, one unit for one pixel: the text is then 12 px text and a bar has whole-pixel edges.
+  const [box, boxW] = useWidth<HTMLDivElement>();
+  const W = Math.max(640, boxW || 1000); const H = 320; const top = 18; const bottom = 52; const mid = Math.round(top + (H - top - bottom) / 2);
   const max = Math.max(1, ...groups.flatMap((g) => g.bars.map((b) => Math.abs(b.total))));
   const count = groups.reduce((a, g) => a + g.bars.length, 0);
-  const gap = 18; const bw = Math.max(3, Math.min(22, (W - 74 - gap * Math.max(0, groups.length - 1)) / Math.max(1, count)));
+  const gap = 24; const bw = Math.floor(Math.max(4, Math.min(44, (W - 84 - gap * Math.max(0, groups.length - 1)) / Math.max(1, count))));
   const half = (H - top - bottom) / 2 - 2;
-  let x = 64;
+  let x = 72;
   const old = d ? d.stamp.stale : false;
   const said = groups.map((g) => `${g.seat ? seatName(g.seat) : 'no owner seat'} ${Math.round(g.total).toLocaleString('en-US')}`).join('; ');
   return (
     <>
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/skyline/${s}`; }} />
         <span className="sp" />
         {d ? <V stamp={d.stamp} now={now}><span className="note">read {age(d.stamp.at, now)}</span></V> : null}
       </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <section className="card" data-card="skyline">
-        <div className="hd"><h2>{SITE_NAME[site]} · P&amp;L by instrument</h2><span className="sp" />{d ? <span>total <b><Money v={d.totals.total} /></b></span> : null}{old && d?.stamp.at !== null ? <span className="pill warn">old reading</span> : null}</div>
+        <div className="hd"><h2>{SITE_NAME[site]} · P&amp;L by instrument</h2><span className="sp" />{d ? <span>total <b><Money key={site} v={d.totals.total} /></b></span> : null}{old && d?.stamp.at !== null ? <span className="pill warn">old reading</span> : null}</div>
         <div className="bd">
           {!d ? <p className="note" style={{ margin: 0 }}>{r.error ? '' : 'Loading…'}</p> : d.stamp.at === null ? <p className="note" style={{ margin: 0 }}>Not read.</p> : groups.length === 0 ? <p className="note" style={{ margin: 0 }}>No instrument has a profit or a loss in this book.</p> : (
-            <svg className="skyline" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`P&L by instrument at ${site.toUpperCase()}, grouped by owner seat. A bar above the line is a profit, below it a loss. ${said}. The figures are in the Positions tab.`}>
+            <div ref={box} style={{ overflowX: 'auto' }}><svg className="skyline" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`P&L by instrument at ${site.toUpperCase()}, grouped by owner seat. A bar above the line is a profit, below it a loss. ${said}. The figures are in the Positions tab.`}>
               <line className="axis" x1="0" x2={W} y1={mid} y2={mid} />
-              <text x="4" y={top + 8}>+{n0(max)}</text><text x="4" y={H - bottom - 4}>−{n0(max)}</text>
+              <text x="4" y={top + 10}>+{n0(max)}</text><text x="4" y={H - bottom - 4}>−{n0(max)}</text>
               {groups.map((g) => {
                 const x0 = x;
                 const bars = g.bars.map((b) => {
-                  const hgt = Math.max(1.5, (Math.abs(b.total) / max) * half);
+                  const hgt = Math.max(2, Math.round((Math.abs(b.total) / max) * half));
                   const el = <rect key={`${g.seat}/${b.label}/${x}`} className={`bar ${b.total >= 0 ? 'pos' : 'neg'}${old ? ' old' : ''}`} x={x + 1} width={Math.max(1, bw - 2)} y={b.total >= 0 ? mid - hgt : mid} height={hgt}><title>{b.title}</title></rect>;
                   x += bw;
                   return el;
@@ -67,16 +69,16 @@ export function SkylineView({ site }: { site: string }): JSX.Element {
                 x += gap;
                 return (
                   <g key={g.seat || 'none'} data-seat={g.seat || 'none'}>{bars}
-                    <text className="seat" x={cx} y={H - 22} textAnchor="middle">{g.seat ? seatName(g.seat) : 'No owner seat'}</text>
-                    <text x={cx} y={H - 8} textAnchor="middle">{g.total >= 0 ? '+' : '−'}{n0(Math.abs(g.total))}</text>
+                    <text className="seat" x={Math.round(cx)} y={H - 26} textAnchor="middle">{g.seat ? seatName(g.seat) : 'No owner seat'}</text>
+                    <text x={Math.round(cx)} y={H - 8} textAnchor="middle">{g.total >= 0 ? '+' : '−'}{n0(Math.abs(g.total))}</text>
                   </g>
                 );
               })}
-            </svg>
+            </svg></div>
           )}
         </div>
       </section>
-      <p className="note" style={{ marginTop: 10 }}>
+      <p className="note" style={{ marginTop: 12 }}>
         One bar per instrument, by the seat that owns it in the site's catalogue: above the line a profit, below it a loss, the largest first. Hover a bar for its figures; the same figures are the Positions tab.
         To see the day move, drag the time scrubber at the bottom back and press Play. No market price is drawn: P&amp;L is Meridian's own figure.
       </p>
@@ -97,7 +99,7 @@ export function HeatView({ site }: { site: string }): JSX.Element {
   const readCols = d ? d.read.filter(Boolean).length : 0;
   return (
     <>
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/depth/${s}`; }} />
         <Tabs label="Window" value={minutes as '30' | '60' | '120'} options={MINUTES} onChange={setMinutes} />
         <span className="sp" />
@@ -136,7 +138,7 @@ export function HeatView({ site }: { site: string }): JSX.Element {
         </div>
         {d && d.leftOut > 0 ? <div className="bd note">{d.leftOut} more instruments rested less and are not drawn.</div> : null}
       </section>
-      <p className="note" style={{ marginTop: 10 }}>
+      <p className="note" style={{ marginTop: 12 }}>
         The size is the desk's own: the quantity of our orders resting at the top of each side, read from Meridian's working orders, written down every ten seconds. A hatched cell was not read
         (collection paused, the link down, or the application not running): it is not a zero. The market's side of the book is not drawn: whether this application may display market data has not been decided by the desk.
       </p>
@@ -145,7 +147,7 @@ export function HeatView({ site }: { site: string }): JSX.Element {
 }
 
 const RIBBON_MINUTES = [['15', '15 min'], ['30', '30 min'], ['60', '1 hour']] as const;
-const RW = 900; const RH = 150; const MID = RH / 2; const BAND = 56;
+const RH = 220; const MID = RH / 2; const BAND = 84;
 
 /**
  * The quote ribbon of one instrument. Time runs across. Above the line: the quantity we rest on the bid; below it: on
@@ -162,6 +164,9 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
   const options = list.data?.rows ?? [];
   const top = Math.max(0, ...(d?.cols ?? []).flatMap((c) => (c ? [c.bidQty ?? 0, c.askQty ?? 0] : [])));
   const max = Math.max(1, top);
+  // At the card's own width: a column is a whole number of pixels where there is room, and nothing is stretched.
+  const [box, boxW] = useWidth<HTMLDivElement>();
+  const RW = Math.max(320, (boxW || 932) - 32);
   const listRead = list.data ? list.data.read.some(Boolean) : false;
   const n = d?.cols.length ?? 0;
   const w = n > 0 ? RW / n : RW;
@@ -174,9 +179,9 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
   const secs = (count: number): string => { const s = count * ((d?.stepMs ?? 10_000) / 1000); return s >= 120 ? `${Math.round(s / 60)} min` : `${s} s`; };
   return (
     <>
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/ribbon/${s}`; }} />
-        <label className="row" style={{ gap: 6 }}>Instrument
+        <label className="row" style={{ gap: 8 }}>Instrument
           <select aria-label="Instrument" value={id ?? ''} onChange={(e) => { location.hash = `#/trading/ribbon/${site}/${e.target.value}`; }}>
             {id !== null && !options.some((o) => o.id === id) ? <option value={id}>{d?.symbol ?? `#${id}`}</option> : null}
             {options.map((o) => <option key={o.id} value={o.id}>{o.symbol}{o.seat ? ` · ${seatName(o.seat)}` : ''}</option>)}
@@ -191,13 +196,13 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
       {(r.error ?? list.error) && <p className="err" role="alert">{r.error ?? list.error}</p>}
       <section className="card" data-card="ribbon">
         <div className="hd"><h2>{SITE_NAME[site]} · {d ? d.symbol : 'quote ribbon'}</h2><span className="sp" />{d ? <span className="note">{time(d.from)} to {time(d.to)} Israel · {readCols} of {n} looks read</span> : null}</div>
-        <div className="bd">
+        <div className="bd" ref={box}>
           {id === null ? <p className="note" style={{ margin: 0 }}>{!list.data ? (list.error ? '' : 'Loading…') : !listRead ? `The resting orders at ${site.toUpperCase()} were not read in the last half hour: which instruments the desk quotes is not known.` : `No order of the desk rested at ${site.toUpperCase()} in the last half hour that was read: there is no instrument to draw.`}</p>
             : !d ? <p className="note" style={{ margin: 0 }}>{r.error ? '' : 'Loading…'}</p>
             : d.withheld ? <p className="note" style={{ margin: 0 }} data-ribbon-withheld>This instrument is withheld: the application removes it from every answer of a box before anything is kept, so nothing about it is known here. That is not “nothing rested”.</p>
             : readCols === 0 ? <p className="note" style={{ margin: 0 }}>The resting orders were not read in this window: there is nothing to draw. The ribbon fills in as the application reads.</p> : (
               <>
-                <svg className="ribbon" viewBox={`0 0 ${RW} ${RH}`} preserveAspectRatio="none" role="img" data-ribbon={d.instrument}
+                <svg className="ribbon" width={RW} height={RH} viewBox={`0 0 ${RW} ${RH}`} role="img" data-ribbon={d.instrument}
                   aria-label={`${d.symbol} at ${site.toUpperCase()}, ${time(d.from)} to ${time(d.to)}: both sides quoted for ${secs(both)}, one side for ${secs(one)}, nothing resting for ${secs(none)}, ${unsplit > 0 ? `orders resting with the sides not written down for ${secs(unsplit)}, ` : ''}not read for ${secs(n - readCols)}; ${d.fills.length} fill${d.fills.length === 1 ? '' : 's'}`}>
                   <defs><pattern id="ribgap" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="transparent" /><rect width="1.5" height="6" fill="rgba(255,255,255,.25)" /></pattern></defs>
                   {d.cols.map((c, i) => {
@@ -222,7 +227,7 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
                   })}
                 </svg>
                 <div className="row note" style={{ justifyContent: 'space-between', marginTop: 4 }}><span className="mono">{time(d.from)}</span><span>bid above the line, ask below{top > 0 ? `; the tallest bar is ${n0(top)}` : ''}</span><span className="mono">{d.replay ? time(d.to) : 'now'}</span></div>
-                <dl className="kv" style={{ marginTop: 10 }} data-ribbon-summary>
+                <dl className="kv" style={{ marginTop: 12 }} data-ribbon-summary>
                   <dt>Both sides</dt><dd>{secs(both)}</dd>
                   <dt>One side only</dt><dd>{secs(one)}</dd>
                   <dt>Nothing resting</dt><dd>{secs(none)}{!d.known ? ` · the desk rested no order on this instrument and had no fill in the window${d.symbol.startsWith('#') ? '; the application knows no instrument by this number' : ''}` : ''}</dd>
@@ -242,7 +247,7 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
         {d?.fillsCut ? <div className="bd note">The site had more fills in this window than are searched here (5,000): older fills of this instrument may be missing. The Fills tab lists them all.</div> : null}
         {d && d.fillsOtherSide > 0 ? <div className="bd note">{n0(d.fillsOtherSide)} fill{d.fillsOtherSide === 1 ? '' : 's'} of this instrument in the window did not say buy or sell and {d.fillsOtherSide === 1 ? 'is' : 'are'} not drawn. The Fills tab shows {d.fillsOtherSide === 1 ? 'it' : 'them'}.</div> : null}
       </section>
-      <p className="note" style={{ marginTop: 10 }}>
+      <p className="note" style={{ marginTop: 12 }}>
         The ribbon is the desk's own: the quantity of our orders at the top of each side, written down every ten seconds, and our own fills. It has no price on it: not the market's, not a reference price, and not
         the price of an order or a fill (a fill's price is on the Fills tab). The design drew our quotes against the reference price; whether this application may display market data has not been decided by the desk, so that line is not drawn.
       </p>

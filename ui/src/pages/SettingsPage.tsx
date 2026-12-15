@@ -30,10 +30,10 @@ function DisplayCard({ display, history, onSaved }: { display: Display; history:
     <section className="card" data-card="display">
       <div className="hd"><h2>Display</h2><span className="sp" /><span className="note">2D map</span></div>
       <div className="bd">
-        <div className="row" style={{ gap: 14 }}>
-          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={display.motion} onChange={(e) => { set({ ...display, motion: e.target.checked }); }} />Show movement on the map</label>
-          <label className="row" style={{ gap: 6 }}>Frames a second<select aria-label="Frames a second" value={display.fps} disabled={!display.motion} onChange={(e) => { set({ ...display, fps: Number(e.target.value) }); }}>{[10, 15, 20, 30].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
-          <label className="row" style={{ gap: 6 }}>Traffic density<select aria-label="Traffic density" value={display.density} disabled={!display.motion} onChange={(e) => { set({ ...display, density: e.target.value as Display['density'] }); }}><option value="low">low</option><option value="normal">normal</option><option value="high">high</option></select></label>
+        <div className="row" style={{ gap: 16 }}>
+          <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={display.motion} onChange={(e) => { set({ ...display, motion: e.target.checked }); }} />Show movement on the map</label>
+          <label className="row" style={{ gap: 8 }}>Frames a second<select aria-label="Frames a second" value={display.fps} disabled={!display.motion} onChange={(e) => { set({ ...display, fps: Number(e.target.value) }); }}>{[10, 15, 20, 30].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+          <label className="row" style={{ gap: 8 }}>Traffic density<select aria-label="Traffic density" value={display.density} disabled={!display.motion} onChange={(e) => { set({ ...display, density: e.target.value as Display['density'] }); }}><option value="low">low</option><option value="normal">normal</option><option value="high">high</option></select></label>
           {msg ? <span className="note" role="status">{msg}</span> : null}
         </div>
         <p className="note" style={{ marginBottom: 0 }}>Movement is reads on a link, books on the relay and a fill on its way to a seat. Every fact it shows is also written on the map, so nothing is lost with movement off.
@@ -87,7 +87,7 @@ function WatcherCard(): JSX.Element {
   const dia = d.diagnosis;
   const sev = (s: Severity, on: boolean): Severity[] => SEVERITIES.filter((x) => (x === s ? on : dia.severities.includes(x)));
   return (
-    <section className="card" data-card="watcher" style={{ marginTop: 14 }}>
+    <section className="card" data-card="watcher" style={{ marginTop: 16 }}>
       <div className="hd"><h2>Watcher</h2><span className="sp" /><span className="note" role="status">{msg ? `${msg} ` : ''}{note ?? 'judging every five seconds'}</span></div>
       <div className="scroll"><table className="tbl" data-table="rules">
         <thead><tr><th>On</th><th>Rule</th><th className="num">Limit</th><th>Now</th></tr></thead>
@@ -97,8 +97,8 @@ function WatcherCard(): JSX.Element {
         <p className="note" style={{ marginTop: 0 }}>A rule is a fixed condition over what the Core read, not a judgement of the AI. It opens an incident when the condition has held for its time on fresh readings, and closes it after {d.clearS} clear seconds. An old reading, or a pause, opens and closes nothing about the estate; the two rules about this PC (collection that stopped itself, the Claude accounts) are judged all the same. Switching a rule off closes its open incidents.</p>
         <h2>First diagnosis by the AI</h2>
         <div className="row" style={{ gap: 14, flexWrap: 'wrap', marginTop: 6 }} data-watch="diagnosis">
-          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={dia.auto} disabled={busy || !dia.available} onChange={(e) => { act(api.setWatchDiagnosis({ auto: e.target.checked, severities: dia.severities })); }} />Ask by itself when an incident opens</label>
-          {SEVERITIES.map((s) => <label key={s} className="row" style={{ gap: 5 }}><input type="checkbox" checked={dia.severities.includes(s)} disabled={busy || !dia.auto} onChange={(e) => { act(api.setWatchDiagnosis({ auto: dia.auto, severities: sev(s, e.target.checked) })); }} />{s}</label>)}
+          <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={dia.auto} disabled={busy || !dia.available} onChange={(e) => { act(api.setWatchDiagnosis({ auto: e.target.checked, severities: dia.severities })); }} />Ask by itself when an incident opens</label>
+          {SEVERITIES.map((s) => <label key={s} className="row" style={{ gap: 8 }}><input type="checkbox" checked={dia.severities.includes(s)} disabled={busy || !dia.auto} onChange={(e) => { act(api.setWatchDiagnosis({ auto: dia.auto, severities: sev(s, e.target.checked) })); }} />{s}</label>)}
         </div>
         <p className="note">{dia.available ? '' : 'No AI is wired to this Core. '}Off unless switched on here. A first diagnosis is one answer of the AI with no tool, from readings the Core gathers; it sends the incident's words and those readings to Anthropic through one of the connected accounts, and uses that account's limit. By itself the Watcher asks at most {dia.perHour} times an hour. A person can ask for one on the incident's page, when an account has room and no other question is running. Nothing an answer says is carried out.</p>
         <h2>Not watched</h2>
@@ -128,7 +128,7 @@ export function SettingsPage(): JSX.Element {
       <p className="sub">How often the application reads the estate, what it never shows, how much history it keeps on this PC, and what the Watcher looks for.</p>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       {d ? (
-        <div className="grid2">
+        <div className="grid2 top">
           <section className="card">
             <div className="hd"><h2>Collection rates</h2><span className="sp" /><span className="note">{d.source === 'off' ? 'nothing is read' : d.paused ? `paused${d.pausedBy ? ` by ${d.pausedBy}` : ''}` : `reading (${d.source})`}</span></div>
             <table className="tbl">
@@ -158,7 +158,7 @@ export function SettingsPage(): JSX.Element {
               <div className="hd"><h2>History on this PC</h2><span className="sp" /><span className="note">{mb(d.store.bytes)} of {mb(d.store.capBytes)}</span></div>
               <div className="bd">
                 <div className="bar" role="meter" aria-label="Database size" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((d.store.bytes / d.store.capBytes) * 100)}><i style={{ width: `${Math.max(1, (d.store.bytes / d.store.capBytes) * 100)}%` }} /></div>
-                <dl className="kv" style={{ marginTop: 10 }}>
+                <dl className="kv" style={{ marginTop: 12 }}>
                   <dt>Single reads</dt><dd>{n0(d.store.rows['access_log'])} rows · kept 2 days, refusals and failures 90 days</dd>
                   <dt>Reads per minute</dt><dd>{n0(d.store.rows['access_minute'])} rows · kept 30 days</dd>
                   <dt>Link samples</dt><dd>{n0(d.store.rows['link_sample'])} rows · kept 30 days</dd>

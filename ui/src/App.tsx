@@ -34,7 +34,7 @@ const PAGES: (PageDef | 'sep')[] = [
   { id: 'incidents', label: 'Incidents', icon: 'M8 2 14.5 13.5h-13z M8 6.5v3.2 M8 11.6v.2' },
   { id: 'ask', label: 'Ask', icon: 'M2.5 3h11v8h-6l-3 2.5V11h-2z' },
   'sep',
-  { id: 'code', label: 'Workbench', icon: 'M2 3h12v10H2z M4.5 6.5l2 1.8-2 1.8 M8.5 10.5h3' },
+  { id: 'code', label: 'Workbench', icon: 'M2.5 2.5h11v8h-6l-3 3v-3h-2z M6.5 5 5 6.5 6.5 8 M9.5 5 11 6.5 9.5 8' },
   { id: 'workbench', label: 'Terminal', icon: 'M1.5 3h13v10h-13z M4 6l2.5 2L4 10 M8 10.5h4' },
   { id: 'development', label: 'Development', icon: 'M5 4 1.5 8 5 12 M11 4l3.5 4L11 12 M9 3 7 13' },
   { id: 'accounts', label: 'Accounts', icon: 'M2 12.5h12 M4 12.5V8 M8 12.5V4 M12 12.5V6.5' },
@@ -133,7 +133,7 @@ function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, 
   return (
     <header className="top">
       <button className="skip" onClick={() => { document.querySelector('main')?.focus(); }}>Skip to the page</button>
-      <div className="brand"><i /><span>MM AI Control<span className="lg"> Center</span></span></div>
+      <div className="brand"><i /><span>MM AI Control<span className="lg lg2"> Center</span></span></div>
       {/* The chips are the last answer of the Core. When it stopped answering they are old, and the bar says so first. */}
       {estateError ? <span className="chip bad" role="alert" data-core-silent title={estateError}><b />the Core does not answer: what follows is its last answer</span> : null}
       {(estate?.sites ?? []).map((s) => (
@@ -141,12 +141,12 @@ function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, 
       ))}
       {/* Before the clocks: when the bar is too narrow for everything, it is a clock that is covered, not an incident. */}
       <IncidentChip s={incidents} error={incidentsError} />
-      <span className="clk lg">Israel <span>{clock(now, 'Asia/Jerusalem')}</span> · UTC <span>{clock(now, 'UTC')}</span><span className="xl"> · Chicago <span>{clock(now, 'America/Chicago')}</span> · New York <span>{clock(now, 'America/New_York')}</span></span></span>
+      <span className="clk lg">Israel <span>{clock(now, 'Asia/Jerusalem')}</span><span className="xl2"> · UTC <span>{clock(now, 'UTC')}</span></span><span className="xl"> · Chicago <span>{clock(now, 'America/Chicago')}</span> · New York <span>{clock(now, 'America/New_York')}</span></span></span>
       <span className="clk xl" title="The New York quoter curfew is 22:49 Israel time (record QUOTECURFEW-0917). This is a clock, not a reading from the estate.">NY curfew in <span>{curfewIn(now)}</span></span>
       <span className="sp" />
       <span className="right">
         {estate && <Collection estate={estate} reload={reloadEstate} />}
-        {rec && <a href="#/accounts" className="chip lg" style={{ textDecoration: 'none', color: 'var(--mut)' }} title="The account with the most room this week">Next: {rec.label} · {Math.round(effective(rec.usage.sevenDay))} %</a>}
+        {rec && <a href="#/accounts" className="chip xl" style={{ textDecoration: 'none', color: 'var(--mut)' }} title="The account with the most room this week">Next: {rec.label} · {Math.round(effective(rec.usage.sevenDay))} %</a>}
         <span className="clk">{me.user}</span>
         <button className="tbtn" onClick={onLock}>Lock</button>
       </span>

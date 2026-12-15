@@ -44,7 +44,7 @@ function diamond(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number
 /** A box seen from above and the front: a diamond top and two side faces. `cy` is the centre of its base. */
 function block(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, h: number, color: string, mode: 'solid' | 'hollow' | 'ghost'): void {
   g.save();
-  g.lineWidth = 1.2;
+  g.lineWidth = 1;
   g.strokeStyle = mode === 'ghost' ? C.dim : color;
   if (mode === 'ghost') g.setLineDash([3, 3]);
   const face = (pts: [number, number][], alpha: number): void => {
@@ -58,12 +58,34 @@ function block(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number, 
   g.restore();
 }
 
+/**
+ * The fixed drawing falls on the pixel grid: the end of every line on the middle of a pixel, every rectangle on whole
+ * pixels. A 1 px line drawn between two pixels is spread over both and looks soft; on the grid it is one sharp pixel
+ * row. Only the layer of the states is snapped: what moves on the other layer must be free to be between pixels.
+ */
+const SNAPPED = new WeakSet<CanvasRenderingContext2D>();
+function snap(g: CanvasRenderingContext2D): void {
+  if (SNAPPED.has(g)) return;
+  SNAPPED.add(g);
+  // In device pixels: the context is scaled by the display's ratio (125 % or 150 % scaling, a zoomed page), read at each call.
+  const d = (): number => g.getTransform().a || 1;
+  const h = (v: number): number => { const k = d(); return (Math.round(v * k - 0.5) + 0.5) / k; };
+  const w0 = (v: number): number => { const k = d(); return Math.round(v * k) / k; };
+  const moveTo = g.moveTo.bind(g); const lineTo = g.lineTo.bind(g); const fillRect = g.fillRect.bind(g); const strokeRect = g.strokeRect.bind(g); const rect = g.rect.bind(g);
+  g.moveTo = (x, y) => { moveTo(h(x), h(y)); };
+  g.lineTo = (x, y) => { lineTo(h(x), h(y)); };
+  g.fillRect = (x, y, w, hh) => { fillRect(w0(x), w0(y), Math.max(1 / d(), w0(w)), Math.max(1 / d(), w0(hh))); };
+  g.strokeRect = (x, y, w, hh) => { strokeRect(h(x), h(y), w0(w), w0(hh)); };
+  g.rect = (x, y, w, hh) => { rect(h(x), h(y), w0(w), w0(hh)); };
+}
+
 function text(g: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, font: string, align: CanvasTextAlign = 'center'): void {
   g.font = font; g.textAlign = align; g.textBaseline = 'middle';
   // A plate of the card's own colour behind the words, so that an edge of the floor or a link never runs through them.
   const w = g.measureText(s).width; const left = align === 'center' ? x - w / 2 : align === 'right' || align === 'end' ? x - w : x;
-  g.fillStyle = 'rgba(10,14,23,.84)'; g.fillRect(left - 3, y - 7, w + 6, 14);
-  g.fillStyle = color; g.fillText(s, x, y);
+  g.fillStyle = 'rgba(13,18,27,.86)'; g.fillRect(Math.round(left) - 4, Math.round(y) - 8, Math.ceil(w) + 8, 17);
+  // Whole pixels: a label that starts between two pixels is soft.
+  g.fillStyle = color; g.fillText(s, align === 'center' ? Math.round(left) + w / 2 : Math.round(x), Math.round(y));
 }
 
 function layout(w: number, h: number, estate: Estate): Layout {
@@ -82,7 +104,7 @@ function layout(w: number, h: number, estate: Estate): Layout {
   const by = (id: string): SiteView | undefined => estate.sites.find((s) => s.site === id);
   place(by('aur')?.seats ?? [], { x: pa.x - plat.rx * 0.12, y: pa.y }); place(by('ny51')?.seats ?? [], { x: pn.x - plat.rx * 0.1, y: pn.y });
   // The gates stand on the back edges of the platforms, away from the seats and the towers.
-  const gate = { aur: { x: pa.x - plat.rx * 0.56, y: pa.y - plat.ry * 0.6 }, ny51: { x: pn.x + plat.rx * 0.62, y: pn.y - plat.ry * 0.56 } };
+  const gate = { aur: { x: pa.x - plat.rx * 0.56, y: pa.y - plat.ry * 0.6 }, ny51: { x: pn.x + plat.rx * (narrow ? 0.62 : 0.76), y: pn.y - plat.ry * (narrow ? 0.56 : 0.44) } };
   const from = { x: tower.ny51.x, y: tower.ny51.top - 34 }; const to = { x: tower.aur.x, y: tower.aur.top - 34 };
   return {
     narrow, control, plat, pa, pn, tower, pod, gate,
@@ -121,9 +143,9 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     g.save();
     diamond(g, c.x, c.y, plat.rx, plat.ry);
     g.fillStyle = 'rgba(255,255,255,.025)'; g.fill();
-    g.strokeStyle = color; g.globalAlpha = live ? 0.9 : 0.35; g.lineWidth = live ? 1.6 : 1; if (!live) g.setLineDash([5, 4]);
+    g.strokeStyle = color; g.globalAlpha = live ? 0.9 : 0.35; g.lineWidth = live ? 2 : 1; if (!live) g.setLineDash([5, 4]);
     g.stroke(); g.restore();
-    if (narrow) text(g, title, c.x, c.y + plat.ry + 16, live ? color : C.dim, `600 11px ${FONT}`);
+    if (narrow) text(g, title, c.x, c.y + plat.ry + 16, live ? color : C.dim, `600 12px ${FONT}`);
     else text(g, title, c.x - plat.rx + 4, c.y + plat.ry * 0.66, live ? color : C.dim, `600 12px ${FONT}`, 'left');
   };
   platform(pa, 'CHICAGO · AUR', C.aur, aur?.verdict === 'up' || aur?.verdict === 'degraded');
@@ -134,7 +156,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     const rw = relayWords(aur); const pick: Picked = { kind: 'relay' };
     const color = rw.state === 'ok' ? C.ok : rw.state === 'late' ? C.warn : rw.state === 'bad' ? C.bad : C.dim;
     g.save();
-    g.strokeStyle = color; g.lineWidth = isSel(pick) || isHover(pick) ? 2.4 : 1.5; g.globalAlpha = 0.85;
+    g.strokeStyle = color; g.lineWidth = isSel(pick) || isHover(pick) ? 2 : 1; g.globalAlpha = 0.85;
     if (rw.state === 'none') g.setLineDash([2, 6]); else if (rw.state === 'old') g.setLineDash([6, 5]); else if (rw.state === 'bad') g.setLineDash([10, 4]);
     g.beginPath(); g.moveTo(L.relay.from.x, L.relay.from.y); g.quadraticCurveTo(L.relay.mid.x, L.relay.mid.y, L.relay.to.x, L.relay.to.y); g.stroke();
     // An arrow head at the Chicago end: the books flow one way.
@@ -142,7 +164,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     g.restore();
     const mid = curve(L.relay.from, L.relay.mid, L.relay.to, 0.5);
     const label = narrow ? rw.text.replace(' late (p99)', '').replace(' · clock not locked', '') : `${rw.state === 'bad' ? '✕ ' : rw.state === 'late' ? '▲ ' : ''}${rw.text}`;
-    text(g, label, mid.x, mid.y - 9, rw.state === 'none' ? C.dim : rw.state === 'ok' ? C.mut : color, `11px ${MONO}`);
+    text(g, label, mid.x, mid.y - 9, rw.state === 'none' ? C.dim : rw.state === 'ok' ? C.mut : color, `500 12px ${MONO}`);
     hits.push({ x: mid.x - 120, y: mid.y - 20, w: 240, h: 26, pick, title: 'Relay · New York books to Chicago', lines: [rw.text,
       aur?.relay ? `on the wire ${aur.relay.transportP99Ms ?? '?'} ms (p99)` : 'read with the metrics of the engine at AUR',
       aur?.relay ? `clock at AUR ${aur.relay.clockLocked === null ? 'not read' : aur.relay.clockLocked ? 'locked' : 'not locked: the lag cannot be measured across hosts'}` : ''].filter(Boolean) });
@@ -158,7 +180,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     if (!s || !to) return;
     const up = s.link.phase === 'up'; const failed = s.link.phase === 'failed';
     g.save();
-    g.strokeStyle = up ? SITE_COLOR[s.site] ?? C.mut : failed ? C.bad : C.dim; g.lineWidth = up ? 1.6 : 1.2; g.globalAlpha = up ? 0.75 : 0.9;
+    g.strokeStyle = up ? SITE_COLOR[s.site] ?? C.mut : failed ? C.bad : C.dim; g.lineWidth = up ? 2 : 1; g.globalAlpha = up ? 0.75 : 0.9;
     if (!up) g.setLineDash(failed ? [7, 6] : [2, 5]);
     g.beginPath(); g.moveTo(control.x, control.y - 10); g.lineTo(to.x, to.y); g.stroke();
     g.beginPath(); g.arc(to.x, to.y, 3, 0, Math.PI * 2); g.setLineDash([]); if (up) { g.fillStyle = g.strokeStyle; g.fill(); } g.stroke();
@@ -170,7 +192,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     const mx = on.x + (narrow ? aside * 0.7 : aside); const my = on.y - 2;
     const sent = estate.lastMinute[s.site]?.sent ?? 0;
     const label = estate.paused ? 'paused' : up ? `${s.link.rttMs === null ? 'link up' : `${s.link.rttMs} ms`}${narrow ? '' : ` · ${sent}/min`}` : failed ? '✕ link down' : s.link.phase === 'opening' ? 'opening…' : 'not read';
-    text(g, label, mx, my + (failed ? 16 : 0), up ? C.mut : failed ? C.bad : C.dim, `11px ${MONO}`);
+    text(g, label, mx, my + (failed ? 16 : 0), up ? C.mut : failed ? C.bad : C.dim, `500 12px ${MONO}`);
   };
 
   // ---- a box: a tower with one slab per service, a mark for its engine and one for its clock
@@ -190,17 +212,17 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     }
     const top = baseY - n * (sl.h + sl.gap) - sl.ry;
     // The engine: a mark on top, filled when it runs.
-    g.save(); g.beginPath(); g.arc(cx, top + 2, 4, 0, Math.PI * 2); g.strokeStyle = color; g.lineWidth = 1.4;
+    g.save(); g.beginPath(); g.arc(cx, top + 2, 4, 0, Math.PI * 2); g.strokeStyle = color; g.lineWidth = 1;
     if (s?.engineStamp?.stale) g.setLineDash([2, 3]);
     if (s?.engine === 'running' && !s.engineStamp?.stale) { g.fillStyle = color; g.fill(); } g.stroke(); g.restore();
     // The clock: a small square beside the base, filled when it is locked, open when it is not, dashed when not read.
     const locked = s && !s.clockStamp.stale ? s.clockLocked : null;
-    g.save(); g.strokeStyle = locked === null ? C.dim : locked ? C.ok : C.warn; g.lineWidth = 1.3; if (locked === null) g.setLineDash([2, 2]);
+    g.save(); g.strokeStyle = locked === null ? C.dim : locked ? C.ok : C.warn; g.lineWidth = 1; if (locked === null) g.setLineDash([2, 2]);
     g.beginPath(); g.rect(cx + sl.rx + 5, baseY - 4, 7, 7); if (locked === true) { g.fillStyle = C.ok; g.fill(); } g.stroke(); g.restore();
     // Services on different builds: a mark beside the tower, and the words in the label.
-    if (s?.buildsDiffer) text(g, '≠', cx - sl.rx - 9, baseY - 14, C.warn, `600 13px ${MONO}`);
-    text(g, name, cx, top - 12, s && s.verdict !== 'not read' ? C.ink : C.dim, `600 12px ${MONO}`);
-    text(g, s?.verdict ?? 'not read', cx, top - 26, s?.verdict === 'up' ? C.ok : s?.verdict === 'degraded' ? C.warn : s?.verdict === 'link failed' || s?.verdict === 'unreachable' ? C.bad : C.mut, `11px ${MONO}`);
+    if (s?.buildsDiffer) text(g, '≠', cx - sl.rx - 9, baseY - 14, C.warn, `600 14px ${MONO}`);
+    text(g, name, cx, top - 12, s && s.verdict !== 'not read' ? C.ink : C.dim, `600 13px ${MONO}`);
+    text(g, s?.verdict ?? 'not read', cx, top - 26, s?.verdict === 'up' ? C.ok : s?.verdict === 'degraded' ? C.warn : s?.verdict === 'link failed' || s?.verdict === 'unreachable' ? C.bad : C.mut, `500 12px ${MONO}`);
     if (s) {
       const down = s.health.filter((x) => x.state !== '200' && x.state !== 'not read').map((x) => x.label);
       hits.push({ x: cx - sl.rx - 14, y: top - 34, w: sl.rx * 2 + 30, h: baseY + sl.ry + 6 - (top - 34), pick, title: `${name} · ${s.verdict}`, lines: [
@@ -219,13 +241,13 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     const pick: Picked = { kind: 'venue', site: s.site };
     const read = s.staleFeeds !== null; const stale = (s.staleFeeds ?? 0) > 0;
     const color = !read ? C.dim : stale ? C.warn : C.ok;
-    g.save(); g.strokeStyle = color; g.lineWidth = isSel(pick) || isHover(pick) ? 2.2 : 1.4; if (!read) g.setLineDash([3, 3]);
+    g.save(); g.strokeStyle = color; g.lineWidth = isSel(pick) || isHover(pick) ? 2 : 1; if (!read) g.setLineDash([3, 3]);
     g.beginPath(); g.moveTo(at.x - 11, at.y + 8); g.lineTo(at.x - 11, at.y - 12); g.lineTo(at.x + 11, at.y - 18); g.lineTo(at.x + 11, at.y + 2); g.stroke();
     if (stale) { g.setLineDash([]); g.beginPath(); g.moveTo(at.x - 5, at.y - 8); g.lineTo(at.x + 5, at.y - 2); g.moveTo(at.x + 5, at.y - 8); g.lineTo(at.x - 5, at.y - 2); g.stroke(); }
     g.restore();
     const names = s.venues.length ? s.venues.slice(0, 2).join(' · ') + (s.venues.length > 2 ? ` +${s.venues.length - 2}` : '') : 'venues';
-    text(g, names, at.x, at.y - 28, read ? C.mut : C.dim, `10.5px ${MONO}`);
-    if (!narrow) text(g, !read ? 'feeds not read' : stale ? `▲ ${s.staleFeeds} feed${s.staleFeeds === 1 ? '' : 's'} stale` : 'feeds alive', at.x, at.y + 19, color === C.ok ? C.mut : color, `10.5px ${MONO}`);
+    text(g, names, at.x, at.y - 28, read ? C.mut : C.dim, `500 12px ${MONO}`);
+    if (!narrow) text(g, !read ? 'feeds not read' : stale ? `▲ ${s.staleFeeds} feed${s.staleFeeds === 1 ? '' : 's'} stale` : 'feeds alive', at.x, at.y + 19, color === C.ok ? C.mut : color, `500 12px ${MONO}`);
     const f = fillCount(estate.pulses, s.site, null);
     hits.push({ x: at.x - 44, y: at.y - 36, w: 88, h: 64, pick, title: `Venues · ${s.site.toUpperCase()}`, lines: [
       s.venues.length ? `fills came through ${s.venues.join(', ')}` : 'no fill was read, so no venue is named',
@@ -250,7 +272,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
       else { g.strokeStyle = C.dim; g.setLineDash([1.5, 1.5]); g.strokeRect(x - 1.5, base - 4, 3, 4); }
       g.restore();
     });
-    if (cards.length > CARDS_SHOWN) text(g, `+${cards.length - CARDS_SHOWN}`, x0 + shown.length * 5 + 6, cy - 35, C.dim, `9.5px ${MONO}`);
+    if (cards.length > CARDS_SHOWN) text(g, `+${cards.length - CARDS_SHOWN}`, x0 + shown.length * 5 + 6, cy - 35, C.dim, `500 12px ${MONO}`);
   };
 
   // ---- a seat: a pod with a presence beacon, a gateway ring, a base for TRADER, and its cards
@@ -268,18 +290,18 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     g.save();
     if (blackout) g.globalAlpha = 0.45;
     diamond(g, cx, cy, 19, 9.5);
-    g.strokeStyle = seat.gateway === null || oldGw || seat.gateway.open === null ? C.dim : seat.gateway.open ? C.ok : C.warn; g.lineWidth = 1.4;
+    g.strokeStyle = seat.gateway === null || oldGw || seat.gateway.open === null ? C.dim : seat.gateway.open ? C.ok : C.warn; g.lineWidth = 1;
     if (seat.gateway === null || oldGw || seat.gateway.open === null) g.setLineDash([2, 3]); else if (!seat.gateway.open) g.setLineDash([5, 4]);
     g.stroke(); g.restore();
     if (isSel(pick) || isHover(pick)) { g.save(); diamond(g, cx, cy, 27, 14); g.strokeStyle = C.accent; g.lineWidth = isSel(pick) ? 2 : 1; g.stroke(); g.restore(); }
     g.save(); if (blackout) g.globalAlpha = 0.45;
     block(g, cx, cy, 11, 5.5, 12, color, seat.windows === null || oldWin ? 'ghost' : present ? 'solid' : 'hollow');
-    g.beginPath(); g.arc(cx, cy - 24, 3.2, 0, Math.PI * 2); g.strokeStyle = present ? C.ok : C.dim; g.lineWidth = 1.3; if (present) { g.fillStyle = C.ok; g.fill(); } g.stroke(); g.restore();
-    if (blackout) text(g, '‖', cx + 17, cy - 14, C.warn, `600 12px ${MONO}`);
+    g.beginPath(); g.arc(cx, cy - 24, 3.2, 0, Math.PI * 2); g.strokeStyle = present ? C.ok : C.dim; g.lineWidth = 1; if (present) { g.fillStyle = C.ok; g.fill(); } g.stroke(); g.restore();
+    if (blackout) text(g, '‖', cx + 17, cy - 14, C.warn, `600 13px ${MONO}`);
     columns(seat.cards, cx, cy);
-    text(g, SHORT[seat.group] ?? seat.label, cx, cy + 22, C.ink, `11px ${FONT}`);
+    text(g, SHORT[seat.group] ?? seat.label, cx, cy + 23, C.ink, `500 12px ${FONT}`);
     const f = fillCount(estate.pulses, seat.site, seat.group);
-    if (f.buys + f.sells > 0) text(g, `${f.buys ? `▲${f.buys}` : ''}${f.buys && f.sells ? ' ' : ''}${f.sells ? `▼${f.sells}` : ''}`, cx, cy + 35, C.mut, `10.5px ${MONO}`);
+    if (f.buys + f.sells > 0) text(g, `${f.buys ? `▲${f.buys}` : ''}${f.buys && f.sells ? ' ' : ''}${f.sells ? `▼${f.sells}` : ''}`, cx, cy + 35, C.mut, `500 12px ${MONO}`);
     const cards = seat.cards ?? [];
     const count = (st: SeatCard['state']): number => cards.filter((c) => c.state === st).length;
     hits.push({ x: cx - 30, y: cy - 52, w: 60, h: 92, pick, title: `${seat.label} · ${seat.site.toUpperCase()}`, lines: [
@@ -301,7 +323,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
   const cp: Picked = { kind: 'control' };
   block(g, control.x, control.y, 16, 8, 10, C.accent, 'solid');
   if (isSel(cp) || isHover(cp)) { g.save(); diamond(g, control.x, control.y, 26, 13); g.strokeStyle = C.accent; g.stroke(); g.restore(); }
-  text(g, estate.paused ? 'Control · PAUSED' : 'Control · this PC', control.x, control.y + 22, estate.paused ? C.warn : C.mut, `11px ${FONT}`);
+  text(g, estate.paused ? 'Control · PAUSED' : 'Control · this PC', control.x, control.y + 22, estate.paused ? C.warn : C.mut, `500 12px ${FONT}`);
   const sent = Object.values(estate.lastMinute).reduce((a, x) => a + x.sent, 0);
   hits.push({ x: control.x - 34, y: control.y - 24, w: 68, h: 56, pick: cp, title: 'Control center (this PC)', lines: [estate.paused ? `collection paused${estate.pausedBy ? ` by ${estate.pausedBy}` : ''}` : `${sent} reads in the last minute`, `source: ${estate.source}`] });
 
@@ -394,15 +416,15 @@ function drawMarks(g: CanvasRenderingContext2D, hits: readonly Hit[], marks: rea
   for (const m of marks) {
     const h = hits.find((x) => JSON.stringify(x.pick) === JSON.stringify(m.pick));
     if (!h) continue;
-    const cx = h.x + h.w - 9; const cy = h.y + 9; const r = 7;
+    const cx = h.x + h.w - 10; const cy = h.y + 10; const r = 9;
     g.save();
-    g.lineWidth = 1.6; g.strokeStyle = MARK_COLOR[m.severity]; g.fillStyle = m.severity === 'low' ? '#0b0f17' : MARK_COLOR[m.severity];
+    g.lineWidth = 2; g.strokeStyle = MARK_COLOR[m.severity]; g.fillStyle = m.severity === 'low' ? '#0b0f17' : MARK_COLOR[m.severity];
     g.beginPath();
     if (m.severity === 'critical') { g.moveTo(cx, cy - r - 1); g.lineTo(cx + r + 1, cy); g.lineTo(cx, cy + r + 1); g.lineTo(cx - r - 1, cy); g.closePath(); }
     else if (m.severity === 'high') { g.moveTo(cx, cy - r); g.lineTo(cx + r, cy + r - 1); g.lineTo(cx - r, cy + r - 1); g.closePath(); }
     else g.arc(cx, cy, r - 1, 0, Math.PI * 2);
     g.fill(); g.stroke();
-    g.fillStyle = m.severity === 'low' ? MARK_COLOR.low : '#0b0f17'; g.font = '700 9px ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = m.severity === 'low' ? MARK_COLOR.low : '#0b0f17'; g.font = '700 12px ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(m.count > 9 ? '9+' : m.count > 1 ? String(m.count) : '!', cx, cy + (m.severity === 'high' ? 2 : 0.5));
     g.restore();
   }
@@ -446,7 +468,7 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
 
   useEffect(() => {
     const g = scaled(canvas.current);
-    if (g) { hits.current = draw(g, size.w, size.h, estate, hover, selected); drawMarks(g, hits.current, marks); }
+    if (g) { snap(g); hits.current = draw(g, size.w, size.h, estate, hover, selected); drawMarks(g, hits.current, marks); }
     // Drawn when what it shows changes, and at no other time. `scaled` reads the size, which is a dependency already.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [estate, size, hover, selected, marksKey]);

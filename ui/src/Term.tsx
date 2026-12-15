@@ -20,7 +20,7 @@ export function Term({ id, onExit }: { id: string; onExit?: (code: number | null
     if (!el) return;
     setPhase('connecting');
     const term = new Terminal({
-      fontFamily: '"JetBrains Mono", ui-monospace, Consolas, monospace', fontSize: 13, lineHeight: 1.15, cursorBlink: true, scrollback: 8000,
+      fontFamily: '"JetBrains Mono", ui-monospace, Consolas, monospace', fontSize: 14, fontWeight: '500', fontWeightBold: '700', lineHeight: 1.2, cursorBlink: true, scrollback: 8000,
       // The lines of the terminal are also given to a screen reader.
       screenReaderMode: true,
       theme: { background: '#05070b', foreground: '#e8ecf4', cursor: '#38bdf8', selectionBackground: 'rgba(56,189,248,.3)' },

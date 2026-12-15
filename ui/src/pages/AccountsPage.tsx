@@ -72,13 +72,13 @@ export function AccountsPage({ data, error, reload }: { data: Accounts | null; e
         {!data && <div className="bd note">Loading…</div>}
       </div>
       {conn && (
-        <div className="card" style={{ marginTop: 14 }}>
+        <div className="card" style={{ marginTop: 16 }}>
           <div className="hd"><h2>{conn.title}</h2><span className="sp" /><button className="tbtn" onClick={close}>Close terminal</button></div>
           <div className="bd note">This is Claude Code itself, started in this account's own folder. Log in once: choose the subscription login, open the link it prints in your browser, and paste the code back here. When it greets you, type <span className="mono">/exit</span> or press Close.</div>
           <div style={{ height: 'min(56dvh, 520px)', display: 'grid' }}><Term id={conn.id} onExit={() => { reload(); }} /></div>
         </div>
       )}
-      <p className="note" style={{ marginTop: 14 }}>A usage figure appears after an account's first answer in a session started here, and shows its age. A figure from a window that has since reset counts as 0 %. The date a login ends is not shown: Claude Code does not expose it in a form this page can read.</p>
+      <p className="note" style={{ marginTop: 16 }}>A usage figure appears after an account's first answer in a session started here, and shows its age. A figure from a window that has since reset counts as 0 %. The date a login ends is not shown: Claude Code does not expose it in a form this page can read.</p>
     </>
   );
 }

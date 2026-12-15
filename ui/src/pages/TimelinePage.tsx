@@ -2,7 +2,7 @@
 // read-only login; executed hunts and configuration versions come from each box's database by two named reads.
 import { useState } from 'react';
 import { api, setReplay, type Estate, type TimelineEvent } from '../api';
-import { useNow, usePoll, useReplay } from '../hooks';
+import { useNow, usePoll, useReplay, useWidth } from '../hooks';
 import { NoSource, SEAT_LABEL, V, Verdict, loginPill, seatName, when } from '../live';
 
 /** The scrubber keeps seven days; a time older than that is not a way into it. A little less, so that the moment is still kept when the click arrives. */
@@ -15,15 +15,17 @@ const KIND_LABEL: Record<string, string> = { message: 'message', hunt: 'hunt', c
 
 /** How many events fell in each ten minutes of the span, the bad ones marked. Drawn once per reading; nothing moves. */
 function Density({ counts, from, to }: { counts: { ts: number; n: number; bad: number }[]; from: number; to: number }): JSX.Element {
-  const width = 900; const height = 46;
-  if (counts.length === 0) return <div className="spark none" style={{ height }} role="img" aria-label="No event in this span">no event in this span</div>;
+  // Drawn at the width of its box, one unit for one pixel, every bar on whole pixels.
+  const [box, boxW] = useWidth<HTMLDivElement>();
+  const width = Math.max(320, boxW || 900); const height = 56;
+  if (counts.length === 0) return <div ref={box} className="spark none" style={{ height }} role="img" aria-label="No event in this span">no event in this span</div>;
   const max = Math.max(...counts.map((c) => c.n));
-  const x = (t: number): number => ((t - from) / Math.max(1, to - from)) * width;
-  const w = Math.max(1.5, (600_000 / Math.max(1, to - from)) * width - 0.5);
+  const x = (t: number): number => Math.round(((t - from) / Math.max(1, to - from)) * width);
+  const w = Math.max(2, Math.floor((600_000 / Math.max(1, to - from)) * width) - 1);
   return (
-    <svg className="density" width="100%" height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`${counts.reduce((a, c) => a + c.n, 0)} events in this span, ${counts.reduce((a, c) => a + c.bad, 0)} of them warnings or errors`}>
-      {counts.map((c) => { const h = Math.max(2, (c.n / max) * (height - 4)); return <rect key={c.ts} x={x(c.ts)} y={height - h} width={w} height={h} className={c.bad > 0 ? 'bad' : ''} />; })}
-    </svg>
+    <div ref={box}><svg className="density" width={width} height={height} viewBox={`0 0 ${width} ${height}`} shapeRendering="crispEdges" role="img" aria-label={`${counts.reduce((a, c) => a + c.n, 0)} events in this span, ${counts.reduce((a, c) => a + c.bad, 0)} of them warnings or errors`}>
+      {counts.map((c) => { const h = Math.max(2, Math.round((c.n / max) * (height - 4))); return <rect key={c.ts} x={x(c.ts)} y={height - h} width={w} height={h} className={c.bad > 0 ? 'bad' : ''} />; })}
+    </svg></div>
   );
 }
 
@@ -60,20 +62,20 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
       <h1>Timeline</h1>
       <p className="sub">One stream of events from every site, newest first: what the services told the operators, the hunts that were executed, and who saved which configuration.</p>
       <NoSource source={estate?.source ?? 'live'} paused={estate?.paused ?? false} />
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="row" style={{ marginBottom: 12 }}>
         {(d?.sites ?? []).map((s) => (
-          <span key={s.site} className="row" style={{ gap: 6 }} data-timeline-site={s.site}><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><Verdict v={s.verdict} />
+          <span key={s.site} className="row" style={{ gap: 8 }} data-timeline-site={s.site}><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><Verdict v={s.verdict} />
             <span className="note">login</span>{loginPill(s.login)}
             {s.login.state === 'logged in' ? <V stamp={s.messages.stamp} now={now}><span className="note">messages read</span></V> : null}
             <span className="note" title="Executed hunts and configuration versions are read from the box's database by two fixed statements">database: {s.login.database}</span></span>
         ))}
       </div>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <label className="row" style={{ gap: 6 }}>Span<select aria-label="Span" value={hours} onChange={(e) => { setHours(e.target.value); }}>{SPANS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-        <label className="row" style={{ gap: 6 }}>Site<select aria-label="Site" value={site} onChange={(e) => { setSite(e.target.value); }}><option value="">All</option><option value="aur">AUR</option><option value="ny51">NY51</option><option value="ny5">NY5</option></select></label>
-        <label className="row" style={{ gap: 6 }}>Kind<select aria-label="Kind" value={kind} onChange={(e) => { setKind(e.target.value); }}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-        <label className="row" style={{ gap: 6 }}>Seat<select aria-label="Seat" value={seat} onChange={(e) => { setSeat(e.target.value); }}><option value="">All</option>{Object.entries(SEAT_LABEL).filter(([k]) => k !== 'physical').map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-        <label className="row" style={{ gap: 6 }}>Severity<select aria-label="Severity" value={severity} onChange={(e) => { setSeverity(e.target.value); }}><option value="">All</option><option value="CRITICAL">Critical</option><option value="WARNING">Warning</option><option value="INFO">Info</option></select></label>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <label className="row" style={{ gap: 8 }}>Span<select aria-label="Span" value={hours} onChange={(e) => { setHours(e.target.value); }}>{SPANS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Site<select aria-label="Site" value={site} onChange={(e) => { setSite(e.target.value); }}><option value="">All</option><option value="aur">AUR</option><option value="ny51">NY51</option><option value="ny5">NY5</option></select></label>
+        <label className="row" style={{ gap: 8 }}>Kind<select aria-label="Kind" value={kind} onChange={(e) => { setKind(e.target.value); }}>{KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Seat<select aria-label="Seat" value={seat} onChange={(e) => { setSeat(e.target.value); }}><option value="">All</option>{Object.entries(SEAT_LABEL).filter(([k]) => k !== 'physical').map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <label className="row" style={{ gap: 8 }}>Severity<select aria-label="Severity" value={severity} onChange={(e) => { setSeverity(e.target.value); }}><option value="">All</option><option value="CRITICAL">Critical</option><option value="WARNING">Warning</option><option value="INFO">Info</option></select></label>
       </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <section className="card">
@@ -96,7 +98,7 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
         </table></div>
         {more ? <div className="bd row"><button onClick={loadOlder} disabled={busy}>{busy ? 'Reading…' : 'Show older'}</button>{olderError ? <span className="err" role="alert">{olderError}</span> : null}</div> : null}
       </section>
-      <p className="note" style={{ marginTop: 10 }}>
+      <p className="note" style={{ marginTop: 12 }}>
         Click the time of an event to see every estate page as it was at that moment; the scrubber at the bottom brings you back to now.
         An event is kept on this PC until it is 90 days old, or less when the local database reaches its size cap; the boxes remain the record. A number inside a message is masked, so that no price can pass in a sentence.
         The messages are the ones Meridian gives the operators' own screen (warnings, errors, and what a service announced); the audit rows of every order are not read. Meridian shows an error as "critical".

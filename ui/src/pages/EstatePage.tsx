@@ -25,7 +25,7 @@ function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string
               <dt>Fills today</dt><dd><V stamp={s.fillsStamp} now={now}>{n0(s.fillsToday)}</V></dd>
               <dt>Quoting</dt><dd><V stamp={s.quoting.stamp} now={now}>{s.quoting.both} both sides · {s.quoting.one} one side</V> · <V stamp={s.outstandingStamp} now={now}>{n0(s.outstanding)} orders</V></dd>
               <dt>Windows</dt><dd><V stamp={s.windowsStamp} now={now}>{s.windows === null ? '—' : `${s.windows} logged in`}</V> <V stamp={s.deadmanStamp} now={now}>{s.deadman === null ? <span className="pill off">dead-man not read</span> : s.deadman.enabled === true && s.deadman.armed === true ? <span className="pill ok"><span aria-hidden="true">● </span>dead-man armed</span> : s.deadman.enabled === false ? <span className="pill bad">✕ dead-man DISABLED</span> : s.deadman.armed === false ? <span className="pill bad">✕ dead-man NOT armed</span> : <span className="pill off">dead-man unknown</span>}</V></dd>
-              <dt>Services</dt><dd className="row" style={{ gap: 5 }}>{s.health.map((h) => <span key={h.service} className={`pill ${h.state === '200' ? 'ok' : h.state === 'not read' ? 'off' : 'bad'}`}>{h.state === '200' ? '' : '✕ '}{h.label}{h.state === '200' ? '' : ` ${h.state}`}</span>)}</dd>
+              <dt>Services</dt><dd className="row" style={{ gap: 8 }}>{s.health.map((h) => <span key={h.service} className={`pill ${h.state === '200' ? 'ok' : h.state === 'not read' ? 'off' : 'bad'}`}>{h.state === '200' ? '' : '✕ '}{h.label}{h.state === '200' ? '' : ` ${h.state}`}</span>)}</dd>
               <dt>Link</dt><dd>{s.link.phase === 'up' ? `up${s.link.rttMs === null ? '' : ` · ${s.link.rttMs} ms`}` : s.link.detail}</dd>
               <dt>Reads</dt><dd>{s.collectors.ok} of {s.collectors.total} on time{' '}{s.collectors.backedOff + s.collectors.failing + s.collectors.slow > 0 ? <span className="pill warn">{s.collectors.backedOff + s.collectors.failing + s.collectors.slow} slow or failing</span> : null}{s.collectors.stopped > 0 ? <span className="pill bad">{s.collectors.stopped} stopped</span> : null}</dd>
             </dl>
@@ -159,7 +159,7 @@ export function EstatePage({ estate, error }: { estate: Estate | null; error: st
       <div className="mapgrid">
         <div className="card"><EstateMap estate={estate} selected={picked} onSelect={setPicked} marks={marks} /></div>
         <aside className="card side">{picked ? <Side picked={picked} estate={estate} now={now} /> : <div className="bd note">Nothing selected. Click a box, a seat, a venue gate, the relay or the control PC on the map.</div>}
-          <div className="bd row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Select on the map">
+          <div className="bd row" style={{ gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Select on the map">
             <button className="tbtn" aria-pressed={picked?.kind === 'relay'} onClick={() => { setPicked({ kind: 'relay' }); }}>Relay</button>
             {estate.sites.filter((s) => s.site !== 'ny5').map((s) => <button key={s.site} className="tbtn" aria-pressed={picked?.kind === 'venue' && picked.site === s.site} onClick={() => { setPicked({ kind: 'venue', site: s.site }); }}>Venues {s.site.toUpperCase()}</button>)}
             {estate.sites.map((s) => <button key={s.site} className="tbtn" aria-pressed={picked?.kind === 'site' && picked.site === s.site} onClick={() => { setPicked({ kind: 'site', site: s.site }); }}>{s.site.toUpperCase()}</button>)}
@@ -167,7 +167,7 @@ export function EstatePage({ estate, error }: { estate: Estate | null; error: st
             {estate.sites.flatMap((s) => (s.seats ?? []).map((x) => <button key={`${s.site}/${x.group}`} className="tbtn" aria-pressed={picked?.kind === 'seat' && picked.site === s.site && picked.group === x.group} onClick={() => { setPicked({ kind: 'seat', site: s.site, group: x.group }); }}>{x.label} {s.site.toUpperCase()}</button>))}
             <button className="tbtn" aria-pressed={picked?.kind === 'control'} onClick={() => { setPicked({ kind: 'control' }); }}>This PC</button>
           </div>
-          <div className="bd"><label className="row" style={{ gap: 6 }} title="When the Watcher opens an incident, its object is selected on the map"><input type="checkbox" checked={follow} onChange={(e) => { setFollow(e.target.checked); sessionStorage.setItem('mmctl.follow', e.target.checked ? '1' : '0'); }} />Follow new incidents</label></div></aside>
+          <div className="bd"><label className="row" style={{ gap: 8 }} title="When the Watcher opens an incident, its object is selected on the map"><input type="checkbox" checked={follow} onChange={(e) => { setFollow(e.target.checked); sessionStorage.setItem('mmctl.follow', e.target.checked ? '1' : '0'); }} />Follow new incidents</label></div></aside>
       </div>
       <section className="card incstrip" data-strip="incidents" aria-label="Open incidents">
         <div className="hd"><h2>Open incidents</h2><span className="sp" />{note !== null ? <span className="pill warn" title="What is listed is what was open when the Watcher last judged the estate">{note}</span> : null}<a href="#/incidents" className="note">all incidents</a></div>
@@ -177,7 +177,7 @@ export function EstatePage({ estate, error }: { estate: Estate | null; error: st
           ))}{open.length > 12 ? <li className="note">and {open.length - 12} more on the Incidents page</li> : null}</ul>
         )}
       </section>
-      <div className="grid3" style={{ marginTop: 14 }}>{estate.sites.map((s) => <SiteCard key={s.site} s={s} now={now} master={estate.master?.sha ?? null} />)}</div>
+      <div className="grid3" style={{ marginTop: 16 }}>{estate.sites.map((s) => <SiteCard key={s.site} s={s} now={now} master={estate.master?.sha ?? null} />)}</div>
     </>
   );
 }
