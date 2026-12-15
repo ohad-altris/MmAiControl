@@ -63,13 +63,27 @@ function view<T>(path: string): Promise<T> {
 }
 /** On a view that shows a moment: which moment, whether the application was looking then, and when it last looked before it. */
 export interface ReplayNote { at: number; covered: boolean; lookedAt: number | null; keptAt?: number | null }
+/** With a window that ends at a moment shown again: the moment, whether the application was looking then, and its last look. */
+export interface WindowNote { at: number; covered: boolean; beat: number | null }
 export interface Display { motion: boolean; fps: number; density: 'low' | 'normal' | 'high' }
 export interface Pulse { id: string; site: SiteId; seat: string | null; side: string; qty: number; venue: string | null; ts: number }
 export interface SeatCard { name: string; state: 'both' | 'one' | 'held' | 'off'; size: number }
 export interface History { now: number; from: number; every: number; source: string; runs: { from: number; to: number }[] }
 export interface Heat {
-  site: SiteId; now: number; from: number; to: number; stepMs: number; columns: number[]; read: boolean[]; leftOut: number; replay?: ReplayNote;
+  site: SiteId; now: number; from: number; to: number; stepMs: number; columns: number[]; read: boolean[]; leftOut: number; replay?: WindowNote;
   rows: { id: number; symbol: string; seat: string | null; max: number; sizes: (number | null)[] }[];
+}
+
+/** The quote ribbon of one instrument: our own quantity on each side every ten seconds, and our fills. No price. */
+export interface Ribbon {
+  site: SiteId; instrument: number; symbol: string; known: boolean;
+  /** An instrument the Guard takes out of every answer: nothing of it is known, which is not "nothing rested". */
+  withheld: boolean; now: number; from: number; to: number; stepMs: number; columns: number[];
+  /** Null: the orders were not read then. `sides` false: written down before each side was kept by itself. */
+  cols: ({ bidQty: number | null; askQty: number | null; sides: boolean } | null)[];
+  fills: { ts: number; side: string; qty: number; strategy: string | null; seat: string | null }[];
+  /** Found and not sent (the newest 300 are); the search stopped before the window's start; fills whose side is neither BUY nor SELL. */
+  fillsLeftOut: number; fillsCut: boolean; fillsOtherSide: number; replay?: WindowNote;
 }
 
 // ---- the Watcher (iteration 6): fixed rules over what the Core read, incidents, a first diagnosis by the one-shot answer
@@ -124,7 +138,9 @@ export interface Link { phase: 'off' | 'opening' | 'up' | 'failed'; detail: stri
 export interface Pnl { realised: number; unrealised: number; basis: number; total: number }
 export interface SeatView {
   site: SiteId; group: string; label: string; windows: number | null; windowsStamp: Stamp; gateway: { open: boolean | null; siteDisabled: boolean; siteOpen?: boolean | null } | null; gatewayStamp: Stamp;
-  pnl: { realised: number; unrealised: number; total: number } | null; openPositions: number; positionsStamp: Stamp; quoting: { both: number; one: number }; fills: number; lastFillAt: number | null;
+  pnl: { realised: number; unrealised: number; total: number } | null; openPositions: number; positionsStamp: Stamp; quoting: { both: number; one: number };
+  /** The reading of the resting orders the quoting is counted from. Not in what was written down before 2026-12-15. */
+  quotingStamp?: Stamp; fills: number; lastFillAt: number | null;
   // With the read-only login (iteration 4). Null where it was not read.
   trader: { site: boolean | null; seat: boolean | null; by: string | null; at: number | null } | null; traderStamp: Stamp;
   blackout: { enabled: boolean | null; locked: boolean | null; lockedUntil: number | null; by: string | null; at: number | null } | null; blackoutStamp: Stamp;
@@ -216,6 +232,8 @@ export interface Estate {
 export interface Point { ts: number; value: number }
 export interface TaskView { id: string; tier: string; what: string; state: string; intervalMs: number; baseMs: number; lastAt: number | null; lastMs: number | null; lastResult: string | null; runs: number; failures: number }
 export interface SiteDetail extends SiteView {
+  /** Not in what was written down before 2026-12-15. */
+  unhedgedStamp?: Stamp; sentinelStamp?: Stamp;
   now: number; master: Master | null; replay?: ReplayNote;
   services: (Health & { checks: Record<string, string>; build: { sha: string | null; dirty: boolean | null; builtAt: string | null } | null; latency: Point[] })[];
   processes: string[];
@@ -312,6 +330,7 @@ export const api = {
   estateNow: () => call<Estate>('/api/estate'),
   history: () => call<History>('/api/live/history'),
   heat: (site: string, minutes: number) => view<Heat>(`/api/live/heat?site=${encodeURIComponent(site)}&minutes=${minutes}`),
+  ribbon: (site: string, instrument: number, minutes: number) => view<Ribbon>(`/api/live/ribbon?site=${encodeURIComponent(site)}&instrument=${instrument}&minutes=${minutes}`),
   setDisplay: (display: Display) => call<Settings>('/api/settings/display', { display }),
   setPaused: (paused: boolean) => call<Estate>('/api/collection', { paused }),
   site: (site: string) => view<SiteDetail>(`/api/live/site?site=${encodeURIComponent(site)}`),

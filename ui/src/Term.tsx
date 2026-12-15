@@ -11,6 +11,7 @@ export function Term({ id, onExit }: { id: string; onExit?: (code: number | null
   const [phase, setPhase] = useState<Phase>('connecting');
   const [code, setCode] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [why, setWhy] = useState<'lost' | 'gone' | 'full' | 'login'>('lost');
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
 
@@ -20,11 +21,21 @@ export function Term({ id, onExit }: { id: string; onExit?: (code: number | null
     setPhase('connecting');
     const term = new Terminal({
       fontFamily: '"JetBrains Mono", ui-monospace, Consolas, monospace', fontSize: 13, lineHeight: 1.15, cursorBlink: true, scrollback: 8000,
+      // The lines of the terminal are also given to a screen reader.
+      screenReaderMode: true,
       theme: { background: '#05070b', foreground: '#e8ecf4', cursor: '#38bdf8', selectionBackground: 'rgba(56,189,248,.3)' },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    // The terminal takes every key, Tab included, because the program in it needs them. F6 is the way out for a
+    // keyboard: it puts the focus on the first control of the bar above (or the first page link).
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.key !== 'F6' || ev.type !== 'keydown') return true;
+      ev.preventDefault(); term.blur();
+      (document.querySelector<HTMLElement>('.wb .bar2 button:not(:disabled), .wb .bar2 select') ?? document.querySelector<HTMLElement>('.rail a'))?.focus();
+      return false;
+    });
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/term`);
     ws.binaryType = 'arraybuffer';
     let done = false;
@@ -42,7 +53,8 @@ export function Term({ id, onExit }: { id: string; onExit?: (code: number | null
       if (m.t === 'ready') { setPhase('open'); size(); term.focus(); }
       else if (m.t === 'exit') { done = true; setCode(m.code ?? null); setPhase('exited'); exitRef.current?.(m.code ?? null); }
     };
-    ws.onclose = () => { if (!done) setPhase('lost'); };
+    // 4404: the Core has no such session. 1013: every terminal channel is in use. 4401: the login ended. Trying again helps in none of them.
+    ws.onclose = (ev) => { if (!done) { setWhy(ev.code === 4404 ? 'gone' : ev.code === 1013 ? 'full' : ev.code === 4401 ? 'login' : 'lost'); setPhase('lost'); } };
     const typed = term.onData((d) => { send({ t: 'i', d }); });
     const ro = new ResizeObserver(() => { size(); });
     ro.observe(el);
@@ -51,12 +63,16 @@ export function Term({ id, onExit }: { id: string; onExit?: (code: number | null
 
   return (
     <div className="termwrap">
-      <div className="term" ref={box} aria-label="Terminal" />
-      {phase === 'connecting' && <div className="termmsg">Connecting to the session…</div>}
-      {phase === 'exited' && <div className="termmsg"><div>The program ended{code !== null ? ` (exit code ${code})` : ''}.</div></div>}
+      <div className="term" ref={box} role="group" aria-label="Terminal. It takes every key; press F6 to leave it with the keyboard." title="F6 leaves the terminal with the keyboard" />
+      {phase === 'connecting' && <div className="termmsg" role="status">Connecting to the session…</div>}
+      {phase === 'exited' && <div className="termmsg" role="status"><div>The program ended{code !== null ? ` (exit code ${code})` : ''}.</div></div>}
       {phase === 'lost' && (
-        <div className="termmsg"><div><p>The terminal channel closed. The session itself keeps running in the Core.</p>
-          <button className="tbtn pri" onClick={() => { setAttempt((n) => n + 1); }}>Reconnect</button></div></div>
+        <div className="termmsg" role="alert"><div>
+          {why === 'gone' ? <p>The Core has no such session any more: it ended, or the Core was started again.</p>
+            : why === 'full' ? <p>Every terminal channel of the Core is in use. Close a terminal in another window or tab, then try again.</p>
+            : why === 'login' ? <p>The login ended. Log in again; the session itself keeps running in the Core.</p>
+            : <p>The terminal channel closed. The session itself keeps running in the Core.</p>}
+          {why === 'lost' || why === 'full' ? <button className="tbtn pri" onClick={() => { setAttempt((n) => n + 1); }}>{why === 'full' ? 'Try again' : 'Reconnect'}</button> : null}</div></div>
       )}
     </div>
   );

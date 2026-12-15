@@ -77,8 +77,20 @@ export function Spark({ points, width = 240, height = 44, unit = '', label, zero
 
 export function Tabs<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }): JSX.Element {
   return (
-    <div className="tabs" role="tablist" aria-label={label}>
-      {options.map(([v, text]) => <button key={v} role="tab" aria-selected={v === value} className={v === value ? 'on' : ''} onClick={() => { onChange(v); }}>{text}</button>)}
+    <div className="tabs" role="tablist" aria-label={label}
+      // As a list of tabs is used with a keyboard: Tab reaches the chosen one, the arrows, Home and End move the choice.
+      onKeyDown={(e) => {
+        const i = options.findIndex(([v]) => v === value);
+        const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? options.length - 1 : null;
+        if (to === null || options.length === 0) return;
+        e.preventDefault();
+        const next = options[(to + options.length) % options.length];
+        if (!next) return;
+        onChange(next[0]);
+        const box = e.currentTarget;
+        requestAnimationFrame(() => { box.querySelector<HTMLElement>('button[aria-selected="true"]')?.focus(); });
+      }}>
+      {options.map(([v, text]) => <button key={v} role="tab" aria-selected={v === value} tabIndex={v === value || !options.some(([o]) => o === value) ? 0 : -1} className={v === value ? 'on' : ''} onClick={() => { onChange(v); }}>{text}</button>)}
     </div>
   );
 }

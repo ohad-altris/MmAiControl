@@ -591,12 +591,22 @@ export class LiveEstate {
     return out;
   }
 
+  /**
+   * The stamp of the desk's resting orders. Meridian says with the list whether its own view of the engine is alive
+   * (`feed_alive`): when it says no, the rows are its last ones and a change would not have reached it, so the reading
+   * is old whatever the time of the answer.
+   */
+  private workingStamp(site: Site): Stamp {
+    const m = this.model[site]; const s = this.stamp(m.working, 'fast');
+    return m.working.value?.feedAlive === false ? { at: s.at, stale: true } : s;
+  }
+
   private quoting(site: Site): { both: number; one: number; orders: number; stamp: Stamp; feedAlive: boolean | null } {
     const m = this.model[site]; const rows = m.working.value?.rows ?? [];
     return {
       both: rows.filter((r) => r.bidQty !== null && r.askQty !== null && r.orders > 0).length,
       one: rows.filter((r) => (r.bidQty === null) !== (r.askQty === null) && r.orders > 0).length,
-      orders: rows.reduce((a, r) => a + r.orders, 0), stamp: this.stamp(m.working, 'fast'), feedAlive: m.working.value?.feedAlive ?? null,
+      orders: rows.reduce((a, r) => a + r.orders, 0), stamp: this.workingStamp(site), feedAlive: m.working.value?.feedAlive ?? null,
     };
   }
 
@@ -623,6 +633,7 @@ export class LiveEstate {
         pnl: mine.length ? pnlOf(mine) : null,
         openPositions: mine.filter(hasNet).length, positionsStamp: this.stamp(m.positions, 'normal'),
         quoting: { both: quoted.filter((r) => r.bidQty !== null && r.askQty !== null).length, one: quoted.filter((r) => (r.bidQty === null) !== (r.askQty === null)).length },
+        quotingStamp: this.workingStamp(site),
         fills: filled.get(g)?.n ?? 0, lastFillAt: filled.get(g)?.last ?? null,
         ...this.cardsOf(site, g, quoted),
         ...this.seatMore(site, g, (() => {
@@ -801,7 +812,7 @@ export class LiveEstate {
       engineState: m.engine.value, engineStateStamp: this.stamp(m.engine, 'metrics'),
       sentinelState: m.sentinel.value, sentinelStamp: this.stamp(m.sentinel, 'slow'), conduit: m.conduit.value, conduitStamp: this.stamp(m.conduit, 'metrics'), deadmanState: m.deadman.value, deadmanStamp: this.stamp(m.deadman, 'health'),
       dealerweb: m.dealerweb.value ?? (m.dealerweb.error ? { enabled: null, state: m.dealerweb.error, mdLoggedOn: null, siLoggedOn: null, lastError: null } : null), eco: m.eco.value,
-      pins: m.pins.value, unhedgedLots: (m.unhedged.value ?? []).slice(0, 200).map((u) => ({ ...u, symbol: u.instrumentId === null ? null : this.symbol(site, u.instrumentId) })),
+      pins: m.pins.value, unhedgedStamp: this.stamp(m.unhedged, 'slow'), unhedgedLots: (m.unhedged.value ?? []).slice(0, 200).map((u) => ({ ...u, symbol: u.instrumentId === null ? null : this.symbol(site, u.instrumentId) })),
       linkSeries: this.store.linkSeries(site, t - 6 * 3_600_000, 240),
       tasks: this.collector?.tasks(site) ?? [],
     };
@@ -981,9 +992,11 @@ export class LiveEstate {
   /** Our own resting size per instrument, at the top of each side. It is what the quote heat-map is drawn from. No market data. */
   resting(siteIn: unknown): Record<string, unknown> {
     const site = this.site(siteIn); const m = this.model[site]; const seatOf = this.seatOf(site);
-    const rows = (m.working.value?.rows ?? []).filter((r) => r.orders > 0).map((r) => ({ id: r.instrumentId, symbol: this.symbol(site, r.instrumentId), seat: seatOf.get(r.instrumentId) ?? null, size: Math.max(0, r.bidQty ?? 0) + Math.max(0, r.askQty ?? 0), sides: (r.bidQty !== null ? 1 : 0) + (r.askQty !== null ? 1 : 0) }))
+    const rows = (m.working.value?.rows ?? []).filter((r) => r.orders > 0).map((r) => ({ id: r.instrumentId, symbol: this.symbol(site, r.instrumentId), seat: seatOf.get(r.instrumentId) ?? null, size: Math.max(0, r.bidQty ?? 0) + Math.max(0, r.askQty ?? 0), sides: (r.bidQty !== null ? 1 : 0) + (r.askQty !== null ? 1 : 0),
+      // Each side by itself, for the quote ribbon: our own quantity, or null when we rest nothing on that side. Never a price.
+      bidQty: r.bidQty === null ? null : Math.max(0, r.bidQty), askQty: r.askQty === null ? null : Math.max(0, r.askQty) }))
       .sort((a, b) => a.id - b.id);
-    return { site, now: this.now(), stamp: this.stamp(m.working, 'fast'), error: m.working.error, rows: rows.slice(0, RESTING_KEPT), leftOut: Math.max(0, rows.length - RESTING_KEPT) };
+    return { site, now: this.now(), stamp: this.workingStamp(site), error: m.working.error, rows: rows.slice(0, RESTING_KEPT), leftOut: Math.max(0, rows.length - RESTING_KEPT) };
   }
 
   /** Every view that is written down, by the name it is kept under. */
@@ -1134,33 +1147,12 @@ export class LiveEstate {
     const site = this.site(siteIn);
     const to = atIn === undefined ? this.now() : this.moment(atIn);
     const minutes = typeof minutesIn === 'number' && Number.isInteger(minutesIn) ? Math.min(120, Math.max(5, minutesIn)) : 30;
-    const from = to - minutes * 60_000; const view = `resting:${site}`;
-    // Every row from the last whole copy before the window to its end, in order.
-    let rows = this.store.snapAt(view, to);
-    for (let i = 0; i < 4 && rows.length > 0 && (rows[0] as { ts: number }).ts > from; i++) {
-      const before = this.store.snapAt(view, (rows[0] as { ts: number }).ts - 1);
-      if (before.length === 0) break;
-      rows = [...before, ...rows];
-    }
-    const runs = this.store.snapRuns(from - SNAPSHOT_KEY_MS);
-    const looked = (t: number): boolean => runs.some((r) => r.from <= t && t <= r.to + LOOK_GRACE_MS);
-    const columns: number[] = []; for (let t = from + HEAT_STEP_MS; t <= to; t += HEAT_STEP_MS) columns.push(t);
+    const from = to - minutes * 60_000;
+    const { columns, states, cut } = this.restingOver(site, from, to, HEAT_STEP_MS);
     const cells = new Map<number, { symbol: string; seat: string | null; sizes: (number | null)[]; max: number }>();
-    const read: boolean[] = []; const cut = new Set<number>();
-    let state: Json = null; let next = 0; let broken = false;
-    columns.forEach((c, ci) => {
-      for (; next < rows.length && (rows[next] as { ts: number }).ts <= c; next++) {
-        const r = rows[next] as { whole: boolean; json: string };
-        try { const j: unknown = JSON.parse(r.json); if (r.whole) { state = j as Json; broken = false; } else if (!broken && state !== null && isOps(j)) state = applyTo(state, j); else broken = true; } catch { broken = true; }
-      }
-      const st = state as { stamp?: unknown; rows?: unknown; leftOut?: unknown } | null;
-      // On time then: the stamp is the mark compact() leaves, not an old reading.
-      const ok = !broken && st !== null && typeof st === 'object' && looked(c) && typeof st.stamp === 'object' && st.stamp !== null && !Object.hasOwn(st.stamp, 'stale') && Array.isArray(st.rows);
-      read.push(ok);
-      if (!ok) return;
-      // More instruments rested orders than are written down: one that is not in the list is then not known to rest nothing.
-      if (typeof st.leftOut === 'number' && st.leftOut > 0) cut.add(ci);
-      for (const x of (st as { rows: { id?: unknown; symbol?: unknown; seat?: unknown; size?: unknown }[] }).rows) {
+    const read = states.map((st) => st !== null);
+    states.forEach((st, ci) => {
+      for (const x of st ?? []) {
         if (typeof x.id !== 'number' || typeof x.size !== 'number') continue;
         let cell = cells.get(x.id);
         if (!cell) { cell = { symbol: typeof x.symbol === 'string' ? x.symbol : `#${x.id}`, seat: typeof x.seat === 'string' ? x.seat : null, sizes: columns.map(() => null), max: 0 }; cells.set(x.id, cell); }
@@ -1170,6 +1162,97 @@ export class LiveEstate {
     // An instrument with nothing resting in a column that was read rests nothing there: that is a zero, not a gap.
     const all = [...cells.entries()].map(([id, c]) => ({ id, symbol: c.symbol, seat: c.seat, max: c.max, sizes: c.sizes.map((v, i) => (read[i] ? v ?? (cut.has(i) ? null : 0) : null)) })).sort((a, b) => b.max - a.max);
     return { site, now: this.now(), from, to, stepMs: HEAT_STEP_MS, columns, read, rows: all.slice(0, 60), leftOut: Math.max(0, all.length - 60), ...(atIn === undefined ? {} : { replay: { at: to, ...this.lookedAt(to) } }) };
+  }
+
+  /**
+   * What the resting orders of a site were, column by column over a window, from what was written down. A column is null
+   * where the orders were not read on time or the application was not looking; `cut` names the columns in which more
+   * instruments rested orders than were written down. It reads the history only (H1, H2).
+   */
+  private restingOver(site: Site, from: number, to: number, stepMs: number): { columns: number[]; states: ({ id?: unknown; symbol?: unknown; seat?: unknown; size?: unknown; bidQty?: unknown; askQty?: unknown }[] | null)[]; cut: Set<number> } {
+    const view = `resting:${site}`;
+    // Every row from the last whole copy before the window to its end, in order.
+    let rows = this.store.snapAt(view, to);
+    for (let i = 0; i < 4 && rows.length > 0 && (rows[0] as { ts: number }).ts > from; i++) {
+      const before = this.store.snapAt(view, (rows[0] as { ts: number }).ts - 1);
+      if (before.length === 0) break;
+      rows = [...before, ...rows];
+    }
+    const runs = this.store.snapRuns(from - SNAPSHOT_KEY_MS);
+    const looked = (t: number): boolean => runs.some((r) => r.from <= t && t <= r.to + LOOK_GRACE_MS);
+    const columns: number[] = []; for (let t = from + stepMs; t <= to; t += stepMs) columns.push(t);
+    const cut = new Set<number>();
+    let state: Json = null; let next = 0; let broken = false;
+    const states = columns.map((c, ci) => {
+      for (; next < rows.length && (rows[next] as { ts: number }).ts <= c; next++) {
+        const r = rows[next] as { whole: boolean; json: string };
+        try { const j: unknown = JSON.parse(r.json); if (r.whole) { state = j as Json; broken = false; } else if (!broken && state !== null && isOps(j)) state = applyTo(state, j); else broken = true; } catch { broken = true; }
+      }
+      const st = state as { stamp?: unknown; rows?: unknown; leftOut?: unknown } | null;
+      // On time then: the stamp is the mark compact() leaves, not an old reading.
+      const ok = !broken && st !== null && typeof st === 'object' && looked(c) && typeof st.stamp === 'object' && st.stamp !== null && !Object.hasOwn(st.stamp, 'stale') && Array.isArray(st.rows);
+      if (!ok) return null;
+      // More instruments rested orders than are written down: one that is not in the list is then not known to rest nothing.
+      if (typeof st.leftOut === 'number' && st.leftOut > 0) cut.add(ci);
+      // A copy: the state goes on changing with the next rows.
+      return (st.rows as Record<string, unknown>[]).map((x) => ({ id: x['id'], symbol: x['symbol'], seat: x['seat'], size: x['size'], bidQty: x['bidQty'], askQty: x['askQty'] }));
+    });
+    return { columns, states, cut };
+  }
+
+  /**
+   * The quote ribbon of one instrument: the desk's own resting quantity on each side, every ten seconds over the last
+   * minutes before a moment (or before now), with the desk's own fills of the instrument marked by time, side and
+   * quantity. No price is on it: not the market's, not a reference, and not the price of an order or a fill (C6, H8).
+   * A column is null where the orders were not read; a side is null where what was written down then did not say it.
+   */
+  ribbon(siteIn: unknown, instrumentIn: unknown, atIn?: unknown, minutesIn?: unknown): Record<string, unknown> {
+    const site = this.site(siteIn);
+    if (typeof instrumentIn !== 'number' || !Number.isSafeInteger(instrumentIn) || instrumentIn < 0) throw new ViewError('unknown instrument');
+    const to = atIn === undefined ? this.now() : this.moment(atIn);
+    const minutes = typeof minutesIn === 'number' && Number.isInteger(minutesIn) ? Math.min(60, Math.max(5, minutesIn)) : 15;
+    const from = to - minutes * 60_000;
+    // An instrument the Guard takes out of every answer: nothing of it is known here, which is not "nothing rested".
+    const withheld = NON_DISPLAY_IDS[site].includes(instrumentIn);
+    const { columns, states, cut } = withheld ? { columns: [] as number[], states: [], cut: new Set<number>() } : this.restingOver(site, from, to, SNAP_EVERY_MS);
+    const qty = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+    let known = false; let was: string | null = null;
+    const cols = states.map((st, ci): { bidQty: number | null; askQty: number | null; sides: boolean } | null => {
+      if (st === null) return null;
+      const x = st.find((r) => r.id === instrumentIn);
+      // Not in a list that was cut short: whether it rested anything then is not known.
+      if (!x) return cut.has(ci) ? null : { bidQty: 0, askQty: 0, sides: true };
+      known = true; if (nameOk(x.symbol)) was = x.symbol;
+      // Written down before each side was kept by itself: the total is known, the sides are not.
+      const sides = x.bidQty !== undefined || x.askQty !== undefined;
+      return sides ? { bidQty: qty(x.bidQty) ?? 0, askQty: qty(x.askQty) ?? 0, sides: true } : { bidQty: null, askQty: null, sides: false };
+    });
+    // The desk's own fills of this instrument in the window: when, which side, how many. The price stays on the Fills page.
+    const fills: { ts: number; side: string; qty: number; strategy: string | null; seat: SeatGroup | null }[] = [];
+    let beforeTs: number | undefined = withheld ? undefined : to + 1; let beforeId: string | undefined; let more = false; let otherSide = 0;
+    for (let page = 0; page < 5 && beforeTs !== undefined; page++) {
+      const got = this.store.fills({ site, beforeTs, fromTs: from, ...(beforeId !== undefined ? { beforeId } : {}), limit: 1000 });
+      for (const r of got) {
+        const f = r.fill as Fill; if (r.ts < from || f.instrumentId !== instrumentIn) continue;
+        // A side is BUY or SELL. Anything else a box sent is counted and said, not drawn as one of the two.
+        const side = typeof f.side === 'string' ? f.side.toUpperCase() : '';
+        if (side !== 'BUY' && side !== 'SELL') { otherSide++; continue; }
+        // The strategy is a name; one that is not a name (it could carry a figure) is left out, like every name from a box.
+        fills.push({ ts: r.ts, side, qty: f.qty, strategy: nameOk(f.strategy) && !/\d[.,]\d/.test(f.strategy) ? f.strategy : null, seat: f.seat });
+      }
+      const last = got[got.length - 1];
+      if (got.length < 1000 || !last) { beforeTs = undefined; } else { beforeTs = last.ts; beforeId = last.id; more = page === 4; }
+    }
+    if (fills.length > 0 || otherSide > 0) known = true;
+    // The name it had in the window when the history says one (a moment shown again), else the name it has now.
+    const named = this.symbol(site, instrumentIn);
+    const symbol = atIn !== undefined && was !== null ? was : named !== `#${instrumentIn}` ? named : was ?? named;
+    return {
+      site, instrument: instrumentIn, symbol, known, withheld, now: this.now(), from, to, stepMs: SNAP_EVERY_MS, columns, cols,
+      // `fillsLeftOut` counts what was found and is not sent; `fillsCut` says the search itself stopped before the window's start.
+      fills: fills.sort((a, b) => a.ts - b.ts).slice(-300), fillsLeftOut: Math.max(0, fills.length - 300), fillsCut: more, fillsOtherSide: otherSide,
+      ...(atIn === undefined ? {} : { replay: { at: to, ...this.lookedAt(to) } }),
+    };
   }
 
   /**

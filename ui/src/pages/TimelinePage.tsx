@@ -84,7 +84,7 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
           <tbody>
             {rows.map((e) => (
               <tr key={`${e.site} ${e.kind} ${e.id}`}>
-                <td className="mono">{e.ts > Date.now() - KEPT_MS && e.ts <= Date.now()
+                <td className="mono nw">{e.ts > Date.now() - KEPT_MS && e.ts <= Date.now()
                   ? <button className="linkbtn" title="Show every estate page as it was at this moment" aria-label={`Go to ${when(e.ts)} with the time scrubber`} onClick={() => { setReplay(e.ts); }}>{when(e.ts)}</button>
                   : <span title="Older than the seven days the time scrubber keeps">{when(e.ts)}</span>}</td><td><span className={`pill ${e.site}`}>{e.site.toUpperCase()}</span></td><td>{KIND_LABEL[e.kind] ?? e.kind}</td><td>{seatName(e.seat)}</td>
                 <td>{e.severity && SEV[e.severity] ? <span className={`pill ${SEV[e.severity]}`}>{SEV[e.severity] === 'bad' ? '✕' : '▲'} {e.severity.toLowerCase()}</span> : null} <span className="mono">{e.type}</span>{e.instrument ? <b> {e.instrument}</b> : null}</td>

@@ -324,7 +324,7 @@ const READS = ['/api/ask', '/api/ask/item?id=x', '/api/knowledge?q=guardian', '/
   // Iteration 4: the views read with the login.
   '/api/live/books?site=aur', '/api/live/hunters?site=aur', '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/live/timeline?site=aur&kind=message&seat=MM&severity=WARNING&hours=48&limit=20', '/api/live/logins',
   // Iteration 5: what is kept for the scrubber, and the desk's own resting size over time.
-  '/api/live/history', '/api/live/heat?site=aur', '/api/live/heat?site=aur&minutes=60',
+  '/api/live/history', '/api/live/heat?site=aur', '/api/live/heat?site=aur&minutes=60', '/api/live/ribbon?site=aur&instrument=101', '/api/live/ribbon?site=aur&instrument=101&minutes=30',
   // Iteration 6: the Watcher's incidents and rules, and the Development page.
   '/api/incidents', '/api/incidents?open=true&site=aur&rule=clock&severity=high&limit=5', '/api/incidents/summary', '/api/incidents/marks', '/api/watch/rules', '/api/development'];
 
@@ -482,7 +482,7 @@ test('a moment: only the estate views take one, only a whole number of the kept 
   live.snapshot();
   const then = clock;
   const views = ['/api/estate', '/api/live/site?site=aur', '/api/live/seats', '/api/live/positions?site=aur', '/api/live/positions?site=aur&book=MM', '/api/live/pnl', '/api/live/fills', '/api/live/books?site=aur', '/api/live/hunters?site=aur',
-    '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/access', '/api/live/heat?site=aur', '/api/incidents', '/api/incidents?open=true'];
+    '/api/live/rolls?site=aur', '/api/live/volbot?site=ny51', '/api/live/reference?site=aur', '/api/live/timeline', '/api/access', '/api/live/heat?site=aur', '/api/live/ribbon?site=aur&instrument=101', '/api/incidents', '/api/incidents?open=true'];
   let everything = '';
   for (const path of views) {
     const r = await call(`${path}${path.includes('?') ? '&' : '?'}at=${then}`);
@@ -514,6 +514,10 @@ test('a moment: only the estate views take one, only a whole number of the kept 
   assert.match(String(none.json['error']), /nothing is kept/);
   // The heat-map takes a site and a window and nothing else.
   for (const path of ['/api/live/heat', '/api/live/heat?site=nowhere', '/api/live/heat?site=aur&minutes=abc', '/api/live/heat?site=aur&minutes=-5', '/api/live/heat?site=aur&x=1', '/api/live/heat?site=aur&site=ny51', '/api/live/history?site=aur']) assert.equal((await call(path)).status, 400, path);
+  for (const path of ['/api/live/ribbon', '/api/live/ribbon?site=aur', '/api/live/ribbon?instrument=101', '/api/live/ribbon?site=nowhere&instrument=101', '/api/live/ribbon?site=aur&instrument=abc', '/api/live/ribbon?site=aur&instrument=-1', '/api/live/ribbon?site=aur&instrument=1.5', '/api/live/ribbon?site=aur&instrument=101&instrument=102', '/api/live/ribbon?site=aur&instrument=101&x=1', '/api/live/ribbon?site=aur&instrument=101&minutes=abc']) assert.equal((await call(path)).status, 400, path);
+  const ribbon = (await call('/api/live/ribbon?site=aur&instrument=101&minutes=15')).json;
+  assert.equal(ribbon['symbol'], 'SX01Z6'); assert.equal((ribbon['columns'] as unknown[]).length, 90);
+  assert.ok(!JSON.stringify(ribbon).includes('price'));
   const heat = (await call('/api/live/heat?site=aur&minutes=999999')).json;
   assert.ok(JSON.stringify(heat).length < 400_000, 'a window is clamped');
   const h = (await call('/api/live/history')).json;

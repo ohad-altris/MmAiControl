@@ -96,16 +96,19 @@ function chipClass(verdict: string): string {
 /** "Pause all collection": one press stops every read and closes every link. Resuming asks first. */
 function Collection({ estate, reload }: { estate: Estate; reload: () => void }): JSX.Element | null {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   if (estate.source === 'off') return null;
   const set = (paused: boolean): void => {
     if (!paused && estate.source === 'live' && !confirm('Resume reading the estate? The links to the boxes are opened again and collection starts at the set rates.')) return;
-    setBusy(true);
-    api.setPaused(paused).then(reload, reload).finally(() => { setBusy(false); });
+    setBusy(true); setFailed(null);
+    // A pause that did not reach the Core is said, loudly: the person must not believe that reading stopped.
+    api.setPaused(paused).then(() => { reload(); }, (e: unknown) => { setFailed(`${paused ? 'The pause' : 'Resume'} did not reach the Core (${e instanceof Error ? e.message : 'no answer'}). Collection is ${paused ? 'NOT known to be paused' : 'as it was'}.`); reload(); }).finally(() => { setBusy(false); });
   };
   const sent = Object.values(estate.lastMinute).reduce((a, x) => a + x.sent, 0);
+  const said = failed ? <span className="chip bad" role="alert" data-pause-failed>{failed}</span> : null;
   return estate.paused
-    ? <>{estate.fault ? <span className="chip bad" role="alert" title={estate.fault}><b />database fault</span> : !estate.pauseSaved ? <span className="chip bad" role="alert" title="The pause could not be written to the database. After a restart of the Core, collection would start again."><b />pause not saved</span> : null}<span className="chip degraded" role="status" title={estate.fault ?? undefined}><b />PAUSED{estate.pausedBy ? ` by ${estate.pausedBy}` : ''}</span><button className="tbtn pri" disabled={busy} onClick={() => { set(false); }}>Resume</button></>
-    : <><span className="chip lg" style={{ color: 'var(--mut)' }} title="Reads sent to the estate in the last full minute">{estate.source === 'replay' ? 'fixture' : 'reading'} · {sent}/min</span><button className="tbtn danger" disabled={busy} title="Stop every read and close every link, at once" onClick={() => { set(true); }}>Pause all collection</button></>;
+    ? <>{said}{estate.fault ? <span className="chip bad" role="alert" title={estate.fault}><b />database fault</span> : !estate.pauseSaved ? <span className="chip bad" role="alert" title="The pause could not be written to the database. After a restart of the Core, collection would start again."><b />pause not saved</span> : null}<span className="chip degraded" role="status" title={estate.fault ?? undefined}><b />PAUSED{estate.pausedBy ? ` by ${estate.pausedBy}` : ''}</span><button className="tbtn pri" disabled={busy} onClick={() => { set(false); }}>Resume</button></>
+    : <>{said}<span className="chip lg" style={{ color: 'var(--mut)' }} title="Reads sent to the estate in the last full minute">{estate.source === 'replay' ? 'fixture' : 'reading'} · {sent}/min</span><button className="tbtn danger" disabled={busy} title="Stop every read and close every link, at once" onClick={() => { set(true); }}>Pause all collection</button></>;
 }
 
 /** The open incidents, always as they are now. While the Watcher cannot judge, the count is of what was open when it last could, and says so. */
@@ -119,19 +122,22 @@ function IncidentChip({ s, error }: { s: IncidentSummary | null; error: string |
   return (
     <a href={`#/incidents${s.open === 1 && s.top[0] ? `/${s.top[0].id}` : ''}`} className={`chip sev-${worst}`} data-incidents={s.open} style={{ textDecoration: 'none' }}
       title={`${s.unacked} of ${s.open} not acknowledged by a person\n${s.top.slice(0, 6).map((i) => i.title).join('\n')}${blind ? `\nNot checked now (${note}): these were open when the Watcher last could.` : ''}`}>
-      <span aria-hidden="true">{SEV_MARK[worst]}</span> {s.open} incident{s.open === 1 ? '' : 's'}{s.unacked > 0 ? <span className="xl"> · {s.unacked} new</span> : null}{blind ? <span> · not checked now</span> : null}
+      <span aria-hidden="true">{SEV_MARK[worst]}</span> {s.open} incident{s.open === 1 ? '' : 's'}<span className="sr">, the worst is {worst}</span>{s.unacked > 0 ? <span className="xl"> · {s.unacked} new</span> : null}{blind ? <span> · not checked now</span> : null}
     </a>
   );
 }
 
-function TopBar({ me, estate, accounts, incidents, incidentsError, onLock, reloadEstate }: { me: Me; estate: Estate | null; accounts: Accounts | null; incidents: IncidentSummary | null; incidentsError: string | null; onLock: () => void; reloadEstate: () => void }): JSX.Element {
+function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, onLock, reloadEstate }: { me: Me; estate: Estate | null; estateError: string | null; accounts: Accounts | null; incidents: IncidentSummary | null; incidentsError: string | null; onLock: () => void; reloadEstate: () => void }): JSX.Element {
   const now = useRealNow();
   const rec = accounts?.accounts.find((a) => a.id === accounts.recommended);
   return (
     <header className="top">
+      <button className="skip" onClick={() => { document.querySelector('main')?.focus(); }}>Skip to the page</button>
       <div className="brand"><i /><span>MM AI Control<span className="lg"> Center</span></span></div>
+      {/* The chips are the last answer of the Core. When it stopped answering they are old, and the bar says so first. */}
+      {estateError ? <span className="chip bad" role="alert" data-core-silent title={estateError}><b />the Core does not answer: what follows is its last answer</span> : null}
       {(estate?.sites ?? []).map((s) => (
-        <a key={s.site} href={`#/sites/${s.site}`} className={`chip ${s.site} ${chipClass(s.verdict)}`} style={{ textDecoration: 'none' }} title={s.link.phase === 'up' ? s.host ?? '' : s.link.detail}><b />{s.site.toUpperCase()} · {s.verdict}</a>
+        <a key={s.site} href={`#/sites/${s.site}`} className={`chip ${s.site} ${estateError ? '' : chipClass(s.verdict)}`} style={{ textDecoration: 'none', opacity: estateError ? 0.6 : 1 }} title={s.link.phase === 'up' ? s.host ?? '' : s.link.detail}><b />{s.site.toUpperCase()} · {s.verdict}</a>
       ))}
       {/* Before the clocks: when the bar is too narrow for everything, it is a clock that is covered, not an incident. */}
       <IncidentChip s={incidents} error={incidentsError} />
@@ -182,6 +188,9 @@ export function App(): JSX.Element {
   // What is open is always about now, like the rest of the top bar.
   const incidents = usePoll(api.incidentSummary, 3000, loggedIn, '', false);
   usePoll(api.me, 30_000, loggedIn, '', false);
+  // The tab says which page it is, and the page itself can take the focus (the skip button, and after a change of page).
+  const pageLabel = PAGES.find((p): p is PageDef => p !== 'sep' && p.id === page)?.label ?? 'Estate';
+  useEffect(() => { document.title = loggedIn ? `${pageLabel} · MM AI Control Center` : 'MM AI Control Center'; document.querySelector('main')?.setAttribute('tabindex', '-1'); }, [pageLabel, loggedIn]);
   const lock = useCallback(() => { void api.logout().catch(() => { /* the login ends on this page whatever the Core says */ }).finally(() => { setMe(null); }); }, []);
 
   if (!checked) return <div className="login" />;
@@ -192,7 +201,7 @@ export function App(): JSX.Element {
   // (Declared before the early returns above would break the hook order, so it lives in Rail.)
   return (
     <div className={`app ${replay === null ? '' : 'replaying'}`}>
-      <TopBar me={me} estate={estateNow.data} accounts={accounts.data} incidents={incidents.data} incidentsError={incidents.error} onLock={lock} reloadEstate={estateNow.reload} />
+      <TopBar me={me} estate={estateNow.data} estateError={estateNow.data ? estateNow.error : null} accounts={accounts.data} incidents={incidents.data} incidentsError={incidents.error} onLock={lock} reloadEstate={estateNow.reload} />
       <Rail page={page} incidents={incidents.data} />
       {page === 'workbench' ? <main className="flush"><WorkbenchPage accounts={accounts.data} reloadAccounts={accounts.reload} selected={hash.split('/')[1] ?? null} /></main>
         : page === 'accounts' ? <main><AccountsPage data={accounts.data} error={accounts.error} reload={accounts.reload} /></main>

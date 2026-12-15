@@ -144,7 +144,7 @@ export function IncidentsPage({ estate, selected }: { estate: Estate | null; sel
               {rows.map((i) => (
                 <tr key={i.id} className={i.id === id ? 'sel' : ''} data-rule={i.rule}>
                   <td><Sev s={i.severity} /></td>
-                  <td><a href={`#/incidents/${i.id}`} aria-current={i.id === id ? 'true' : undefined}>{i.title}</a><div className="note">{i.ruleName}{i.notes > 0 ? ` · ${i.notes} note${i.notes === 1 ? '' : 's'}` : ''}{i.diagnosis?.state === 'done' ? ' · diagnosed' : i.diagnosis?.state === 'asked' || i.diagnosis?.state === 'waiting' ? ' · diagnosis awaited' : ''}</div></td>
+                  <td style={{ minWidth: 220 }}><a href={`#/incidents/${i.id}`} aria-current={i.id === id ? 'true' : undefined}>{i.title}</a><div className="note">{i.ruleName}{i.notes > 0 ? ` · ${i.notes} note${i.notes === 1 ? '' : 's'}` : ''}{i.diagnosis?.state === 'done' ? ' · diagnosed' : i.diagnosis?.state === 'asked' || i.diagnosis?.state === 'waiting' ? ' · diagnosis awaited' : ''}</div></td>
                   <td>{i.site ? <span className={`pill ${i.site}`}>{i.site.toUpperCase()}</span> : <span className="pill">this PC</span>}{i.seat ? ` ${SEAT_LABEL[i.seat] ?? i.seat}` : ''}</td>
                   <td><Moment ts={i.opened} source={d?.source ?? 'off'} /></td>
                   <td><IncidentState i={i} now={now} replay={replay !== null} /></td>

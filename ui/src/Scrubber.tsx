@@ -52,7 +52,7 @@ export function Scrubber({ page }: { page: string }): JSX.Element | null {
   return (
     <div className={`scrub ${at === null ? '' : 'on'}`} data-replay={at === null ? 'now' : String(at)}>
       {at !== null && (
-        <div className="scrubnote" role="status">
+        <div className="scrubnote" role="group" aria-label="Replay">
           <b>Replay</b> · {follows ? 'this page shows' : 'the estate pages show'} <b>{moment(at)}</b> Israel time, {age(at, now)}: not now.
           {!covered ? <span className="pill warn">the application was not looking at this moment: no state of the estate is shown for it, only the lists up to it</span> : null}
           {!covered && lastLook !== null ? <button className="tbtn" onClick={() => { setPlaying(false); go(lastLook); }}>Go to the last look before it ({moment(lastLook)})</button> : null}

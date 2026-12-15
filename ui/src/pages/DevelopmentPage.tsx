@@ -19,7 +19,7 @@ function Clone({ r, now }: { r: RepoState; now: number }): JSX.Element {
           <dl className="kv">
             <dt>Checked out</dt><dd>{r.branch ?? 'a commit, no branch'} <span className="mono">{short(r.head)}</span></dd>
             <dt>Origin's head</dt><dd><span className="mono">{short(r.master)}</span> <span className="note">as of the last fetch</span></dd>
-            <dt>Last fetch</dt><dd>{r.fetchedAt === null ? <span className="pill off">never</span> : <>{when(r.fetchedAt)} · {age(r.fetchedAt, now)}{now - r.fetchedAt > 86_400_000 ? <span className="pill warn">older than a day</span> : null}</>}</dd>
+            <dt>Last fetch</dt><dd>{r.fetchedAt === null ? <span className="pill off">never</span> : <>{when(r.fetchedAt)} · {age(r.fetchedAt, now)}{' '}{now - r.fetchedAt > 86_400_000 ? <span className="pill warn">older than a day</span> : null}</>}</dd>
           </dl>
         )}
         <p className="note" style={{ marginBottom: 0 }}>Read from the clone's own files on this PC. Git is not run and nothing is fetched: this is what git wrote down the last time a person or a session fetched.</p>

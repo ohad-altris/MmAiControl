@@ -477,3 +477,143 @@ test('lists at a moment end at that moment: fills, the timeline and the access l
   for (const s of fills['sites'] as J[]) { assert.deepEqual(s['stamp'], { at: null, stale: true }); assert.equal(s['sessionDate'], null); assert.equal(s['total'], null); }
   live.stop();
 });
+
+test('the quote ribbon of one instrument: our own size on each side every ten seconds, our fills by time, side and quantity, and no price', async () => {
+  const { live, clock, run } = await rig(90);
+  type Col = { bidQty: number | null; askQty: number | null; sides: boolean } | null;
+  let r = live.ribbon('aur', 101, undefined, 5);
+  assert.equal(r['symbol'], 'SX01Z6'); assert.equal(r['stepMs'], 10_000); assert.equal(r['known'], true);
+  let cols = r['cols'] as Col[];
+  assert.equal(cols.length, 30); assert.equal((r['columns'] as number[]).length, 30);
+  // Only the last 90 seconds were watched: before that nothing is drawn, and it is not a zero.
+  assert.deepEqual(cols.slice(0, 20), Array.from({ length: 20 }, () => null));
+  assert.deepEqual(cols[29], { bidQty: 1, askQty: 1, sides: true }, 'the sample rests one lot on each side of SX01Z6');
+  // The box sends the price of each resting order (400 and 400.6 here) and of each fill: neither is on the ribbon.
+  for (const id of [101, 110]) {
+    const text = JSON.stringify(live.ribbon('aur', id, undefined, 5));
+    for (const bad of ['400.6', '301.79', 'price', ...NEVER_SHOWN]) assert.ok(!text.includes(bad), `the ribbon of ${id} holds ${bad}`);
+  }
+  // A fill of the desk in the window: when, which side, how many.
+  const sold = live.ribbon('aur', 110, undefined, 5);
+  const fills = sold['fills'] as J[];
+  assert.equal(fills.length, 1);
+  assert.deepEqual(Object.keys(fills[0] as J).sort(), ['qty', 'seat', 'side', 'strategy', 'ts']);
+  assert.deepEqual([fills[0]?.['side'], fills[0]?.['qty'], fills[0]?.['ts'], fills[0]?.['strategy']], ['SELL', 1, T0, 'cover']);
+  assert.equal(sold['fillsLeftOut'], 0);
+  assert.deepEqual((r['fills'] as J[]), [], 'a fill of another instrument is not on this ribbon');
+  // An instrument the desk rests nothing on: a zero on both sides where the orders were read, and the page can say it is not one of ours.
+  const none = live.ribbon('aur', 987_654, undefined, 5);
+  assert.equal(none['known'], false);
+  assert.deepEqual((none['cols'] as Col[])[29], { bidQty: 0, askQty: 0, sides: true });
+  assert.equal((none['cols'] as Col[])[0], null);
+  // Written down before each side was kept by itself: the sides are not known, and are not shown as zero.
+  {
+    const st = inner(live).store as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown } } };
+    const whole = st.db.prepare("SELECT ts, json FROM snapshot WHERE view = 'resting:aur' AND whole = 1 ORDER BY ts").all() as { ts: number; json: string }[];
+    assert.ok(whole.length > 0);
+    for (const w of whole) {
+      const v = JSON.parse(w.json) as { rows: Record<string, unknown>[] };
+      st.db.prepare("UPDATE snapshot SET json = ? WHERE view = 'resting:aur' AND ts = ?").run(JSON.stringify({ ...v, rows: v.rows.map(({ bidQty: _b, askQty: _a, ...rest }) => rest) }), w.ts);
+    }
+    const old = (live.ribbon('aur', 101, undefined, 5)['cols'] as Col[])[29];
+    assert.deepEqual(old, { bidQty: null, askQty: null, sides: false });
+    for (const w of whole) st.db.prepare("UPDATE snapshot SET json = ? WHERE view = 'resting:aur' AND ts = ?").run(w.json, w.ts);
+  }
+  // Collection paused: from then on the columns are gaps.
+  live.setPaused(true, 'tester');
+  await run(60);
+  r = live.ribbon('aur', 101, undefined, 5);
+  cols = r['cols'] as Col[];
+  assert.deepEqual(cols.slice(-3), [null, null, null]);
+  assert.ok(cols.some((c) => c !== null), 'what was read before the pause is still drawn');
+  // At a moment: the window ends there, and a fill after it is not on it.
+  const at = T0 + 60_000;
+  const past = live.ribbon('aur', 110, at, 5);
+  assert.equal(past['to'], at); assert.equal(obj(past['replay'])['covered'], true);
+  assert.equal((past['fills'] as J[]).length, 1);
+  assert.deepEqual(live.ribbon('aur', 110, T0 - 1000, 5)['fills'], [], 'a fill that came after the moment shown');
+  // The window: 5 to 60 minutes, 15 unless said.
+  assert.equal((live.ribbon('aur', 101)['columns'] as number[]).length, 90);
+  assert.equal((live.ribbon('aur', 101, undefined, 100_000)['columns'] as number[]).length, 360);
+  for (const bad of ['101', -1, 1.5, null, undefined, Number.NaN, 2 ** 60]) assert.throws(() => live.ribbon('aur', bad), ViewError, String(bad));
+  assert.throws(() => live.ribbon('mars', 101), ViewError);
+  assert.throws(() => live.ribbon('aur', 101, clock.now + 3_600_000), ViewError);
+  live.stop();
+});
+
+test('the quote ribbon says what it does not know: a list Meridian calls dead, a withheld instrument, a side that is no side, a strategy that is no name, more fills than a page', async () => {
+  const { live, clock } = await rig(60);
+  type Col = { bidQty: number | null; askQty: number | null; sides: boolean } | null;
+  const st = inner(live).store as unknown as { db: { prepare: (sql: string) => { run: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown } } };
+  const last = (id: number): Col => { const c = live.ribbon('aur', id, undefined, 5)['cols'] as Col[]; return c[c.length - 1] ?? null; };
+  assert.deepEqual(last(101), { bidQty: 1, askQty: 1, sides: true });
+
+  // An instrument the Guard removes from every answer: nothing is known of it, and that is not a zero.
+  const hidden = live.ribbon('aur', 276, undefined, 5);
+  assert.equal(hidden['withheld'], true); assert.equal(hidden['known'], false);
+  assert.deepEqual(hidden['cols'], []); assert.deepEqual(hidden['fills'], []);
+  assert.equal(live.ribbon('aur', 101, undefined, 5)['withheld'], false);
+
+  // Fills of the window written straight into the cache: 2,300 of this instrument and 400 of another, several in one millisecond.
+  const ins = st.db.prepare('INSERT INTO fill_cache (site, fill_id, ts, seat, strategy, json) VALUES (?, ?, ?, ?, ?, ?)');
+  const put = (id: string, ts: number, instrumentId: number, side: string, strategy: string | null): void => { ins.run('aur', id, ts, 'MM', strategy, JSON.stringify({ id, ts, instrumentId, side, qty: 2, price: 400.6, strategy, seat: 'MM' })); };
+  const base = clock.now - 200_000;
+  for (let i = 0; i < 2300; i++) put(`t${String(i).padStart(5, '0')}`, base + Math.floor(i / 4) * 100, 101, i % 2 ? 'BUY' : 'SELL', 'quote');
+  for (let i = 0; i < 400; i++) put(`o${String(i).padStart(5, '0')}`, base + i * 100, 102, 'BUY', 'quote');
+  put('odd1', base + 10, 101, 'buy', 'quote');          // a side in small letters is the same side
+  put('odd2', base + 20, 101, '?', 'quote');            // no side at all: counted, not drawn
+  put('odd3', clock.now - 5, 101, 'SELL', 'px 400.6');  // a "strategy" that carries a figure: the newest fill, so it is among those sent
+  put('old1', clock.now - 400_000, 101, 'BUY', 'quote'); // before the window
+  const r = live.ribbon('aur', 101, undefined, 5);
+  const fills = r['fills'] as { ts: number; side: string; strategy: string | null }[];
+  assert.equal(fills.length, 300, 'the newest 300 are sent');
+  assert.equal(r['fillsLeftOut'], 2302 - 300, 'and the rest of what was found is counted: 2,300, the small-letter buy and the odd strategy');
+  assert.equal(r['fillsCut'], false); assert.equal(r['fillsOtherSide'], 1);
+  assert.ok(fills.every((f) => f.side === 'BUY' || f.side === 'SELL'));
+  assert.ok(fills.every((f, i) => i === 0 || (fills[i - 1]?.ts ?? 0) <= f.ts), 'in order of time');
+  assert.ok(!JSON.stringify(r).includes('400.6'), 'neither the price of a fill nor a figure in a strategy');
+  assert.deepEqual([fills.at(-1)?.side, fills.at(-1)?.strategy], ['SELL', null], 'the fill is drawn, its odd strategy is not said');
+  // The whole window, read in pages, loses and doubles nothing: seen through a window that holds fewer than 300.
+  const few = live.ribbon('aur', 102, undefined, 5);
+  assert.equal((few['fills'] as unknown[]).length, 300); assert.equal(few['fillsLeftOut'], 100);
+  // More than five pages of the site's fills in the window: the search stops and says so.
+  for (let i = 0; i < 5200; i++) put(`z${String(i).padStart(5, '0')}`, clock.now - 1000 + (i % 900), 103, 'BUY', 'quote');
+  assert.equal(live.ribbon('aur', 101, undefined, 5)['fillsCut'], true);
+  st.db.prepare("DELETE FROM fill_cache WHERE fill_id LIKE 'z%'").run();
+  assert.equal(live.ribbon('aur', 101, undefined, 5)['fillsCut'], false);
+
+  // A fill in the first second of the window is on the ribbon: the search starts at the window's start, not after it.
+  put('edge1', clock.now - 300_000 + 1000, 104, 'BUY', 'quote');
+  assert.equal((live.ribbon('aur', 104, undefined, 5)['fills'] as unknown[]).length, 1);
+  // Each side is its own: three lots on the bid and nothing on the ask is not the other way round.
+  const mm = (inner(live) as unknown as { model: Record<string, { working: { value: { rows: Record<string, unknown>[] } | null } }> }).model['aur'];
+  assert.ok(mm?.working.value);
+  const keep = mm.working.value;
+  mm.working.value = { ...keep, rows: keep.rows.map((x) => (x['instrumentId'] === 101 ? { ...x, bidQty: 3, askQty: null } : x)) };
+  const one = (live.resting('aur')['rows'] as J[]).find((x) => x['id'] === 101) as J;
+  assert.deepEqual([one['bidQty'], one['askQty'], one['size'], one['sides']], [3, null, 3, 1]);
+  mm.working.value = keep;
+  // A list that was cut short when it was written down: an instrument that is not on it is not known to rest nothing.
+  {
+    const whole = st.db.prepare("SELECT ts, json FROM snapshot WHERE view = 'resting:aur' AND whole = 1 ORDER BY ts").all() as { ts: number; json: string }[];
+    assert.deepEqual(last(987_654), { bidQty: 0, askQty: 0, sides: true });
+    for (const w of whole) st.db.prepare("UPDATE snapshot SET json = ? WHERE view = 'resting:aur' AND ts = ?").run(JSON.stringify({ ...(JSON.parse(w.json) as object), leftOut: 4 }), w.ts);
+    assert.equal(last(987_654), null, 'not on a list that was cut: not known');
+    assert.deepEqual(last(101), { bidQty: 1, askQty: 1, sides: true }, 'one that is on the list is still drawn');
+    for (const w of whole) st.db.prepare("UPDATE snapshot SET json = ? WHERE view = 'resting:aur' AND ts = ?").run(w.json, w.ts);
+  }
+
+  // Meridian answers, and says its own view of the engine is dead: the rows are its last ones, so the reading is old.
+  const m = (inner(live) as unknown as { model: Record<string, { working: { value: Record<string, unknown> | null } }> }).model['aur'];
+  assert.ok(m?.working.value);
+  m.working.value = { ...m.working.value, feedAlive: false };
+  assert.equal(obj(live.resting('aur')['stamp'])['stale'], true);
+  const seat = ((live.seats()['seats'] as J[]).find((x) => x['site'] === 'aur' && x['group'] === 'MM')) as J;
+  assert.equal(obj(seat['quotingStamp'])['stale'], true, 'the Seats page says the quoting of the seat is old');
+  assert.equal(obj(seat['positionsStamp'])['stale'], false, 'while its positions are fresh');
+  clock.now += 10_000; live.snapshot();
+  assert.equal(last(101), null, 'a look at a dead list is a gap on the ribbon, not "both sides quoted"');
+  const heat = live.heat('aur', undefined, 30);
+  assert.equal((heat['read'] as boolean[]).at(-1), false, 'and on the heat-map');
+  live.stop();
+});

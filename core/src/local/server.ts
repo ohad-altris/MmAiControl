@@ -74,7 +74,7 @@ function publicRecord(r: SessionRecord): Record<string, unknown> {
 
 /** The views that can be asked for as they were at a moment. */
 const REPLAYED: ReadonlySet<string> = new Set(['/api/estate', '/api/live/site', '/api/live/seats', '/api/live/positions', '/api/live/pnl', '/api/live/fills', '/api/live/books', '/api/live/hunters',
-  '/api/live/rolls', '/api/live/volbot', '/api/live/reference', '/api/live/timeline', '/api/access', '/api/live/heat', '/api/incidents', '/api/incidents/item']);
+  '/api/live/rolls', '/api/live/volbot', '/api/live/reference', '/api/live/timeline', '/api/access', '/api/live/heat', '/api/live/ribbon', '/api/incidents', '/api/incidents/item']);
 
 export class App {
   readonly server: Server;
@@ -254,6 +254,7 @@ export class App {
       case '/api/live/positions': { const p = this.query(q, ['site', 'book']); return at === undefined ? live.positions(p['site'], p['book'] ?? 'physical') : live.replay('positions', p, at); }
       case '/api/live/history': this.query(q, []); return live.history();
       case '/api/live/heat': { const p = this.query(q, ['site', 'minutes']); return live.heat(p['site'], at, number(p['minutes'])); }
+      case '/api/live/ribbon': { const p = this.query(q, ['site', 'instrument', 'minutes']); return live.ribbon(p['site'], number(p['instrument']), at, number(p['minutes'])); }
       case '/api/live/fills': {
         const p = this.query(q, ['site', 'seat', 'strategy', 'before', 'beforeId', 'limit']);
         const before = number(p['before']); const limit = number(p['limit']);

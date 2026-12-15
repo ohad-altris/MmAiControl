@@ -110,7 +110,7 @@ function WatcherCard(): JSX.Element {
 
 export function SettingsPage(): JSX.Element {
   const now = useRealNow(5000);
-  const r = usePoll(api.settings, 10_000);
+  const r = usePoll(api.settings, 10_000, true, '', false);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

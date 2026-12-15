@@ -26,7 +26,7 @@ interface Layout {
   linkEnd: Record<string, P>; tower: Record<string, Tower>; pod: Record<string, P>; gate: Record<string, P>; relay: { from: P; to: P; mid: P };
 }
 
-const C = { bg: '#05070b', line: 'rgba(255,255,255,.16)', ink: '#e8ecf4', mut: '#8b97ad', dim: '#5f6b82', ok: '#00c87a', warn: '#f5a623', bad: '#ff4d5a', accent: '#38bdf8', aur: '#f5a623', ny51: '#ff5d73', ny5: '#a78bfa' } as const;
+const C = { bg: '#05070b', line: 'rgba(255,255,255,.16)', ink: '#e8ecf4', mut: '#8b97ad', dim: '#7a8599', ok: '#00c87a', warn: '#f5a623', bad: '#ff4d5a', accent: '#38bdf8', aur: '#f5a623', ny51: '#ff5d73', ny5: '#a78bfa' } as const;
 const SITE_COLOR: Record<string, string> = { aur: C.aur, ny51: C.ny51, ny5: C.ny5 };
 const SHORT: Record<string, string> = { MM: 'MM', SP_SECTORS: 'SP', CREDIT_FUTURES: 'Credit', ROLL: 'Roll', CRYPTO_CFE: 'Crypto' };
 const FONT = '"IBM Plex Sans", system-ui, sans-serif';
@@ -59,7 +59,11 @@ function block(g: CanvasRenderingContext2D, cx: number, cy: number, rx: number, 
 }
 
 function text(g: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, font: string, align: CanvasTextAlign = 'center'): void {
-  g.font = font; g.fillStyle = color; g.textAlign = align; g.textBaseline = 'middle'; g.fillText(s, x, y);
+  g.font = font; g.textAlign = align; g.textBaseline = 'middle';
+  // A plate of the card's own colour behind the words, so that an edge of the floor or a link never runs through them.
+  const w = g.measureText(s).width; const left = align === 'center' ? x - w / 2 : align === 'right' || align === 'end' ? x - w : x;
+  g.fillStyle = 'rgba(10,14,23,.84)'; g.fillRect(left - 3, y - 7, w + 6, 14);
+  g.fillStyle = color; g.fillText(s, x, y);
 }
 
 function layout(w: number, h: number, estate: Estate): Layout {

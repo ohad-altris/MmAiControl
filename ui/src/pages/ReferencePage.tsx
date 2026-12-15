@@ -48,7 +48,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
             <tbody>
               {cards.map((c) => (
                 <tr key={c.id}><td><b>{c.id}</b></td><td>{seatName(c.seat)}</td><td><OnOff on={c.enabled} yes="enabled" no="disabled" /></td>
-                  <td>v{c.versionId ?? '—'}{c.latestVersionId !== null && c.latestVersionId !== c.versionId ? <span className="pill warn">v{c.latestVersionId} saved</span> : null}{c.pushStatus !== null && c.pushStatus !== 'ACKNOWLEDGED' ? <span className="pill warn">{c.pushStatus}</span> : null}</td>
+                  <td>v{c.versionId ?? '—'}{' '}{' '}{c.latestVersionId !== null && c.latestVersionId !== c.versionId ? <span className="pill warn">v{c.latestVersionId} saved</span> : null}{c.pushStatus !== null && c.pushStatus !== 'ACKNOWLEDGED' ? <span className="pill warn">{c.pushStatus}</span> : null}</td>
                   <td className="num mono">{c.bidDistance ?? '—'} / {c.askDistance ?? '—'}</td><td className="num mono">{n0(c.bidQty ?? c.qty)} / {n0(c.askQty ?? c.qty)}</td>
                   <td className="note">{c.guards ? c.guards.enabled === false ? 'off' : `single ${n0(c.guards.maxSingle)} · out ${n0(c.guards.maxOutstanding)} · long ${n0(c.guards.maxLong)} · short ${n0(c.guards.maxShort)}` : '—'}</td>
                   <td className="note">{c.hunter ? `${c.hunter.armed ? 'armed' : 'off'} · ${c.hunter.buySteps ?? '—'}/${c.hunter.sellSteps ?? '—'} · stack ${n0(c.hunter.stack)}` : '—'}</td>
@@ -65,8 +65,8 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
             <div className="scroll"><table className="tbl" data-table="carry"><thead><tr><th>Index</th><th>ETF</th><th>Date</th><th>NAV date</th><th>Base date</th><th className="num">Days to expiry</th><th>Updated (Israel)</th><th>Check</th><th>Recorded today</th></tr></thead>
               <tbody>
                 {(d.carry.value ?? []).map((x) => { const daily = (d.carryDaily.value?.rows ?? []).filter((y) => y.instrumentId === x.instrumentId); return (
-                  <tr key={x.instrumentId}><td><b>{x.index ?? x.instrumentId}</b></td><td>{x.etf ?? '—'}</td><td className="mono">{x.date ?? '—'}</td><td className="mono">{x.navDate ?? '—'}</td><td className="mono">{x.baseDate ?? '—'}{x.dateMismatch ? <span className="pill bad">✕ date mismatch</span> : null}</td>
-                    <td className="num mono">{n0(x.daysToExp)}{x.dteSuspect ? <span className="pill warn">suspect</span> : null}</td><td className="mono">{when(x.updatedAt)}</td><td><Check c={d.carryChecks.value?.checks.find((y) => y.instrumentId === x.instrumentId)} /></td>
+                  <tr key={x.instrumentId}><td><b>{x.index ?? x.instrumentId}</b></td><td>{x.etf ?? '—'}</td><td className="mono">{x.date ?? '—'}</td><td className="mono">{x.navDate ?? '—'}</td><td className="mono">{x.baseDate ?? '—'}{' '}{x.dateMismatch ? <span className="pill bad">✕ date mismatch</span> : null}</td>
+                    <td className="num mono">{n0(x.daysToExp)}{' '}{x.dteSuspect ? <span className="pill warn">suspect</span> : null}</td><td className="mono">{when(x.updatedAt)}</td><td><Check c={d.carryChecks.value?.checks.find((y) => y.instrumentId === x.instrumentId)} /></td>
                     <td className="note">{daily.map((y) => `${y.kind ?? ''} ${when(y.writtenAt)}`).join(' · ') || '—'}</td></tr>
                 ); })}
                 {(d.carry.value ?? []).length === 0 ? none(d.carry.stamp.at !== null, 9, 'No carry reference.') : null}

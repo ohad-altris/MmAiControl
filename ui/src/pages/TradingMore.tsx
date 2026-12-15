@@ -26,14 +26,14 @@ function SeatBook({ b, now }: { b: Books['seats'][number]; now: number }): JSX.E
         {b.pnl === null ? <p className="note" style={{ margin: 0 }}>Not read.</p> : (
           <>
             <div className="big"><V stamp={b.stamp} now={now}><Money v={b.pnl.total} /></V></div>
-            <div className="note">realised <Money v={b.pnl.realised} /> · open <Money v={b.pnl.unrealised} /> · {b.open} open position{b.open === 1 ? '' : 's'}{b.staleMarks > 0 ? <span className="pill warn">{b.staleMarks} stale mark{b.staleMarks === 1 ? '' : 's'}</span> : null}</div>
+            <div className="note">realised <Money v={b.pnl.realised} /> · open <Money v={b.pnl.unrealised} /> · {b.open} open position{b.open === 1 ? '' : 's'}{' '}{b.staleMarks > 0 ? <span className="pill warn">{b.staleMarks} stale mark{b.staleMarks === 1 ? '' : 's'}</span> : null}</div>
           </>
         )}
       </div>
       {b.rows.length > 0 ? (
         <div className="scroll" style={{ maxHeight: 260 }}><table className="tbl">
           <thead><tr><th>Instrument</th><th>Net</th><th className="num">Avg entry</th><th className="num">Total</th></tr></thead>
-          <tbody>{b.rows.map((p) => <tr key={p.instrumentId}><td><b>{p.symbol}</b></td><td className="mono">{net(p)}</td><td className="num mono">{price(p.avgEntry === 0 ? null : p.avgEntry)}</td><td className="num"><Money v={p.total} />{p.markStale ? <span className="pill warn">mark stale</span> : null}</td></tr>)}</tbody>
+          <tbody>{b.rows.map((p) => <tr key={p.instrumentId}><td><b>{p.symbol}</b></td><td className="mono nw">{net(p)}</td><td className="num mono">{price(p.avgEntry === 0 ? null : p.avgEntry)}</td><td className="num"><Money v={p.total} />{p.markStale ? <span className="pill warn">mark stale</span> : null}</td></tr>)}</tbody>
         </table></div>
       ) : null}
     </section>
@@ -79,7 +79,7 @@ export function BooksView({ site }: { site: string }): JSX.Element {
                   <dl className="kv" style={{ marginTop: 10 }}>
                     <dt>Used</dt><dd>{c.utilPct === null ? '—' : `${c.utilPct.toFixed(1)}%`} of {n0(c.limitUsd)}</dd>
                     <dt>Long</dt><dd>{n0(c.long)}</dd><dt>Short</dt><dd>{n0(c.short)}</dd>
-                    <dt>File</dt><dd>{c.fileDate ?? '—'}{c.fileStale ? <span className="pill warn">stale file</span> : null}{c.remote ? <span className="note"> · relayed from the other site</span> : null}</dd>
+                    <dt>File</dt><dd>{c.fileDate ?? '—'}{' '}{c.fileStale ? <span className="pill warn">stale file</span> : null}{c.remote ? <span className="note"> · relayed from the other site</span> : null}</dd>
                     {c.groups.map((g) => <span key={g.name} style={{ display: 'contents' }}><dt>{g.name}</dt><dd>{g.utilPct === null ? '—' : `${g.utilPct.toFixed(1)}%`} of {n0(g.limitUsd)} · {g.level ?? '—'}</dd></span>)}
                   </dl>
                 </>
@@ -185,7 +185,7 @@ export function RollsView({ site }: { site: string }): JSX.Element {
               <tbody>
                 {d.pairs.rows.map((x) => { const c = d.checks.value?.checks.find((y) => y.pairId === x.pairId); return (
                   <tr key={x.pairId}><td><b>{x.pairId}</b></td><td>{x.roll ?? '—'}</td><td>{x.near ?? '—'} <span className="note">{x.nearSettlement ?? ''}</span></td><td>{x.far ?? '—'} <span className="note">{x.farSettlement ?? ''}</span></td><td>{x.etf ?? '—'}</td><td className="num mono">{n0(x.rollDays)}</td>
-                    <td>v{x.version ?? '—'} <span className="note">{x.updatedBy ?? ''} · {when(x.updatedAt)}</span></td><td>v{x.appliedVersion ?? '—'}{x.pending ? <span className="pill warn">saved change not applied</span> : null}</td><td>{c ? <CheckCell c={c} /> : <span className="note">—</span>}</td></tr>
+                    <td>v{x.version ?? '—'} <span className="note">{x.updatedBy ?? ''} · {when(x.updatedAt)}</span></td><td>v{x.appliedVersion ?? '—'}{' '}{x.pending ? <span className="pill warn">saved change not applied</span> : null}</td><td>{c ? <CheckCell c={c} /> : <span className="note">—</span>}</td></tr>
                 ); })}
                 {d.pairs.rows.length === 0 ? none(d.pairs.stamp.at !== null, 9, 'No roll pair at this site.') : null}
               </tbody></table></div>
@@ -195,7 +195,7 @@ export function RollsView({ site }: { site: string }): JSX.Element {
               <PartHead title="Roll hunter" stamp={d.hunter.stamp} error={d.hunter.error} now={now} />
               <div className="scroll" style={{ maxHeight: 240 }}><table className="tbl"><thead><tr><th>Instrument</th><th>State</th><th>Rates</th><th>Two-sided</th><th className="num">Buy</th><th className="num">Sell</th></tr></thead>
                 <tbody>
-                  {(d.hunter.value ?? []).map((x, i) => <tr key={x.instrumentId ?? `row${i}`}><td><b>{x.symbol}</b></td><td>{x.state ?? '—'}{x.stale ? <span className="pill warn">stale</span> : null}</td><td>{yn(x.ratesValid)}</td><td>{yn(x.twoSided)}</td><td className="num mono">{n0(x.buyAvail)} / {n0(x.buyCap)}</td><td className="num mono">{n0(x.sellAvail)} / {n0(x.sellCap)}</td></tr>)}
+                  {(d.hunter.value ?? []).map((x, i) => <tr key={x.instrumentId ?? `row${i}`}><td><b>{x.symbol}</b></td><td>{x.state ?? '—'}{' '}{x.stale ? <span className="pill warn">stale</span> : null}</td><td>{yn(x.ratesValid)}</td><td>{yn(x.twoSided)}</td><td className="num mono">{n0(x.buyAvail)} / {n0(x.buyCap)}</td><td className="num mono">{n0(x.sellAvail)} / {n0(x.sellCap)}</td></tr>)}
                   {(d.hunter.value ?? []).length === 0 ? none(d.hunter.stamp.at !== null, 6, 'No roll hunter.') : null}
                 </tbody></table></div>
             </section>
@@ -203,7 +203,7 @@ export function RollsView({ site }: { site: string }): JSX.Element {
               <PartHead title="Roll hedge" stamp={d.hedge.stamp} error={d.hedge.error} now={now} />
               <div className="scroll" style={{ maxHeight: 240 }}><table className="tbl"><thead><tr><th>Pair</th><th>ETF</th><th>State</th><th>Reference data</th><th className="num">ETF per future</th></tr></thead>
                 <tbody>
-                  {(d.hedge.value ?? []).map((x, i) => <tr key={x.pairId ?? i}><td><b>{x.pairId}</b></td><td>{x.etfSymbol ?? '—'}</td><td>{x.state ?? '—'}{x.flag ? <span className="pill warn">{x.flag}</span> : null}</td><td>{x.rdState ?? '—'}</td><td className="num mono">{x.etfPerFuture ?? '—'}</td></tr>)}
+                  {(d.hedge.value ?? []).map((x, i) => <tr key={x.pairId ?? i}><td><b>{x.pairId}</b></td><td>{x.etfSymbol ?? '—'}</td><td>{x.state ?? '—'}{' '}{x.flag ? <span className="pill warn">{x.flag}</span> : null}</td><td>{x.rdState ?? '—'}</td><td className="num mono">{x.etfPerFuture ?? '—'}</td></tr>)}
                   {(d.hedge.value ?? []).length === 0 ? none(d.hedge.stamp.at !== null, 5, 'No roll hedge.') : null}
                 </tbody></table></div>
             </section>

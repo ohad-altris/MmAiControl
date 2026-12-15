@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { api, type Estate, type PositionRow } from '../api';
 import { useNow, usePoll } from '../hooks';
 import { BooksView, HuntersView, RollsView, VolBotView } from './TradingMore';
-import { HeatView, SkylineView } from './TradingVisual';
+import { HeatView, RibbonView, SkylineView } from './TradingVisual';
 import { Money, NoSource, SITE_NAME, Spark, Tabs, V, Verdict, age, n0, price, time } from '../live';
 
-const VIEWS = [['positions', 'Positions'], ['pnl', 'P&L'], ['fills', 'Fills'], ['books', 'Books'], ['hunters', 'Hunters'], ['rolls', 'Rolls'], ['volbot', 'VolBot'], ['skyline', 'P&L skyline'], ['depth', 'Quote depth']] as const;
+const VIEWS = [['positions', 'Positions'], ['pnl', 'P&L'], ['fills', 'Fills'], ['books', 'Books'], ['hunters', 'Hunters'], ['rolls', 'Rolls'], ['volbot', 'VolBot'], ['skyline', 'P&L skyline'], ['depth', 'Quote depth'], ['ribbon', 'Quote ribbon']] as const;
 type View = (typeof VIEWS)[number][0];
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const BOOK_LABEL: Record<string, string> = { physical: 'Whole desk', MM: 'MM', SP_SECTORS: 'SP Sectors', CREDIT_FUTURES: 'Credit Futures', ROLL: 'Roll', CRYPTO_CFE: 'Crypto CFE' };
@@ -31,7 +31,7 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/positions/${s}/physical`; }} />
         <label className="row" style={{ gap: 6 }} title="Whole desk, or the instruments one seat owns in the site's catalogue. A seat's own book can differ: it is on the Books tab.">Instruments of
           <select value={book} onChange={(e) => { location.hash = `#/trading/positions/${site}/${e.target.value}`; }}>
-            {(d?.books ?? ['physical', ...(book === 'physical' ? [] : [book])]).map((b) => <option key={b} value={b}>{BOOK_LABEL[b] ?? b}</option>)}
+            {[...new Set([...(d?.books ?? ['physical']), book])].map((b) => <option key={b} value={b}>{BOOK_LABEL[b] ?? b}</option>)}
           </select></label>
         <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={flat} onChange={(e) => { setFlat(e.target.checked); }} />show flat positions with P&amp;L</label>
         <span className="sp" />
@@ -48,7 +48,7 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
           <tbody>
             {rows.map((p) => (
               <tr key={p.instrumentId}>
-                <td><b>{p.symbol}</b> <span className="note">{p.type ?? ''}</span></td><td>{p.seat ? BOOK_LABEL[p.seat] ?? p.seat : '—'}</td><td className="mono">{net(p)}</td>
+                <td><b>{p.symbol}</b> <span className="note">{p.type ?? ''}</span></td><td>{p.seat ? BOOK_LABEL[p.seat] ?? p.seat : '—'}</td><td className="mono nw">{net(p)}</td>
                 <td className="num mono">{price(p.avgEntry === 0 ? null : p.avgEntry)}</td>
                 <td className="num"><Money v={p.realised} /></td><td className="num"><Money v={p.unrealised} /></td><td className="num"><Money v={p.total} /></td>
                 <td>{p.markStale ? <span className="pill warn">mark stale</span> : null}{p.feedStale ? <span className="pill warn">feed stale</span> : null}</td>
@@ -69,7 +69,7 @@ function PnlView(): JSX.Element {
   return (
     <>
       {r.error && <p className="err" role="alert">{r.error}</p>}
-      <div className="grid3">
+      <div className="grid3 wide">
         {(r.data?.sites ?? []).map((s) => (
           <section className="card" key={s.site} data-pnl={s.site}>
             <div className="hd"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><h2>P&amp;L</h2><span className="sp" /><Verdict v={s.verdict} /></div>
@@ -147,7 +147,7 @@ export function TradingPage({ estate, parts }: { estate: Estate | null; parts: s
       <NoSource source={estate?.source ?? 'live'} paused={estate?.paused ?? false} />
       <div style={{ marginBottom: 12 }}><Tabs label="View" value={view} options={VIEWS} onChange={(v) => { location.hash = `#/trading/${v}`; }} /></div>
       {view === 'positions' ? <PositionsView site={one} book={third} /> : view === 'pnl' ? <PnlView /> : view === 'fills' ? <FillsView site={site} seat={third} />
-        : view === 'books' ? <BooksView site={one} /> : view === 'hunters' ? <HuntersView site={one} /> : view === 'rolls' ? <RollsView site={one} /> : view === 'skyline' ? <SkylineView site={one} /> : view === 'depth' ? <HeatView site={one} /> : <VolBotView site={one} />}
+        : view === 'books' ? <BooksView site={one} /> : view === 'hunters' ? <HuntersView site={one} /> : view === 'rolls' ? <RollsView site={one} /> : view === 'skyline' ? <SkylineView site={one} /> : view === 'depth' ? <HeatView site={one} /> : view === 'ribbon' ? <RibbonView site={one} instrument={parts[2] ?? null} /> : <VolBotView site={one} />}
     </>
   );
 }

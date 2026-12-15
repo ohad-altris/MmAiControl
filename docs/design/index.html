@@ -287,7 +287,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:80ch}
 <tr><td>Anthropic API</td><td>Ask and Watcher</td><td>HTTPS from this PC</td><td>A new API key under a commercial organisation</td><td><span class="pill stop">key needed</span></td></tr>
 <tr><td>Claude Code</td><td>Development sessions</td><td>Local program</td><td>Five subscription logins</td><td><span class="pill info">one connected</span></td></tr>
 <tr><td>GitHub</td><td>Pull requests, CI, both repositories</td><td><code>gh</code> and git over ssh</td><td>Already logged in</td><td><span class="pill ok">works</span></td></tr>
-<tr><td>Scribe hub</td><td>Messages and handovers between seats</td><td>Not defined yet: the hub's code is in the <code>scribe</code> repository, not yet inspected</td><td>A hub token for this PC</td><td><span class="pill info">decision D7</span></td></tr>
+<tr><td>Scribe hub</td><td>Messages and handovers between seats</td><td>Not defined yet: the hub's code is in the <code>scribe</code> repository, not yet inspected</td><td>None</td><td><span class="pill info">not read: D7 closed 2026-12-15</span></td></tr>
 <tr><td>Bloomberg, Tradeweb, exchanges</td><td>Not contacted. Their data arrives only through the boxes' own services.</td><td>—</td><td>—</td><td>by design</td></tr>
 </table></div>
 
@@ -455,7 +455,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:80ch}
   <li>an added deny list: <code>deploy.sh</code>, <code>full_cycle.sh</code>, <code>run_all.sh prod</code>, the tunnel scripts, <code>wsl --shutdown</code>, and any ssh command to a box outside the read templates;</li>
   <li>the control center's read tools as an MCP server, so a development session can look at live state the same safe way Ask does.</li>
 </ul>
-<p>Sessions on the seat PCs (driving the Claude session on the AUR MM seat or the NY Dev seat from here) are a later phase and not proven (U4). Until then the Workbench shows their pull requests and, if approved, their Scribe hub messages.</p>
+<p>Sessions on the seat PCs (driving the Claude session on the AUR MM seat or the NY Dev seat from here) are a later phase and not proven (U4). Until then the Workbench shows their pull requests. The Scribe hub is not read: the owner closed decision D7 on 2026-12-15 (a connection to it would be redundant).</p>
 
 <h3>9.2 Ask: real-time trading questions</h3>
 <p>The Core calls the Anthropic Messages API with a set of read tools and runs the tool loop itself, so every tool call passes the Guard.</p>
@@ -912,7 +912,8 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:80ch}
   <li>Workbench rich mode, once Anthropic confirms (U6).</li>
   <li>Sessions on the seat PCs from here (U4).</li>
   <li>Depth terrain, P&amp;L skyline, quote ribbon.</li>
-  <li>Operator access from office PCs (D4); Scribe hub link (D7); CTRLSTREAM for tick-level views.</li>
+  <li>Operator access from office PCs (D4); CTRLSTREAM for tick-level views.</li>
+  <li>Removed from the plan on 2026-12-15 by the owner: the Scribe hub link (D7), as redundant.</li>
 </ul></div></div>
 </section>
 
@@ -942,7 +943,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:10px;max-width:80ch}
 <tr><td class="num">D4</td><td>May operators open Ask and Trading from their own office PCs in a browser?</td><td>Not at first. Decide after P3, when its value is known.</td><td>P7</td></tr>
 <tr><td class="num">D5</td><td>May the Core subscribe to alerts and fills on each box's NATS (a plain subscription that leaves no state on the server)?</td><td>Yes: it makes alerts instant and removes polling for fills</td><td>Part of P4</td></tr>
 <tr><td class="num">D6</td><td>Approve CTRLLOGIN and provide the <code>ai_read</code> passwords</td><td>Yes</td><td>P4</td></tr>
-<tr><td class="num">D7</td><td>Should this PC join the Scribe hub?</td><td>Inspect the <code>scribe</code> repository first, then decide</td><td>P7</td></tr>
+<tr><td class="num">D7</td><td>Should this PC join the Scribe hub?</td><td><b>Closed 2026-12-15: no.</b> The owner ruled a connection to the hub redundant; the application does not read it or link to it</td><td>Nothing</td></tr>
 <tr><td class="num">D8</td><td>A read-only ssh login for <code>ny-trader-01</code></td><td>Yes, a non-seat account, for tunnel and Ledger health</td><td>Part of P2</td></tr>
 </table></div>
 </section>

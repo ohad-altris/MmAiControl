@@ -267,7 +267,7 @@ export function ChatWindow({ id, accounts, onGone, back }: { id: string; account
       </div>
       {(msg || error) ? <div className="banner" role="alert"><span className="err">{msg ?? error}</span></div> : <div />}
       <div className="transcript" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-        <div className="col" aria-live="polite">
+        <div className="col" role="log" aria-live="off" aria-label="The chat">
           {top.length === 0 && (
             <div className="hello">
               <h1>{chat.mode === 'trading' ? 'Ask' : 'Workbench'}</h1>

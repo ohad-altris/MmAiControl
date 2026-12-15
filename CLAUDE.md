@@ -118,9 +118,19 @@ tables `snapshot` and `snapshot_run`). The time scrubber shows a moment again fr
 | H5 | Keep in the history what a view may not hold | The history is the views (C6, L5, R3 apply to them); `history.test.ts` searches every row and every replayed view for the planted price, crude, account, host and token |
 | H6 | Take a moment on a route that is not a view of the estate, or one that is not a whole number inside the kept days | `REPLAYED` and `at` in `local/server.ts`; `moment()` |
 | H7 | Grow without bound | Seven days at most; whole copies every six hours, after 400 rows of changes or 100 kB; over the database cap the history gives its oldest fifth first, and `history()` then offers only what is still kept |
-| H8 | Draw market data on the map, the skyline or the heat-map | The heat-map is the desk's own resting size (`resting()`); a fill on the map has no price (`pulses()`); market depth is not read |
+| H8 | Draw market data on the map, the skyline, the heat-map or the quote ribbon | The heat-map is the desk's own resting size (`resting()`); a fill on the map has no price (`pulses()`); market depth is not read. The quote ribbon (iteration 7, `ribbon()`) is the desk's own quantity on each side and its own fills by time, side and quantity: it has no price axis and no price, not a fill's either, and a strategy that is not a plain name is left out. A list Meridian calls dead (`feed_alive` false) is an old reading (`workingStamp`): a gap, not a quote. An instrument the Guard withholds is said to be withheld, never drawn as zero |
 | H9 | Move for a reason other than a reading: nothing moves on a link that is down, paused or whose reads all failed, on a relay that was not read, or on a page the Core stopped answering 20 s ago; a fill travels once, when it is new at the moment shown | `drawMotion` and `EstateMap` in `ui/src/EstateMap.tsx` |
 | H10 | Draw faster than the rate set (30 frames a second at most), or at all while the page is hidden, the map is off screen, movement is off or the browser asks for reduced motion | `EstateMap.tsx`; the states are a second canvas, drawn only when a reading changes |
+
+## The desktop launcher (since iteration 7)
+
+The shortcut "MM AI Control Center" on the desktop of the Windows user `mm_control` runs `wsl.exe -d Ubuntu-24.04 … bash
+tools/launcher/start.sh`. It starts one program, this application's Core (`serve --live`), only when the hello call on
+46100 is not answered by this application, and opens `http://127.0.0.1:46100/` in the default browser. The Core makes its
+own machine-wide port check and stays paused if it was left paused. The Core runs in the launcher's window: closing the
+window stops the application and nothing else. The launcher stops nothing, registers nothing with Windows, and never
+names another distro or user (S1 to S8 hold). `install.sh` writes two files of this user: the shortcut and its icon under
+`%LOCALAPPDATA%\MmAiControl`.
 
 A page that follows the scrubber says so in the bar at the bottom ("Replay · this page shows …: not now");
 a page that is always about now (chats, accounts, knowledge, settings) says that instead. The top bar and
@@ -287,7 +297,8 @@ Remote Desktop, which is how the owner views the application.
   iteration 4 (the read-only login, the trading views, Reference, Timeline) is in
   `docs/ITERATION_4_RESULTS.md`; iteration 5 (the moving map, the time scrubber and replay, the P&L
   skyline, the heat-map of our own resting size) is in `docs/ITERATION_5_RESULTS.md`; iteration 6 (the Watcher and its incidents, the first
-  diagnosis, the Development page) is in `docs/ITERATION_6_RESULTS.md`.
+  diagnosis, the Development page) is in `docs/ITERATION_6_RESULTS.md`; iteration 7 (the quote ribbon, the audit of every page for layout,
+  wiring and accessibility, the desktop launcher, and what of the plan was left out and why) is in `docs/ITERATION_7_RESULTS.md`.
 
 ## Layout
 
@@ -332,7 +343,8 @@ core/src/cli/                commands: estate-status, serve, user, collect, esta
 core/test/                   tests (node:test)
 config/workbench-settings.json  deny rules given to every Workbench session
 ui/                          the interface (React, Vite); built to ui/dist/ and served by the Core
-tools/e2e/                   browser end-to-end proof and a stand-in for Claude Code
+tools/e2e/                   browser end-to-end proof and a stand-in for Claude Code; its last steps walk every page at three widths (var/e2e/tour/)
+tools/launcher/              the desktop launcher: start.sh (starts the Core if needed, opens the browser), install.sh (writes the shortcut)
 tools/ask/                   the acceptance questions and the evidence the Core gathers for each (no AI)
 tools/chat/                  a check of the chats against the real Claude Code, on this seat's own login
 tools/fixtures/              writes fixtures/live-sample.json (invented data in the real shapes)
@@ -362,7 +374,8 @@ npm run serve -- --replay fixtures/live-sample.json   # the estate pages from th
 npm run serve -- --live   # LIVE: the collectors read the estate until a person pauses them
 npm run collect -- --replay fixtures/live-sample.json   # the collectors without the interface; offline
 npm run collect -- --live --seconds 25   # LIVE: about 200 reads, then a summary and every link closed
-npm run e2e               # browser end-to-end proof with a stand-in for Claude Code; offline
+npm run e2e               # browser end-to-end proof with a stand-in for Claude Code; offline. Pictures of every page at 1440, 1024 and 390 px go to var/e2e/tour/
+bash tools/launcher/install.sh   # writes the shortcut "MM AI Control Center" on this user's Windows desktop (--remove takes it away)
 npm run ask:evidence      # the acceptance questions and the cards the Core gathers for each; no AI, offline
 npm run serve -- --model <name>   # the model a new chat starts with: fable (default), opus, sonnet, haiku
 node tools/chat/real-check.mjs    # the chats against the real Claude Code: this seat's own login, a few short messages, invented estate data
@@ -406,6 +419,10 @@ to start when a lane port is already in use on this PC.
   `REPLAYED`, `view()` in `ui/src/api.ts`, and the page in `REPLAYED_PAGES`. A load that is always about now passes
   `follows = false` to `usePoll`. A page uses `useNow` for ages on estate data and `useRealNow` for everything else.
 - A new thing that moves on the map moves because of a reading named beside it in words, and stops when that reading is old.
+- A page must pass the tour of `npm run e2e`: nothing cut by its box, nothing over the edge of its card, every control with a
+  name, every picture with a description. A table wider than its box scrolls inside it (the stylesheet does that for any box that
+  holds a table). A load that is always about now passes `follows = false`. A reason is never only in a `title`.
+- The terminal takes every key; F6 leaves it. Do not take F6 away from the page.
 - To let Ask and the chats use a new reading: a name in `TOOLS`, a case in `gather` that reads a view of
   the live estate or the index and nothing else, its line in `READINGS` and in the prompt's menu, and tests. Never hand the AI a
   tool, a file path or a way to choose what is run; never render its text as anything but text.

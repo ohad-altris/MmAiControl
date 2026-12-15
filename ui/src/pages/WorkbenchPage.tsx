@@ -42,7 +42,7 @@ function NewSession({ accounts, repos, disabled, onStarted, onError }: { account
 
 export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts: Accounts | null; reloadAccounts: () => void; selected: string | null }): JSX.Element {
   const now = useRealNow(5000);
-  const { data, reload } = usePoll(api.sessions, 4000);
+  const { data, reload, error: listError } = usePoll(api.sessions, 4000, true, '', false);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState('');
@@ -77,7 +77,7 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
           <NewSession accounts={accounts} repos={data?.repos ?? ['MmAiControl']} disabled={data !== null && data.running >= data.cap} onStarted={(s) => { reload(); pick(s.id); }} onError={setMsg} />
           {msg && !cur && <div className="err" role="alert">{msg}</div>}
         </div>
-        {work.length === 0 && <div className="empty">No session yet.</div>}
+        {data === null && listError ? <div className="err" role="alert" style={{ padding: 12 }}>The list of sessions could not be read: {listError}</div> : work.length === 0 ? <div className="empty">{data === null ? 'Loading…' : 'No session yet.'}</div> : null}
         {work.map((s) => (
           <button key={s.id} className="sess" aria-current={s.id === selected} onClick={() => { pick(s.id); }}>
             <span className="t">{s.title}</span>

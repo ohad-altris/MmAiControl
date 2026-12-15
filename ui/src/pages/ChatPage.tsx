@@ -8,7 +8,7 @@ import { useRealNow, usePoll } from '../hooks';
 export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; accounts: Accounts | null; selected: string | null }): JSX.Element {
   const base = mode === 'trading' ? 'ask' : 'code';
   const now = useRealNow(5000);
-  const { data, reload } = usePoll(api.chats, 3000);
+  const { data, reload, error: listError } = usePoll(api.chats, 3000, true, '', false);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [repo, setRepo] = useState('MmAiControl');
@@ -46,7 +46,7 @@ export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; account
           {accounts !== null && connected.length === 0 && <p className="note" style={{ margin: 0 }}>No account is connected yet. Connect one on the <a href="#/accounts" style={{ color: 'var(--accent)' }}>Accounts</a> page; a chat needs it to answer.</p>}
           {msg && <div className="err" role="alert">{msg}</div>}
         </div>
-        {chats.length === 0 && <div className="empty">No chat yet.</div>}
+        {data === null && listError ? <div className="err" role="alert" style={{ padding: 12 }}>The list of chats could not be read: {listError}</div> : chats.length === 0 ? <div className="empty">{data === null ? 'Loading…' : 'No chat yet.'}</div> : null}
         {chats.map((c) => (
           <button key={c.id} className="sess" aria-current={c.id === open} onClick={() => { pick(c.id); }}>
             <span className="t">{c.title}</span>

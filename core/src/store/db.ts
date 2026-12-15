@@ -71,6 +71,8 @@ export interface FillFilter {
   readonly site?: string; readonly seat?: string; readonly strategy?: string;
   /** Only fills older than this one: its time and, for fills of the same millisecond, its id. */
   readonly beforeTs?: number; readonly beforeId?: string;
+  /** Only fills at or after this time: a window is then read from the index, not the whole table before its end. */
+  readonly fromTs?: number;
   readonly limit?: number;
 }
 export interface EventIn { readonly kind: string; readonly id: string; readonly ts: number; readonly type: string; readonly seat?: string | null; readonly severity?: string | null }
@@ -300,6 +302,7 @@ export class Store implements AccessLog {
       if (f.strategy !== undefined) { where.push('strategy = ?'); args.push(short(f.strategy, 40)); }
       if (f.beforeTs !== undefined && f.beforeId !== undefined) { where.push('(ts < ? OR (ts = ? AND fill_id < ?))'); args.push(f.beforeTs, f.beforeTs, short(f.beforeId, 80)); }
       else if (f.beforeTs !== undefined) { where.push('ts < ?'); args.push(f.beforeTs); }
+      if (f.fromTs !== undefined) { where.push('ts >= ?'); args.push(f.fromTs); }
       args.push(clampInt(f.limit, 1, 1001, 200));
       const rows = this.q(`SELECT site, fill_id, ts, json FROM fill_cache ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ts DESC, fill_id DESC LIMIT ?`).all(...args) as unknown as { site: string; fill_id: string; ts: number; json: string }[];
       return rows.map((r) => ({ site: r.site, id: r.fill_id, ts: r.ts, fill: JSON.parse(r.json) as unknown }));

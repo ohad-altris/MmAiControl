@@ -428,6 +428,37 @@ try {
     await page.screenshot({ path: join(shots, '02q-heat.png') });
   });
 
+  await step('Trading: the quote ribbon of one instrument shows our size on each side and our fills over time, in a picture and in words, with no price', async () => {
+    await page.goto(`${BASE}/#/trading/depth/aur`);
+    // From the heat-map, the name of an instrument leads to its ribbon.
+    await page.locator('table[data-table="heat"] tbody tr th a').first().click();
+    const rib = page.locator('svg.ribbon');
+    await rib.waitFor({ timeout: 15000 });
+    const label = await rib.getAttribute('aria-label') ?? '';
+    if (!/both sides quoted for \d+ (s|min), one side for \d+ (s|min), nothing resting for \d+ (s|min), not read for \d+ (s|min); \d+ fills?$/.test(label)) throw new Error(`the ribbon does not say in words what it shows: ${label}`);
+    if ((await rib.locator('g rect').count()) < 2) throw new Error('no resting size is drawn on the ribbon');
+    if ((await rib.locator('rect[fill="url(#ribgap)"]').count()) < 1) throw new Error('the time before the application began reading is not marked as not read');
+    if (!/bid \d+ · ask \d+/.test(await page.locator('[data-ribbon-summary]').innerText())) throw new Error('the ribbon does not say the sizes of now in words');
+    // The sample's fills are of 14 December, outside any window of now: the page says that no fill is in the window, and
+    // the answer for an instrument that has fills carries none of their prices. (A fill inside the window is drawn as a
+    // triangle and listed under the ribbon: the answer for that case is proven in history.test.ts.)
+    const all = (await authed('/api/live/fills?site=aur&limit=5')).json.rows;
+    const id = all[0]?.instrumentId;
+    if (typeof id !== 'number') throw new Error('the sample has no fill at AUR');
+    await page.goto(`${BASE}/#/trading/ribbon/aur/${id}`);
+    await page.locator(`svg.ribbon[data-ribbon="${id}"]`).waitFor({ timeout: 15000 });
+    await page.locator('[data-card="ribbon"]').getByText('No fill of the desk on this instrument in the window').waitFor();
+    // The window can be widened, and the instrument chosen from the list.
+    await page.locator('.tabs button', { hasText: '1 hour' }).last().click();
+    await page.waitForFunction(() => /of 360 looks read/.test(document.querySelector('[data-card="ribbon"] .hd')?.textContent ?? ''), null, { timeout: 15000 });
+    if ((await page.getByLabel('Instrument').locator('option').count()) < 4) throw new Error('the instruments the desk rests orders on are not offered');
+    const text = await page.locator('main').innerText();
+    for (const word of ['987.65', '71.23', 'CLF7']) if (text.includes(word)) throw new Error(`the page shows ${word}`);
+    const j = JSON.stringify((await authed(`/api/live/ribbon?site=aur&instrument=${id}&minutes=15`)).json);
+    for (const word of ['987.65', '71.23', 'CLF7', 'price', String(all[0]?.price)]) if (j.includes(word)) throw new Error(`the ribbon answer holds ${word}`);
+    await page.screenshot({ path: join(shots, '02u-ribbon.png') });
+  });
+
   await step('Timeline: the time of an event takes every page to that moment; a moment nothing was kept for says so and shows nothing as if it were', async () => {
     await page.goto(`${BASE}/#/timeline`);
     await page.locator('table[data-table="timeline"] tbody tr').first().waitFor();
@@ -875,6 +906,75 @@ try {
     await page.locator('nav.rail a', { hasText: 'Estate' }).click();
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) throw new Error('the Estate page is wider than the phone screen');
     await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  await step('every page at three widths: nothing is wider than the window, every control has a name, every picture a description, no id is used twice', async () => {
+    const tour = join(shots, 'tour');
+    mkdirSync(tour, { recursive: true });
+    const PAGES = ['estate', 'sites', 'sites/aur', 'seats', 'trading/positions/aur', 'trading/pnl', 'trading/fills', 'trading/books/aur', 'trading/hunters/aur', 'trading/rolls/aur', 'trading/volbot/aur', 'trading/skyline/aur', 'trading/depth/aur', 'trading/ribbon/aur',
+      'reference', 'timeline', 'incidents', 'ask', 'code', 'workbench', 'development', 'accounts', 'knowledge', 'access', 'settings'];
+    const NAMES = { ask: 'ask', code: 'workbench', workbench: 'terminal' };
+    const found = [];
+    for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
+      await page.setViewportSize({ width: w, height: h });
+      for (const p of PAGES) {
+        await page.goto(`${BASE}/#/${p}`);
+        await page.locator('main').waitFor();
+        await page.waitForTimeout(1300);
+        const r = await page.evaluate(() => {
+          const out = [];
+          const vw = document.documentElement.clientWidth;
+          if (document.documentElement.scrollWidth > vw + 1) out.push(`the page is ${document.documentElement.scrollWidth - vw} px wider than the window`);
+          const shown = (el) => { const b = el.getBoundingClientRect(); const st = getComputedStyle(el); return b.width > 0 && b.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+          // What sticks out of the window without a scrolling box around it.
+          const scrolls = (el) => { for (let x = el.parentElement; x; x = x.parentElement) { const o = getComputedStyle(x).overflowX; if (o === 'auto' || o === 'scroll' || o === 'hidden') return true; } return false; };
+          for (const el of document.querySelectorAll('main *')) { if (!shown(el)) continue; const b = el.getBoundingClientRect(); if (b.right > vw + 2 && !scrolls(el)) { out.push(`<${el.tagName.toLowerCase()} class="${el.className?.baseVal ?? el.className}"> sticks ${Math.round(b.right - vw)} px out of the window`); break; } }
+          // What is cut: a box that hides what does not fit (not one that scrolls), and what runs over the edge of its card.
+          for (const el of document.querySelectorAll('.top, .tabs, .hd, .row, .scrubrow, .card, .bd, td, th, dd')) {
+            if (!shown(el)) continue; const o = getComputedStyle(el).overflowX;
+            if (o !== 'auto' && o !== 'scroll' && el.scrollWidth > el.clientWidth + 2) { out.push(`<${el.tagName.toLowerCase()} class="${el.className}"> holds ${el.scrollWidth - el.clientWidth} px more than it shows and does not scroll`); }
+          }
+          for (const card of document.querySelectorAll('main .card')) {
+            if (!shown(card)) continue; const cb = card.getBoundingClientRect();
+            for (const el of card.querySelectorAll('table, svg, canvas, .pill, .tabs, input, select, button')) {
+              if (!shown(el)) continue; const b = el.getBoundingClientRect();
+              let inside = false; for (let x = el.parentElement; x && x !== card.parentElement; x = x.parentElement) { const o = getComputedStyle(x).overflowX; if (o === 'auto' || o === 'scroll') { inside = true; break; } }
+              if (!inside && b.right > cb.right + 1) { out.push(`<${el.tagName.toLowerCase()} class="${el.className?.baseVal ?? el.className}"> runs ${Math.round(b.right - cb.right)} px over the edge of its card`); break; }
+            }
+          }
+          // Pills and chips that touch or lie over each other.
+          const marks = [...document.querySelectorAll('.pill, .chip, .tbtn')].filter(shown).map((el) => ({ el, b: el.getBoundingClientRect() }));
+          for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) {
+            const p = marks[i].b; const q = marks[j].b;
+            if (marks[i].el.contains(marks[j].el) || marks[j].el.contains(marks[i].el)) continue;
+            if (marks[i].el.closest('main, .top, .scrub, .rail') !== marks[j].el.closest('main, .top, .scrub, .rail')) continue;   // one is under the bar, scrolled away
+            if (p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) { out.push(`"${marks[i].el.textContent.trim().slice(0, 30)}" lies over "${marks[j].el.textContent.trim().slice(0, 30)}"`); }
+          }
+          const name = (el) => (el.getAttribute('aria-label') ?? '').trim() || (el.getAttribute('aria-labelledby') ? 'x' : '') || (el.textContent ?? '').trim() || (el.getAttribute('title') ?? '').trim() || (el.closest('label')?.textContent ?? '').trim() || (el.id && document.querySelector(`label[for="${el.id}"]`) ? 'x' : '') || (el.getAttribute('placeholder') ?? '').trim();
+          for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [tabindex]')) {
+            if (!shown(el) || el.closest('.xterm')) continue;
+            if (!name(el)) out.push(`a ${el.tagName.toLowerCase()} has no name: ${el.outerHTML.slice(0, 110)}`);
+          }
+          for (const el of document.querySelectorAll('svg, canvas, img')) {
+            if (!shown(el) || el.closest('.xterm')) continue;
+            if (el.getAttribute('aria-hidden') === 'true' || el.closest('[aria-hidden="true"]')) continue;
+            if (!(el.getAttribute('aria-label') ?? el.getAttribute('alt') ?? '').trim() && !el.querySelector(':scope > title')) out.push(`a ${el.tagName.toLowerCase()} has no description: ${el.outerHTML.slice(0, 90)}`);
+          }
+          const ids = new Map(); for (const el of document.querySelectorAll('[id]')) ids.set(el.id, (ids.get(el.id) ?? 0) + 1);
+          for (const [id, n] of ids) if (n > 1 && !document.getElementById(id)?.closest('svg')) out.push(`id "${id}" is used ${n} times`);
+          if (document.querySelectorAll('h1').length !== 1 && !document.querySelector('main.flush')) out.push(`${document.querySelectorAll('h1').length} main headings`);
+          return [...new Set(out)];
+        });
+        for (const x of r) found.push(`${w} px, ${p}: ${x}`);
+        // The page scrolls inside its frame, so a picture of the window would stop at the fold: for the picture the frame is let go.
+        const tall = await page.addStyleTag({ content: '.app{height:auto !important;min-height:100dvh} main:not(.flush){overflow:visible !important}' });
+        await page.screenshot({ path: join(tour, `${w}-${NAMES[p] ?? p.replace(/\//g, '_')}.png`), fullPage: true });
+        await tall.evaluate((el) => el.remove());
+      }
+    }
+    writeFileSync(join(tour, 'problems.txt'), found.join('\n'));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (found.length) throw new Error(`${found.length} layout or accessibility problems:\n      ${found.slice(0, 40).join('\n      ')}`);
   });
 
   await step('Lock ends the login; the token is gone and the API refuses it', async () => {

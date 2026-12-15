@@ -43,7 +43,7 @@ function Doc({ id, from }: { id: number; from: number }): JSX.Element {
   const start = Math.max(1, from - 8);
   const [at, setAt] = useState(start);
   useEffect(() => { setAt(start); }, [id, start]);
-  const r = usePoll(() => api.knowledgeDoc(id, at), 600_000, true, `${id}/${at}`);
+  const r = usePoll(() => api.knowledgeDoc(id, at), 600_000, true, `${id}/${at}`, false);
   const d = r.data;
   if (r.error && !d) return <p className="err" role="alert">{r.error} <a href="#/knowledge">Back to the search</a></p>;
   if (!d) return <p className="note">Loading…</p>;
@@ -72,7 +72,7 @@ export function KnowledgePage({ parts }: { parts: string[] }): JSX.Element {
   const [q, setQ] = useState(text);
   const [kind, setKind] = useState<(typeof KINDS)[number][0]>('all');
   useEffect(() => { const t = setTimeout(() => { setQ(text.trim()); sessionStorage.setItem('mmctl.kq', text); }, 250); return () => { clearTimeout(t); }; }, [text]);
-  const r = usePoll<KnowledgeFound>(() => api.knowledge(q.slice(0, 200), kind), 30_000, true, `${q}|${kind}`);
+  const r = usePoll<KnowledgeFound>(() => api.knowledge(q.slice(0, 200), kind), 30_000, true, `${q}|${kind}`, false);
   const d = r.data;
   const docId = parts[0] === 'doc' && /^\d{1,9}$/.test(parts[1] ?? '') ? Number(parts[1]) : null;
   const docFrom = /^\d{1,7}$/.test(parts[2] ?? '') ? Number(parts[2]) : 1;

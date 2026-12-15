@@ -77,7 +77,7 @@ through a link.
 | `node tools/bench/map.mjs` (the map with incident marks) | 30 frames a second at all three sizes; median frame gap 33.3 ms; Core 91 to 94 MB |
 | `node tools/chat/real-check.mjs` (the real Claude Code, this seat's login) | 20 of 20 |
 | `npm run status:replay`, `npm run collect -- --replay fixtures/live-sample.json`, `npm run ask:evidence` | 38 reads replayed; 235 reads replayed; 18 of 18 questions |
-| Mutation run on the new code (about 140 deliberate faults in the rules, the Watcher, the facts, the incident store and the clone reader) | Not finished when this was committed: two earlier runs overlapped and were discarded, a clean one was still running |
+| Mutation run on the new code (about 140 deliberate faults in the rules, the Watcher, the facts, the incident store and the clone reader) | Finished on 2026-12-15, after the commit: 122 applied, 95 caught, 27 survived. What was done about the 27 is in `ITERATION_7_RESULTS.md` |
 
 Every listening run was preceded by a machine-wide port check from Windows. The estate was not read.
 
