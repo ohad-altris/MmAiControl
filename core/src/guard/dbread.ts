@@ -4,7 +4,7 @@
  * The application never has free SQL on a box. A database read is one of the fixed statements below,
  * chosen by name, with a cursor as its only parameter. Every one of them:
  *
- *  - runs as the role `ai_read`, inside `BEGIN TRANSACTION READ ONLY`, in a session that asked the
+ *  - runs as the role `control_read`, inside `BEGIN TRANSACTION READ ONLY`, in a session that asked the
  *    server for read-only transactions and a 5 second statement limit before any statement existed;
  *  - is explained first (`EXPLAIN (FORMAT JSON)`, which runs nothing): a plan that reads a whole table
  *    outside the short list of small ones, or that costs more than the cap, is refused and the
@@ -13,7 +13,7 @@
  *  - has a row limit the server enforces.
  *
  * `guardian_tokens` (password hashes), `idempotency_keys` and the `notify_*` tables are never read:
- * `ai_read` could select them, so the refusal is here. `positions` and `audit_log` are too large to
+ * The role once used (`ai_read`) could select them and `control_read` cannot; the refusal stays here too. `positions` and `audit_log` are too large to
  * read except through an index, and no statement below touches them.
  */
 import { createHash } from 'node:crypto';

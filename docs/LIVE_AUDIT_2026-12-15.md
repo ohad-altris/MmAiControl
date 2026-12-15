@@ -71,3 +71,12 @@ did not happen again and its cause was not found). `status:replay` 38 reads; `co
 - Whether the engine sends a frame for a card that was never armed.
 - "Not reachable", the clock file's age and the Dealerweb wording are not pinned by a test of their own.
 - Which 44 instruments were quiet at AUR.
+
+## Later the same day: the database role
+
+The AUR seat's read of its box found that `ai_read` is Oracle's role, with Oracle's password; by migration 006 of MarketMaking it is also granted fills,
+positions and P&L. The owner chose a role of its own: the application now reads as `control_read` (`DB_USER` in
+`core/src/sites.ts`), which migration 176 of MarketMaking (branch `ctrldbrole-1215`) creates with no password and
+`SELECT` on the two tables of `DB_QUERIES` only. The two database reads stay off at a site until a person gives the
+role a password on the box and types it here (`npm run estate-login -- set-db <site>`). AUR's database asks for a
+password on its own loopback (no trust line), so R11's condition holds there; NY51's was not read yet.

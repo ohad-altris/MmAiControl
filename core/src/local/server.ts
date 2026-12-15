@@ -361,7 +361,7 @@ export class App {
       index: this.d.knowledge.status(),
       notRead: [
         { what: 'Pull requests and their checks', why: 'They are on GitHub. This application reaches this PC and the lanes to the boxes and nothing else, and this seat has no GitHub login. The branches origin had at the last fetch are listed instead.' },
-        { what: 'Pending migrations per site', why: 'The applied migrations are in each box\'s database table trading.schema_migrations, which the read role ai_read may not read. Reading it needs a grant in MarketMaking and a named read here; until then only the migrations in the clone are listed.' },
+        { what: 'Pending migrations per site', why: 'The applied migrations are in each box\'s database table trading.schema_migrations, which the read role control_read may not read. Reading it needs a grant in MarketMaking and a named read here; until then only the migrations in the clone are listed.' },
         { what: 'Last gate report', why: 'The gates run on the launching seat and leave no report this application reads.' },
       ],
     };

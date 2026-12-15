@@ -419,7 +419,7 @@ export class LiveEstate {
         if (b.served !== g) throw new Unreadable('the box did not serve this seat\'s book');
         return b;
       }, { query: () => ({ book: g }), enabled: () => this.aliveSeats(site).has(g) })),
-      // ---- history from the box's database, as the role ai_read: two fixed statements
+      // ---- history from the box's database, as the role control_read: two fixed statements
       dbTask('huntEvents', tr.hunts, () => tr.huntCursor || `${BigInt(Math.max(0, this.now() - DAY_MS)) * 1_000_000n}`, (r) => {
         const ev = readHuntRows(r.rows);
         const newest = r.rows.map((x) => x['hunt_ts_ns']).filter((x): x is string => typeof x === 'string' && /^\d{16,19}$/.test(x)).sort().at(-1);

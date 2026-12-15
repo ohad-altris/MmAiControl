@@ -86,7 +86,7 @@ export function httpLanePorts(): number[] {
 
 /** The login this application has on Sentinel (program CTRLLOGIN in MarketMaking) and the database role it reads history as. */
 export const CONTROL_USER = 'control.center';
-export const DB_USER = 'ai_read';
+export const DB_USER = 'control_read';
 export const DB_NAME = 'trading_db';
 
 /**

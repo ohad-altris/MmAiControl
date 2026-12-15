@@ -1,6 +1,6 @@
 /**
  * The passwords of this application's two read-only identities on a box: the Sentinel login
- * (`control.center`, role `readonly`) and the database role (`ai_read`).
+ * (`control.center`, role `readonly`) and the database role (`control_read`).
  *
  * They are kept in one private file outside both repositories, written by the `estate-login` command
  * from what a person types. The names are fixed in `sites.ts`; only the passwords are in the file.

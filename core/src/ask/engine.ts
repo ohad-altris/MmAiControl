@@ -569,7 +569,7 @@ const WORDS: readonly [Tool, RegExp][] = [
   ['reference', /\b(carry|ma-?int|blackout|calendar|config\w*|quoter cards?|stock guards?|reference)\b/i],
   ['timeline', /\b(timeline|events?|happened|history|messages?|alerts?|who (changed|saved|pressed|booked)|when did)\b/i],
   // The application's own login, not an operator's: only words that can mean nothing else.
-  ['login', /\b(read-?only (log-?in|role|user)|control\.center|ai_read|estate log-?in|(application|control cent\w+)(['’]s)? log-?in)\b/i],
+  ['login', /\b(read-?only (log-?in|role|user)|control\.center|control_read|ai_read|estate log-?in|(application|control cent\w+)(['’]s)? log-?in)\b/i],
   ['problems', /\b(refus\w*|errors?|fail\w*|access log|problems?|collector|readings?|slow|timeouts?|unreachable)\b/i],
   ['incidents', /\b(incidents?|watcher|alarms?|alerts?|anything wrong|what is wrong|what went wrong)\b/i],
   ['collection', /\b(paus\w*|collection|collecting|rates?|polling)\b/i],

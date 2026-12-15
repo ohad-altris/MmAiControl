@@ -22,7 +22,7 @@ import { DB_NAME, DB_USER, lanePort, type Site } from '../src/sites.js';
 const PORT = 46395;
 const PASSWORD = 'a-database-pass-2';
 const OPTS = { timeoutMs: 1500, statementTimeoutMs: 5000, maxBytes: 256 * 1024 };
-const TARGET = { port: PORT, user: 'ai_read', password: PASSWORD, database: 'trading_db' };
+const TARGET = { port: PORT, user: 'control_read', password: PASSWORD, database: 'trading_db' };
 
 // ------------------------------------------------------------------ the fixed list
 
@@ -71,7 +71,7 @@ test('a database read is one of a fixed list: named columns, no price, no denied
   for (const sql of refused) assert.throws(() => assertStatement(sql), DbRefusal, sql);
   for (const t of ['guardian_tokens', 'idempotency_keys', 'notify_', 'positions', 'audit_log', 'pg_', 'information_schema']) assert.ok((DB_DENIED as readonly string[]).includes(t), `${t} is no longer denied`);
   for (const t of DB_SMALL) assert.ok(!DB_DENIED.some((d) => t.includes(d)));
-  assert.equal(DB_USER, 'ai_read');
+  assert.equal(DB_USER, 'control_read');
   assert.equal(DB_NAME, 'trading_db');
   assert.ok(DB_STATEMENT_MS <= 5000);
 });
@@ -259,7 +259,7 @@ function serve(stub: Stub, sock: Socket): void {
         const authMessage = `${scram.clientFirstBare},${scram.serverFirst},${withoutProof}`;
         const sig = createHmac('sha256', storedKey).update(authMessage).digest();
         const recovered = Buffer.from(proof.map((b, i) => b ^ (sig[i] as number)));
-        if (!createHash('sha256').update(recovered).digest().equals(storedKey)) { sock.write(errorMsg('28P01', 'password authentication failed for user "ai_read"')); sock.end(); return; }
+        if (!createHash('sha256').update(recovered).digest().equals(storedKey)) { sock.write(errorMsg('28P01', 'password authentication failed for user "control_read"')); sock.end(); return; }
         const serverKey = createHmac('sha256', salted).update('Server Key').digest();
         const v = stub.auth === 'scram-liar' ? randomBytes(32) : createHmac('sha256', serverKey).update(authMessage).digest();
         sock.write(Buffer.concat([be('R', i32(12), Buffer.from(`v=${v.toString('base64')}`, 'utf8')), be('R', i32(0)), be('K', i32(1), i32(2)), be('Z', Buffer.from('I'))]));
@@ -324,7 +324,7 @@ const SKIP = `lane port ${PORT} is in use (is an NY5 link open?): close it and r
 test('the database client connects only to a database lane of this PC, as a plain name', () => {
   assert.equal(lanePort('ny5', 'postgres'), PORT);
   for (const port of [5432, 46100, 46180, 46181, 46394, 46396, 2223, 0, -1, 65536, Number.NaN]) assert.throws(() => new PgSession({ ...TARGET, port }, OPTS), (e) => e instanceof PgError && e.kind === 'bad-target', String(port));
-  for (const user of ['', 'postgres;', 'ai read', 'AI_READ', 'a'.repeat(70), "x' --", 'ai_read\u0000x']) assert.throws(() => new PgSession({ ...TARGET, user }, OPTS), PgError, user);
+  for (const user of ['', 'postgres;', 'control read', 'CONTROL_READ', 'a'.repeat(70), "x' --", 'control_read\u0000x']) assert.throws(() => new PgSession({ ...TARGET, user }, OPTS), PgError, user);
   for (const database of ['', 'trading db', 'x;y', '../x']) assert.throws(() => new PgSession({ ...TARGET, database }, OPTS), PgError, database);
   for (const ms of [0, 50, 30_001, 1.5, Number.NaN]) assert.throws(() => new PgSession(TARGET, { ...OPTS, statementTimeoutMs: ms }), PgError, String(ms));
   assert.deepEqual([...PLAIN], ['BEGIN TRANSACTION READ ONLY', 'ROLLBACK', 'SELECT 1']);
@@ -335,7 +335,7 @@ test('wire client: asks for read-only and a time limit before anything else, log
     const s = new PgSession(TARGET, OPTS);
     await s.connect();
     assert.equal(s.open, true);
-    assert.deepEqual(stub.startup, [{ user: 'ai_read', database: 'trading_db', application_name: 'mm-ai-control', client_encoding: 'UTF8', options: '-c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=15000' }]);
+    assert.deepEqual(stub.startup, [{ user: 'control_read', database: 'trading_db', application_name: 'mm-ai-control', client_encoding: 'UTF8', options: '-c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=15000' }]);
     assert.deepEqual(stub.seen, ['startup 196608', 'sasl-initial SCRAM-SHA-256', 'sasl-final']);
     assert.ok(!JSON.stringify(stub.startup).includes(PASSWORD));
     await s.plain('BEGIN TRANSACTION READ ONLY');

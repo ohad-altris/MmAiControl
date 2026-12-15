@@ -181,7 +181,7 @@ operators object to) can only be met on the estate.
 
 The application logs in to each site's Sentinel as the fixed user `control.center` (role `readonly`:
 Sentinel and Meridian refuse it everything but GET) and reads two fixed statements from each box's
-database as the role `ai_read`. Until a person has set a password for a site, nothing of this is
+database as the role `control_read` (its own role since 2026-12-15: `ai_read` is Oracle's, with Oracle's password and far wider grants; migration 176 of MarketMaking creates it with no password). Until a person has set a password for a site, nothing of this is
 sent there and the pages say "not read". These bind every change:
 
 | # | The login and the database reads never | Enforced by |
