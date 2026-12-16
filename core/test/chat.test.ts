@@ -13,6 +13,7 @@ import { AccountManager } from '../src/local/accounts.js';
 import { askAccount } from '../src/local/ask.js';
 import { LoginThrottle, SessionStore, UserStore } from '../src/local/auth.js';
 import { ChatHost, MAX_MESSAGE, type Item } from '../src/local/chat.js';
+import { BRIEF } from '../src/local/brief.js';
 import { estateTools } from '../src/local/mcp.js';
 import { spawnPipe } from '../src/local/proc.js';
 import { spawnPty } from '../src/local/pty.js';
@@ -107,6 +108,9 @@ test('without a login no chat can be listed, read, started or answered; and the 
   for (const path of ['/api/chats', '/api/chat/send', '/api/chat/permit', '/api/chat/action']) {
     assert.equal((await call(path, { token: null, body: { mode: 'trading', id: 'x', text: 'hello', action: 'stop' } })).status, 401, path);
   }
+  // Nor may the chats be searched, or what the desk chats remember be read or forgotten.
+  for (const path of ['/api/chats/search?q=desk', '/api/desk/memory']) assert.equal((await call(path, { token: null })).status, 401, path);
+  assert.equal((await call('/api/desk/memory/forget', { token: null, body: { name: 'MEMORY.md' } })).status, 401);
   assert.equal((chat.list()['chats'] as unknown[]).length, 0);
   const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
   // No token, a made-up token, and a person's login token: none of them is a chat.
@@ -136,7 +140,37 @@ test('a trading chat: Claude Code with its tools, in an empty folder, with the e
   const firstSymbol = String(((page['rows'] as { symbol?: string; instrument?: string }[] | undefined) ?? [])[0]?.symbol ?? '');
   if (firstSymbol) assert.ok(String(tool?.result).includes(firstSymbol), 'the reading does not show the first row of the page');
   assert.match(String(tool?.result), /fresh|OLD READING/);
-  assert.match(texts(v), /The estate tools list 17 readings\./);
+  assert.match(texts(v), /The estate tools list 25 readings\./);
+  // What the answer rests on is kept with the turn: the reading, its site, when it was read and whether it was fresh.
+  const sources = (v.items[3] as unknown as { result: { sources: { tool: string; site: string | null; title: string; read: string | null; state: string }[] } }).result.sources;
+  assert.equal(sources.length >= 1, true);
+  assert.deepEqual([sources[0]?.tool, sources[0]?.site], ['positions', 'aur']);
+  assert.match(String(sources[0]?.read), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC$/);
+  assert.ok(['fresh', 'old'].includes(String(sources[0]?.state)));
+  assert.ok(String(tool?.result).includes(`== ${String(sources[0]?.title)} == read ${String(sources[0]?.read)}`), 'a source is not a heading of the reading');
+  // The size of the chat's context is Claude Code's own count for its last step, with the size of the model's window.
+  assert.deepEqual([(v.chat['info'] as { context?: number }).context, (v.chat['info'] as { contextWindow?: number }).contextWindow], [21000, 200000]);
+  // A record an answer rested on is counted for the Knowledge page: by its document and path, no text.
+  assert.equal((await call('/api/chat/send', { body: { id, text: 'FAKE-KNOW guardian drill' } })).status, 200);
+  const k = await ready(id, 2);
+  const ks = (k.items.filter((i) => i.kind === 'result').at(-1) as unknown as { result: { sources: { state: string; doc: number | null; path: string | null }[] } }).result.sources;
+  assert.ok(ks.some((x) => x.state === 'file' && x.doc !== null && String(x.path).endsWith('guardian_drill_procedure.md')), JSON.stringify(ks));
+  const used = (await call('/api/knowledge?q=guardian')).json['used'] as { doc: number; path: string; title: string; uses: number }[];
+  assert.deepEqual(used.map((u) => [u.path, u.uses]), [['MarketMaking/docs/operations/guardian_drill_procedure.md', 1]]);
+  assert.ok(!JSON.stringify(used).includes('hunter2'));
+  const kstat = (await call('/api/knowledge?q=guardian')).json['status'] as { bySource: { source: string; docs: number }[] };
+  assert.deepEqual(kstat.bySource, [{ source: 'MarketMaking', docs: 1 }]);
+  // The effort of a desk chat is the standard one; the chat is found by its words, by a person who is logged in.
+  assert.deepEqual([made.json['effort'], made.json['efforts']], ['medium', ['medium', 'high', 'max']]);
+  const found = await call('/api/chats/search?q=read:book&mode=trading');
+  assert.equal(found.status, 200, found.text);
+  const hits = found.json['hits'] as { id: string; by: string; snippet: string }[];
+  assert.deepEqual(hits.map((h) => [h.id, h.by]), [[id, 'you']]);
+  assert.match(String(hits[0]?.snippet), /please read the book/);
+  assert.deepEqual((await call('/api/chats/search?q=read:book&mode=dev')).json['hits'], []);
+  assert.deepEqual((await call('/api/chats/search?q=zebra')).json['hits'], []);
+  assert.deepEqual((await call('/api/desk/memory')).json['items'], []);
+  assert.deepEqual((await call('/api/desk/memory/forget', { body: { name: '../../x.md' } })).json['ok'], false);
   assert.match(texts(v), /A tool that is not on the menu answered: refused\./);
   // What the process was given.
   const info = v.chat['info'] as { model: string; commands: string[]; mcp: { name: string; status: string }[] };
@@ -145,11 +179,13 @@ test('a trading chat: Claude Code with its tools, in an empty folder, with the e
   assert.ok(info.commands.includes('compact'));
   // Every call is in the log, with the chat that made it; the one that was not on the menu is there as refused.
   const log = readFileSync(toolsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { chat: string; tool: string; site: string | null; ok: boolean });
-  assert.deepEqual(log.map((l) => [l.chat, l.tool, l.site, l.ok]), [[id, 'positions', 'aur', true], [id, 'shell', null, false]]);
+  assert.deepEqual(log.map((l) => [l.chat, l.tool, l.site, l.ok]), [[id, 'positions', 'aur', true], [id, 'shell', null, false], [id, 'knowledge', null, true], [id, 'shell', null, false]]);
   // The token is in a private file of the process, not in its arguments, and dies with it.
   const mcpFile = join(data, 'chat', `mcp-${id}.json`);
   assert.equal(statSync(mcpFile).mode & 0o777, 0o600);
   const tok = (JSON.parse(readFileSync(mcpFile, 'utf8')) as { mcpServers: { estate: { headers: { Authorization: string } } } }).mcpServers.estate.headers.Authorization.slice(7);
+  // The readings are loaded when the chat starts: Claude Code does not spend a step of every chat on looking them up (measured with the real one on 2026-12-16).
+  assert.equal((JSON.parse(readFileSync(mcpFile, 'utf8')) as { mcpServers: { estate: { alwaysLoad?: boolean; type: string } } }).mcpServers.estate.alwaysLoad, true);
   const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
   assert.equal((await call('/mcp', { token: tok, body: list })).status, 200);
   assert.equal((await call('/mcp', { token: tok, body: list, headers: { origin: BASE } })).status, 403, 'a page may not call the tools');
@@ -177,6 +213,16 @@ test('the process of a chat: Claude Code only, fixed arguments, the deny rules, 
   assert.deepEqual([arg('--model'), arg('--permission-mode'), arg('--settings'), arg('--allowedTools'), arg('--session-id')], ['fable', 'manual', DENY, 'mcp__estate', trading]);
   assert.ok(f.args.includes('--strict-mcp-config') && f.args.includes('-p') && !f.args.includes('--resume'));
   assert.ok(!f.args.some((a) => /dangerously|bypass/i.test(a)));
+  // The briefing is the fixed text of the source; the effort is the chat's own setting; an agent's words are sent on.
+  assert.deepEqual([arg('--append-system-prompt'), arg('--effort'), f.args.includes('--forward-subagent-text')], [BRIEF.trading, 'medium', true]);
+  await chat.action(trading, 'effort', 'max');
+  await chat.send(trading, 'hello again', 'dev');
+  v = await ready(trading, 2);
+  f = seen('a1');
+  assert.equal(arg('--effort'), 'max');
+  assert.ok(v.items.some((i) => i.kind === 'note' && /effort/i.test(String((i as unknown as { text: string }).text))), 'the change of effort is not written into the chat');
+  await assert.rejects(chat.action(trading, 'effort', 'ultra'), /effort/);
+  await assert.rejects(chat.action(trading, 'effort', '--dangerously-skip-permissions'), /effort/);
   assert.ok(!f.args.join(' ').includes((JSON.parse(readFileSync(join(data, 'chat', `mcp-${trading}.json`), 'utf8')) as { mcpServers: { estate: { headers: { Authorization: string } } } }).mcpServers.estate.headers.Authorization.slice(7)), 'the token is on the command line');
   assert.match(texts(v), /Fake reply to: hello \[account a1\]/);
   await chat.action(trading, 'stop', null);
@@ -187,6 +233,7 @@ test('the process of a chat: Claude Code only, fixed arguments, the deny rules, 
   const info = v.chat['info'] as { model: string; permissionMode: string };
   assert.deepEqual([info.model, info.permissionMode], ['claude-opus-5', 'acceptEdits']);
   f = seen('a1');
+  assert.deepEqual([arg('--append-system-prompt'), arg('--effort')], [BRIEF.dev, 'high']);
   assert.deepEqual([f.cwd, f.envLeak, f.args.includes('--strict-mcp-config')], [repo, [], false]);
   await chat.action(dev, 'stop', null);
   delete process.env['SECRET_FOR_TEST'];
@@ -527,7 +574,7 @@ test('the list and the transcripts survive a restart of the Core; forgetting a c
 test('the estate tools: the fixed menu and nothing else, cleaned lines, an old reading says so', () => {
   const rpc = (method: string, params?: unknown): Record<string, unknown> => (estateTools({ jsonrpc: '2.0', id: 7, method, params }, 'c', { live, knowledge, log: null }).body as { result?: Record<string, unknown>; error?: Record<string, unknown> });
   const tools = (rpc('tools/list') as { result: { tools: { name: string; inputSchema: { required?: string[]; additionalProperties: boolean } }[] } }).result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'incidents', 'collection', 'knowledge']);
+  assert.deepEqual(tools.map((t) => t.name), ['estate', 'site', 'seats', 'positions', 'pnl', 'pnl_history', 'fills', 'activity', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'changes', 'login', 'problems', 'incidents', 'incident', 'builds', 'accounts', 'collection', 'knowledge', 'glossary', 'document']);
   assert.ok(tools.every((t) => t.inputSchema.additionalProperties === false));
   const text = (name: string, args: unknown): { text: string; isError: boolean } => { const r = (rpc('tools/call', { name, arguments: args }) as { result: { content: { text: string }[]; isError: boolean } }).result; return { text: r.content[0]?.text ?? '', isError: r.isError }; };
   for (const [name, args] of [['shell', { command: 'id' }], ['positions', {}], ['positions', { site: 'aur-trader-01' }], ['knowledge', { query: '' }], ['__proto__', {}], ['estate; rm', {}]] as const) {
@@ -552,4 +599,51 @@ test('the estate tools: the fixed menu and nothing else, cleaned lines, an old r
   assert.match(r.text, /^collection: the Core was started without a source; nothing is being read/);
   assert.match(r.text, /OLD READING/);
   assert.equal(scrubChat('WTI crude settled 71.25\nfine line 5'), '[line withheld: non-display instrument]\nfine line 5');
+});
+
+test('the account check: Claude Code itself says whether a login stands, until when, and how much is used, for a model too; the mail address is never taken', async (ctx) => {
+  if (!need(ctx)) return;
+  login('a1'); login('a2');
+  assert.equal((await call('/api/accounts/check', { token: null, body: {} })).status, 401);
+  assert.equal((await call('/api/accounts/check', { body: { id: 'a9' } })).status, 400);
+  type Acc = { id: string; connected: boolean; login: { state: string; checkedAt: number | null; expiresAt: number | null; tier: string | null; error: string | null }; models: { name: string; usedPct: number; resetsAt: number | null }[]; reportAt: number | null; usage: { fiveHour: { usedPct: number | null; resetsAt: number | null }; sevenDay: { usedPct: number | null; resetsAt: number | null } } };
+  type Seen = { accounts: Acc[]; recommended: string | null; recommendedFor: { model: string; account: string | null } };
+  const of = (v: Seen, id: string): Acc => v.accounts.find((a) => a.id === id) as Acc;
+  // a1: a week with room, but its Fable week nearly full, and no 5-hour figure in its report. a2: more of the week used, Fable free.
+  writeFileSync(join(accounts.dir('a1'), 'fake-usage.json'), JSON.stringify({ seven_day: { used_percentage: 20 }, models: { Fable: 95 } }));
+  writeFileSync(join(accounts.dir('a2'), 'fake-usage.json'), JSON.stringify({ five_hour: { used_percentage: 7 }, seven_day: { used_percentage: 40 }, models: { Fable: 10 } }));
+  // a3 was connected by an earlier test: most of its week is used.
+  writeFileSync(join(accounts.dir('a3'), 'fake-usage.json'), JSON.stringify({ seven_day: { used_percentage: 60 } }));
+  const t0 = Date.now();
+  const got = await call('/api/accounts/check', { body: {} });
+  assert.equal(got.status, 200, got.text);
+  const v = got.json as unknown as Seen;
+  const a1 = of(v, 'a1'); const a2 = of(v, 'a2');
+  assert.deepEqual([a1.login.state, a1.login.tier, a1.login.error], ['ok', 'max_20x', null]);
+  assert.ok((a1.login.checkedAt ?? 0) >= t0 && Math.abs((a1.login.expiresAt ?? 0) - (t0 + 20 * 86_400_000)) < 60_000, 'the end of the login is not the one Claude Code gave');
+  assert.deepEqual([a1.usage.sevenDay.usedPct, a1.usage.fiveHour.usedPct, a1.models.map((m) => `${m.name} ${m.usedPct}`)], [20, null, ['Fable 95']]);
+  assert.ok((a1.reportAt ?? 0) >= t0, 'a report with no session window is still a report that was read');
+  assert.deepEqual([a2.usage.sevenDay.usedPct, a2.usage.fiveHour.usedPct, a2.models[0]?.usedPct], [40, 7, 10]);
+  // The reset is a moment: 3 in the morning in Los Angeles on 31 December is 11:00 UTC.
+  assert.equal(new Date(a1.usage.sevenDay.resetsAt ?? 0).toISOString().slice(5, 16), '12-31T11:00');
+  assert.ok((a2.usage.fiveHour.resetsAt ?? 0) > t0);
+  // By the week a1 has the most room; a chat on Fable is given a2, because a1's Fable week is over the stop.
+  assert.deepEqual([v.recommended, v.recommendedFor], ['a1', { model: 'fable', account: 'a2' }]);
+  assert.deepEqual([accounts.fit('a1'), accounts.fit('a1', 'fable'), accounts.fit('a2', 'fable'), accounts.fit('a1', 'haiku')], [true, false, true, true]);
+  const made = chat.create({ mode: 'trading' }, 'dev');
+  assert.equal(made['account'], 'a2', 'an automatic chat on Fable started on the account whose Fable week is full');
+  await chat.action(String(made['id']), 'forget', null);
+  // Nothing of the login beyond those facts: the mail address and the organisation Claude Code printed are nowhere.
+  for (const text of [got.text, (await call('/api/accounts')).text]) for (const w of ['fake-mail', 'FAKE-SECRET', 'Fake Org', 'fake-not-a-token']) assert.ok(!text.includes(w), `${w} reached the page`);
+  // A login file that is there, and a login Claude Code calls ended: not usable, not recommended, and not asked for its usage.
+  writeFileSync(join(accounts.dir('a1'), 'fake-logged-out'), '');
+  const one = (await call('/api/accounts/check', { body: { id: 'a1' } })).json as unknown as Seen;
+  assert.deepEqual([of(one, 'a1').connected, of(one, 'a1').login.state, of(one, 'a1').login.expiresAt], [true, 'ended', null]);
+  assert.deepEqual([one.recommended, accounts.fit('a1')], ['a2', false]);
+  // An account that is not connected is not asked and says nothing.
+  assert.deepEqual([of(one, 'a4').login.state, of(one, 'a4').login.checkedAt, of(one, 'a4').reportAt], ['unknown', null, null]);
+  for (const a of ['a1', 'a2', 'a3'] as const) for (const f of ['fake-usage.json', 'fake-logged-out']) rmSync(join(accounts.dir(a), f), { force: true });
+  await call('/api/accounts/check', { body: {} });
+  assert.equal(accounts.get('a1').login.state, 'ok');
+  assert.equal(host.running(), 0);
 });

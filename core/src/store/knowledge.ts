@@ -19,17 +19,17 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { lineIsNonDisplay, namesCrude } from '../guard/redact.js';
 import { NON_DISPLAY_IDS } from '../sites.js';
 
-export const KINDS = ['record', 'runbook', 'registry', 'doc'] as const;
+export const KINDS = ['record', 'runbook', 'registry', 'doc', 'reference'] as const;
 export type Kind = (typeof KINDS)[number];
 export function isKind(x: unknown): x is Kind {
   return typeof x === 'string' && (KINDS as readonly string[]).includes(x);
 }
 
-export const SOURCES = ['MarketMaking', 'MmAiControl'] as const;
+export const SOURCES = ['MarketMaking', 'MmAiControl', 'References'] as const;
 export type SourceName = (typeof SOURCES)[number];
 
 /** Change this when the cleaning rules change: the next build then writes every document again. */
-export const RULES_VERSION = 4;
+export const RULES_VERSION = 5;
 const MAX_FILE_BYTES = 1_500_000;
 const MAX_FILES = 3000;
 const MAX_DEPTH = 5;
@@ -57,6 +57,33 @@ const RULES: Readonly<Record<SourceName, readonly Rule[]>> = {
     { at: 'nexus/src/lib/coverReasonLabels.ts', kind: 'registry', ext: ['.ts'], deep: false, file: true },
     { at: 'nexus/src/lib/refReason.ts', kind: 'registry', ext: ['.ts'], deep: false, file: true },
     { at: 'nexus/src/lib/errorCatalog.json', kind: 'registry', ext: ['.json'], deep: false, file: true },
+    // What explains the trading itself (AI enhancement, 2026-12-16): each folder was read before it was listed.
+    { at: 'docs/hunter', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'docs/softop_integration', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'docs/oracle', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'docs/phases', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'docs/compliance', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'docs/simulation', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'nyse-oms/docs', kind: 'doc', ext: ['.md'], deep: false },
+    { at: 'docs/overview.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'docs/Calculation_Algorithms_and_Decision_Making_Executive_Overview.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'docs/weighted_method_implementation_report_2026-08-10.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'guardian/README.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'softop/rules/README.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'db/migrations/MIGRATIONS.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    // Plans are left out, but for these four, by name: they hold the only written definitions of the roll seat and of the P&L columns.
+    { at: 'docs/plans/roll_seat_native_definitions_2026-09-22.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'docs/plans/pnlapp_1214_feedback_analysis_2026-12-14.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'docs/plans/pnlapp_1214_revision3_2026-12-14.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    { at: 'docs/plans/pnlapp_1214_revision4_2026-12-14.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+    // More registries: the words the operators' screen has for an alert, a guard, an order state and a hold; the configuration schema; who is phoned.
+    { at: 'nexus/src/lib/alertLabels.ts', kind: 'registry', ext: ['.ts'], deep: false, file: true },
+    { at: 'nexus/src/lib/guardLabels.ts', kind: 'registry', ext: ['.ts'], deep: false, file: true },
+    { at: 'nexus/src/lib/orderStateLabels.ts', kind: 'registry', ext: ['.ts'], deep: false, file: true },
+    { at: 'nexus/src/lib/quoterHoldMessages.ts', kind: 'registry', ext: ['.ts'], deep: false, file: true },
+    { at: 'proto/quoter_config.proto', kind: 'registry', ext: ['.proto'], deep: false, file: true },
+    { at: 'notify/internal/rules/notify_rules.json', kind: 'registry', ext: ['.json'], deep: false, file: true },
+    { at: 'softop/params/params.json', kind: 'registry', ext: ['.json'], deep: false, file: true },
     { at: 'docs/architecture', kind: 'doc', ext: ['.md'], deep: true },
     { at: 'docs/specs', kind: 'doc', ext: ['.md'], deep: true },
     { at: 'CLAUDE.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
@@ -64,9 +91,15 @@ const RULES: Readonly<Record<SourceName, readonly Rule[]>> = {
     { at: 'ServerAgentGuide.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
   ],
   MmAiControl: [
+    // The written references: the glossary and the definitions nobody had written down. Drafts say so in their first lines.
+    { at: 'docs/knowledge', kind: 'reference', ext: ['.md'], deep: false },
     { at: 'docs', kind: 'doc', ext: ['.md'], deep: false },
     { at: 'CLAUDE.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
     { at: 'README.md', kind: 'doc', ext: ['.md'], deep: false, file: true },
+  ],
+  // The generated references (store/references.ts), in the application's own data folder.
+  References: [
+    { at: 'generated', kind: 'reference', ext: ['.md'], deep: false },
   ],
 };
 
@@ -337,7 +370,7 @@ export interface Hit {
 
 export interface KnowledgeStatus {
   readonly ready: boolean; readonly building: boolean; readonly builtAt: number | null; readonly docs: number; readonly passages: number;
-  readonly byKind: Readonly<Record<Kind, number>>; readonly withheldLines: number; readonly leftOut: number; readonly roots: readonly { name: SourceName; present: boolean }[];
+  readonly byKind: Readonly<Record<Kind, number>>; readonly bySource: readonly { source: SourceName; docs: number }[]; readonly withheldLines: number; readonly leftOut: number; readonly roots: readonly { name: SourceName; present: boolean }[];
   readonly error: string | null; readonly lastBuild: BuildResult | null;
 }
 
@@ -363,6 +396,24 @@ CREATE VIRTUAL TABLE IF NOT EXISTS passage USING fts5(
   title, heading, body, path, doc UNINDEXED, lf UNINDEXED, lt UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61'
 );
 `;
+
+/**
+ * Other names the desk and the records use for the same thing. One word for one word: a search for a word
+ * also finds the passages that hold one of its other names. Written by hand from the records' own usage;
+ * a pair is here only when both forms mean the same in this estate.
+ */
+const ALIAS_SETS: readonly (readonly string[])[] = [
+  ['pnl', 'profit'], ['realised', 'realized'], ['unrealised', 'unrealized'],
+  ['unhedged', 'naked'], ['hedge', 'cover'], ['deadman', 'guardian', 'watchdog'],
+  ['rollover', 'roll'], ['fut', 'future', 'futures'],
+  ['cfg', 'config', 'configuration'], ['params', 'parameters'], ['param', 'parameter'], ['gw', 'gateway'],
+  ['recon', 'reconciliation'], ['halt', 'halted'], ['revcon', 'reversal', 'conversion'],
+];
+const ALIASES: ReadonlyMap<string, readonly string[]> = (() => {
+  const m = new Map<string, string[]>();
+  for (const set of ALIAS_SETS) for (const w of set) m.set(w, [...(m.get(w) ?? []), ...set.filter((x) => x !== w)]);
+  return m;
+})();
 
 export class Knowledge {
   private db: DatabaseSync | null = null;
@@ -582,10 +633,10 @@ export class Knowledge {
   // ---------------------------------------------------------------- reading
 
   status(): KnowledgeStatus {
-    const byKind: Record<Kind, number> = { record: 0, runbook: 0, registry: 0, doc: 0 };
+    const byKind: Record<Kind, number> = { record: 0, runbook: 0, registry: 0, doc: 0, reference: 0 };
     const roots = SOURCES.map((name) => ({ name, present: Boolean(this.o.roots[name] && existsSync(this.o.roots[name])) }));
     const db = this.db;
-    if (!db) return { ready: false, building: false, builtAt: null, docs: 0, passages: 0, byKind, withheldLines: 0, leftOut: 0, roots, error: this.error ?? 'the index is closed', lastBuild: this.last };
+    if (!db) return { ready: false, building: false, builtAt: null, docs: 0, passages: 0, byKind, bySource: [], withheldLines: 0, leftOut: 0, roots, error: this.error ?? 'the index is closed', lastBuild: this.last };
     try {
       let docs = 0;
       let withheldLines = 0;
@@ -593,16 +644,17 @@ export class Knowledge {
         if (isKind(r.kind)) byKind[r.kind] = r.n;
         docs += r.n; withheldLines += r.w;
       }
+      const bySource = (db.prepare('SELECT source, COUNT(*) AS n FROM doc GROUP BY source ORDER BY n DESC').all() as { source: string; n: number }[]).flatMap((r) => ((SOURCES as readonly string[]).includes(r.source) ? [{ source: r.source as SourceName, docs: r.n }] : []));
       const n = (db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n;
       const meta = new Map((db.prepare('SELECT k, v FROM meta').all() as { k: string; v: string }[]).map((r) => [r.k, r.v]));
       const builtAt = meta.has('builtAt') ? Number(meta.get('builtAt')) : null;
-      return { ready: builtAt !== null, building: this.building !== null, builtAt, docs, passages: n, byKind, withheldLines, leftOut: Number(meta.get('leftOut') ?? 0), roots, error: this.error, lastBuild: this.last };
+      return { ready: builtAt !== null, building: this.building !== null, builtAt, docs, passages: n, byKind, bySource, withheldLines, leftOut: Number(meta.get('leftOut') ?? 0), roots, error: this.error, lastBuild: this.last };
     } catch (e) {
-      return { ready: false, building: false, builtAt: null, docs: 0, passages: 0, byKind, withheldLines: 0, leftOut: 0, roots, error: e instanceof Error ? noPaths(e.message) : 'the index could not be read', lastBuild: this.last };
+      return { ready: false, building: false, builtAt: null, docs: 0, passages: 0, byKind, bySource: [], withheldLines: 0, leftOut: 0, roots, error: e instanceof Error ? noPaths(e.message) : 'the index could not be read', lastBuild: this.last };
     }
   }
 
-  /** The best passages for a question. At most three from one document. */
+  /** The best passages for a question. At most three from one document. A word of the desk also finds its other names (`ALIASES`). */
   search(input: { q: string; kind?: Kind; limit?: number; half?: boolean }): { terms: string[]; mode: 'all' | 'any' | 'none'; hits: Hit[] } {
     const words = terms(input.q);
     const db = this.db;
@@ -610,7 +662,10 @@ export class Knowledge {
     const limit = Math.max(1, Math.min(50, Math.floor(input.limit ?? 20)));
     // With `half`, a passage found by some of the words only must hold at least half of them (four are always enough).
     const atLeast = input.half ? (words.length <= 1 ? 1 : Math.min(4, Math.max(2, Math.ceil(words.length * 0.5)))) : 0;
-    const stems = words.map((w) => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w));
+    const stem = (w: string): string => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w);
+    // Each word with its other names: a passage that holds any of them holds the word.
+    const groups = words.map((w) => [w, ...(ALIASES.get(w) ?? [])]);
+    const stems = groups.map((g) => g.map(stem));
     const ask = (expr: string, ranked: boolean): Hit[] => {
       const rows = (input.kind
         ? db.prepare("SELECT doc, lf, lt, kind, title, heading, path, body, snippet(passage, 2, char(2), char(3), ' … ', 28) AS snip FROM passage WHERE passage MATCH ? AND kind = ? ORDER BY bm25(passage, 6.0, 3.0, 1.0, 4.0) LIMIT 200").all(expr, input.kind)
@@ -627,7 +682,7 @@ export class Knowledge {
       // When no passage holds every word, the ones that hold more of them go first.
       const count = (r: { title: string; heading: string; body: string }): number => {
         const have = new Set(`${r.title} ${r.heading} ${r.body}`.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-        return stems.filter((st) => have.has(st) || [...have].some((w) => w.startsWith(st))).length;
+        return stems.filter((g) => g.some((st) => have.has(st) || [...have].some((w) => w.startsWith(st)))).length;
       };
       // The index found every word in a passage of the first search, whatever form the word has there.
       const ordered = [...inBody, ...byTitle.filter((r) => { if (seenTitle.has(r.doc)) return false; seenTitle.add(r.doc); return true; })].map((r) => ({ ...r, matched: ranked ? count(r) : words.length }));
@@ -643,7 +698,7 @@ export class Knowledge {
       }
       return hits;
     };
-    const quoted = words.map((w) => `"${w}"`);
+    const quoted = groups.map((g) => (g.length === 1 ? `"${g[0] as string}"` : `(${g.map((w) => `"${w}"`).join(' OR ')})`));
     try {
       const all = ask(quoted.join(' AND '), false);
       if (all.length > 0 || words.length === 1) return { terms: words, mode: 'all', hits: all };

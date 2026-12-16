@@ -55,7 +55,7 @@ test('HTTP leaves the application only through the Guard transport', () => {
   // The chat host names the word once, as the kind of the estate tools it tells Claude Code about: the Core's own loopback address, by its port.
   const chatHost = all.find((f) => f.rel === 'local/chat.ts')?.text ?? '';
   assert.equal(chatHost.match(/['"](node:)?http['"]/g)?.length, 1);
-  assert.ok(chatHost.includes("{ mcpServers: { estate: { type: 'http', url: `http://127.0.0.1:${this.o.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }"), 'the estate tools of a chat are no longer the Core\'s own loopback address');
+  assert.ok(chatHost.includes("{ mcpServers: { estate: { type: 'http', url: `http://127.0.0.1:${this.o.port}/mcp`, headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } } }"), 'the estate tools of a chat are no longer the Core\'s own loopback address');
   assert.equal(chatHost.match(/https?:\/\//g)?.length, 1, 'the chat host names another address');
   // node:net is the port check of the links, and since iteration 4 the database client: one socket, to
   // 127.0.0.1, on a database lane, and nothing else in the file dials.
@@ -111,7 +111,7 @@ test('the collectors and the database have no way out of their own', () => {
   assert.ok(inner.length >= 4, 'collect/ and store/ are missing');
   for (const f of inner) {
     // Node modules: files and paths for collect/, files and SQLite for the store. Nothing that talks.
-    const allowed = f.rel === 'store/db.ts' ? ['node:fs', 'node:sqlite'] : f.rel === 'store/knowledge.ts' ? ['node:fs', 'node:path', 'node:sqlite'] : f.rel === 'collect/live.ts' ? ['node:fs', 'node:path'] : [];
+    const allowed = f.rel === 'store/db.ts' ? ['node:fs', 'node:sqlite'] : f.rel === 'store/knowledge.ts' ? ['node:fs', 'node:path', 'node:sqlite'] : f.rel === 'store/references.ts' ? ['node:fs', 'node:path'] : f.rel === 'collect/live.ts' ? ['node:fs', 'node:path'] : [];
     for (const m of f.text.matchAll(/from\s+['"]([^.'"][^'"]*)['"]/g)) assert.ok(allowed.includes(m[1] as string), `${f.rel} imports ${m[1]}`);
     assert.ok(!/\brequire\s*\(|process\.binding|globalThis\s*\[/.test(f.text), `${f.rel} loads something at run time`);
   }
@@ -240,7 +240,8 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
   }
   // The engine sees the live estate as a type, and calls only its views.
   assert.ok(/import type \{ LiveEstate \} from '\.\.\/collect\/live\.js';/.test(engine.text), 'the engine imports more than the type of the live estate');
-  const VIEWS = ['overview', 'siteDetail', 'seats', 'positions', 'pnl', 'fills', 'access', 'settings', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'logins', 'incidents'];
+  // Since the AI enhancement: a view of a past moment (replay, made from the history only), the desk's own activity on one instrument (ribbon), one incident, the builds, and the lookup of a symbol.
+  const VIEWS = ['overview', 'siteDetail', 'seats', 'positions', 'pnl', 'fills', 'access', 'settings', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'logins', 'incidents', 'replay', 'ribbon', 'incident', 'builds', 'instrumentOf'];
   const calls = [...engine.text.matchAll(/\blive\.(\w+)\s*\(/g)].map((m) => m[1] as string);
   assert.ok(calls.length >= 8);
   for (const c of calls) assert.ok(VIEWS.includes(c), `the engine calls live.${c}()`);
@@ -255,8 +256,9 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
     if (/^ (?:model|estate|from the boxes|readings|reading|card|cards)\b/.test(after)) continue; // prose in a comment or a message
     assert.ok(/^(?:\.\w+|: LiveEstate|, knowledge\b)/.test(after), `the engine handles the live estate in a way this test does not know: live${after}`);
   }
-  assert.equal(engine.text.match(/\bgather\(/g)?.length, 3, 'the readings are made in another place');
-  assert.equal(engine.text.match(/\bgather\(req: Request, live: LiveEstate, knowledge: Knowledge\)|\bgather\(req, this\.o\.live, this\.o\.knowledge\)|\bgather\(req, live, knowledge\)/g)?.length, 3, 'the readings are made somewhere this test does not know');
+  // Its definition, the one-shot answer, a chat's reading, and the reading of changes, which gathers the same readings at two moments.
+  assert.equal(engine.text.match(/\bgather\(/g)?.length, 4, 'the readings are made in another place');
+  assert.equal(engine.text.match(/\bgather\(req: Request, live: LiveEstate, knowledge: Knowledge, more: More = \{\}\)|\bgather\(req, this\.o\.live, this\.o\.knowledge\)|\bgather\(req, live, knowledge, more\)|\bgather\(\{ tool, [^\n]*\}, live, knowledge\)/g)?.length, 4, 'the readings are made somewhere this test does not know');
   for (const f of [engine, index]) {
     assert.ok(!/\b(Guard|BoxReader|Transport|LinkManager|SessionHost|spawn|execFile|execSync|setPaused|setRates)\b\s*[(<.]/.test(f.text), `${f.rel} names a way to act`);
     assert.ok(!/\brequire\s*\(|process\.(env|binding|kill)|globalThis\s*\[|\beval\s*\(|new\s+Function\b|\bReflect\.|\.call\(|\.apply\(|\.bind\(/.test(f.text), `${f.rel} loads or runs something at run time, or calls a function by another route`);
@@ -302,7 +304,12 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
   // The headless run: fixed arguments, no tools, nothing that widens what Claude Code may do, the empty folder and the short environment.
   const run = /\n {4}const args = \['-p', ASK_PROMPT, '--system-prompt-file', job\.promptFile, '--tools', '', '--output-format', 'json', '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--safe-mode', '--model', job\.model, '--settings', this\.o\.denySettings\];\n {4}const pty = this\.o\.spawn\(this\.o\.claude, args, \{ cwd: this\.o\.accounts\.askDir\(\), env: this\.env\(account\), cols: 200, rows: 50 \}\);\n/;
   assert.ok(run.test(host.text), 'the arguments, the folder or the environment of a headless run changed: check them against the rules for Ask before changing these two lines');
-  assert.equal(host.text.match(/askDir\(\)/g)?.length, 1, 'the Ask folder is used for something else');
+  // The empty folder has two uses: the headless answer above, and the check of an account, which is two fixed commands of Claude Code and no more.
+  assert.equal(host.text.match(/askDir\(\)/g)?.length, 2, 'the Ask folder is used for something else');
+  assert.ok(host.text.includes("const auth = await this.probe(account, ['auth', 'status', '--json'], CHECK_MS);"), 'the login status of an account is asked in another way');
+  assert.ok(host.text.includes("await this.probe(account, ['-p', '/usage', '--tools', '', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--safe-mode', '--settings', this.o.denySettings], CHECK_MS)"), 'the usage report of an account is asked with other arguments: it must stay a run with no tool, no MCP server, no history and the seat\'s rules');
+  assert.equal(host.text.match(/this\.probe\(/g)?.length, 2, 'a third short run of Claude Code exists');
+  assert.ok(host.text.includes("try { pty = this.o.spawn(this.o.claude, [...args], { cwd: this.o.accounts.askDir(), env: this.env(account), cols: 200, rows: 50 }); }"), 'a short run starts something else than Claude Code, elsewhere, or with another environment');
   for (const f of all) {
     // What widens a session is named in one file, the chat host, on the one line the next test pins.
     assert.ok(!/--dangerously|--add-dir|bypassPermissions|dontAsk|--plugin|--agents?\b|--system-prompt\b/.test(f.text.replace(/--system-prompt-file/g, '')), `${f.rel} names an option that takes a session out of its rules`);
@@ -310,7 +317,9 @@ test('Ask and Knowledge read what the Core already holds, and can start or chang
     assert.ok(!/\.\.\.\s*process\.env|env:\s*process\.env|Object\.assign\([^)]*process\.env/.test(f.text), `${f.rel} hands the Core's whole environment to something`);
   }
   assert.equal(all.filter((f) => /['"]--tools['"]/.test(f.text)).map((f) => f.rel).join(), 'local/sessions.ts');
-  assert.equal(host.text.match(/['"]--tools['"]/g)?.length, 1, 'the tools of a run are set in a second place');
+  // Twice, and both times to none: the headless answer and the usage report of an account.
+  assert.equal(host.text.match(/['"]--tools['"]/g)?.length, 2, 'the tools of a run are set in a third place');
+  assert.equal(host.text.match(/'--tools', ''/g)?.length, 2, 'a run is given a tool');
   // The interface: one call is answered before the login is checked on each side, and no more.
   const server = all.find((x) => x.rel === 'local/server.ts');
   assert.ok(server, 'local/server.ts is missing');
@@ -345,9 +354,12 @@ test('a chat is Claude Code with fixed arguments; the estate tools are the fixed
   assert.ok(host && tools && server && serve);
   const imports = (text: string): string[] => [...text.matchAll(/^[ \t]*import\b[^'"]*?['"]([^'"]+)['"]/gm)].map((m) => m[1] as string).sort();
   // The chat host knows nothing of the estate: no view, no index, no engine. What it shows is cleaned by a function it is handed.
-  assert.deepEqual(imports(host.text), ['./accounts.js', './sessions.js', 'node:crypto', 'node:fs', 'node:path']);
+  assert.deepEqual(imports(host.text), ['./accounts.js', './brief.js', './sessions.js', 'node:crypto', 'node:fs', 'node:path']);
+  // What a chat is told before its first message is fixed text of one file that imports nothing.
+  const brief = all.find((x) => x.rel === 'local/brief.ts');
+  assert.ok(brief && !/^\s*import\b/m.test(brief.text) && !/process\.|readFile|\$\{(?!RULES_TRADING|PRIMER|ANSWER_FORM)/.test(brief.text), 'the briefing of a chat is no longer fixed text');
   // One program, in one place, with these arguments and this environment. A change here is a change of what a chat may do.
-  const launch = /\n {4}const args = \['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', r\.permission, '--model', r\.model, '--settings', this\.o\.denySettings, '--mcp-config', mcpFile, '--allowedTools', 'mcp__estate', '--append-system-prompt', BRIEF\[r\.mode\], \.\.\.\(r\.mode === 'trading' \? \['--strict-mcp-config'\] : \[\]\), \.\.\.\(r\.started \? \['--resume', r\.id\] : \['--session-id', r\.id\]\), \.\.\.\(c\.switched \? \['--allow-account-switch'\] : \[\]\)\];\n {4}const proc = this\.o\.spawn\(this\.o\.claude, args, \{ cwd, env: sessionEnv\(this\.o\.accounts, r\.account\) \}\);\n/;
+  const launch = /\n {4}const args = \['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', r\.permission, '--model', r\.model, '--settings', this\.o\.denySettings, '--mcp-config', mcpFile, '--allowedTools', 'mcp__estate', '--append-system-prompt', BRIEF\[r\.mode\], '--effort', r\.effort, '--forward-subagent-text', \.\.\.\(r\.mode === 'trading' \? \['--strict-mcp-config'\] : \[\]\), \.\.\.\(r\.started \? \['--resume', r\.id\] : \['--session-id', r\.id\]\), \.\.\.\(c\.switched \? \['--allow-account-switch'\] : \[\]\)\];\n {4}const proc = this\.o\.spawn\(this\.o\.claude, args, \{ cwd, env: sessionEnv\(this\.o\.accounts, r\.account\) \}\);\n/;
   assert.ok(launch.test(host.text), 'the arguments, the folder or the environment of a chat changed: check them against the rules for chats before changing these two lines');
   assert.equal(host.text.match(/this\.o\.spawn\(/g)?.length, 1, 'the chat host starts a process in a second place');
   assert.ok(/const cwd = r\.mode === 'dev' \? this\.o\.repos\[r\.repo as Repo\] : this\.o\.accounts\.deskDir\(\);/.test(host.text), 'a chat stands somewhere else');
@@ -370,7 +382,7 @@ test('a chat is Claude Code with fixed arguments; the estate tools are the fixed
   // An account changes in three places: before a turn and after a refused one (both only when the chat is set to
   // automatic), and when a person chooses. Each change writes a note into the chat.
   assert.equal(host.text.match(/this\.move\(/g)?.length, 3);
-  assert.ok(/if \(c\.rec\.auto && c\.state !== 'working' && !this\.o\.accounts\.fit\(c\.rec\.account\)\) \{/.test(host.text));
+  assert.ok(/if \(c\.rec\.auto && c\.state !== 'working' && !this\.o\.accounts\.fit\(c\.rec\.account, c\.rec\.model\)\) \{/.test(host.text));
   assert.ok(/private async rollOver\(c: Live\): Promise<void> \{\n {4}if \(!c\.rec\.auto\) \{/.test(host.text), 'a chat whose account a person chose is moved by the application');
   assert.ok(/private move\([^\n]*\n(?:[^\n]*\n){1,7}? {4}this\.note\(c, /.test(host.text), 'an account change is not written into the chat');
   // The terminal sessions are still moved by a person's click only.
@@ -380,7 +392,7 @@ test('a chat is Claude Code with fixed arguments; the estate tools are the fixed
   assert.deepEqual(imports(tools.text), ['../ask/engine.js', '../collect/live.js', '../sites.js', '../store/knowledge.js', 'node:fs']);
   assert.ok(/^import \{ appendFileSync, renameSync, statSync \} from 'node:fs';$/m.test(tools.text) && /^import type \{ LiveEstate \} from/m.test(tools.text) && /^import type \{ Knowledge \} from/m.test(tools.text));
   assert.equal(tools.text.match(/\breading\(/g)?.length, 1);
-  assert.ok(tools.text.includes("const got = reading({ tool: name, site: args['site'], query: args['query'], kind: args['kind'] }, d.live, d.knowledge);"));
+  assert.ok(tools.text.includes('const got = reading({ ...args, tool: name }, d.live, d.knowledge, d.more);'));
   assert.ok(!/d\.live\.\w|d\.knowledge\.\w|\blive\.\w+\(|\bknowledge\.\w+\(/.test(tools.text), 'the estate tools call a view themselves');
   assert.equal(tools.text.match(/appendFileSync\(/g)?.length, 1);
   // The server answers the tools only to the token of a running chat, never to a page, and checks that before it reads the request.

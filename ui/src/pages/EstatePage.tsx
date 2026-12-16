@@ -37,10 +37,10 @@ function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string
 }
 
 /** "Ask about this": the object goes to the desk chat as a question a person can change before sending. Nothing is sent by itself. */
-function AskAbout({ what }: { what: string }): JSX.Element | null {
+function AskAbout({ what, read }: { what: string; read: string }): JSX.Element | null {
   // A chat reads the estate as it is now: a question about a moment shown again would be answered about another time.
   if (useReplay() !== null) return null;
-  return <button className="tbtn" onClick={() => { sessionStorage.setItem('mmctl.askDraft', `What is the state of ${what} right now, and is anything about it unusual?`); location.hash = '#/ask'; }}>Ask about this</button>;
+  return <button className="tbtn" onClick={() => { sessionStorage.setItem('mmctl.askDraft', `What is the state of ${what} right now, and is anything about it unusual? Read ${read}, and say for each figure when it was read.`); location.hash = '#/ask'; }}>Ask about this</button>;
 }
 
 function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: number }): JSX.Element {
@@ -56,7 +56,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
           <dt>On the wire</dt><dd>{aur?.relay?.transportP99Ms === null || !aur?.relay ? '—' : `${aur.relay.transportP99Ms} ms (p99)`}</dd>
           <dt>Books</dt><dd>{aur?.relay ? `${aur.relay.fed} relay-fed` : '—'}</dd>
           <dt>Clock at AUR</dt><dd><OnOff on={aur?.relay?.clockLocked} yes="locked" no="not locked" /></dd>
-        </dl><p className="note">Read with the metrics of the engine at AUR. Lag is a time, in milliseconds; no price is read. <a href="#/sites/aur">Open AUR</a></p><AskAbout what="the relay of New York books to Chicago" /></div>
+        </dl><p className="note">Read with the metrics of the engine at AUR. Lag is a time, in milliseconds; no price is read. <a href="#/sites/aur">Open AUR</a></p><AskAbout what="the relay of New York books to Chicago" read="the site reading of aur (its engine and relay lines) and the open incidents" /></div>
       </>
     );
   }
@@ -72,7 +72,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
           <dt>Feeds</dt><dd>{s.staleFeeds === null ? <span className="pill off">not read</span> : s.staleFeeds > 0 ? <span className="pill warn">▲ {s.staleFeeds} quoted with a stale feed</span> : <span className="pill ok">● every quoted instrument ticks</span>}{s.quietFeeds ? <span className="note"> · {s.quietFeeds} instruments quiet for a minute (closed or illiquid lines included)</span> : null}</dd>
           <dt>Last minute</dt><dd>{f.buys} buys · {f.sells} sells</dd>
           <dt>Order sessions</dt><dd className="note">not read by this application</dd>
-        </dl><p className="note"><a href="#/trading/fills">Open the fills</a></p><AskAbout what={`the venues and market-data feeds at ${s.site.toUpperCase()}`} /></div>
+        </dl><p className="note"><a href="#/trading/fills">Open the fills</a></p><AskAbout what={`the venues and market-data feeds at ${s.site.toUpperCase()}`} read={`the site reading of ${s.site} and the fills at ${s.site}`} /></div>
       </>
     );
   }
@@ -104,7 +104,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
           <dt>Quoting</dt><dd>{seat.quoting.both} both sides · {seat.quoting.one} one side</dd>
           <dt>Fills</dt><dd>{seat.fills} in the last day{seat.lastFillAt ? ` · last ${age(seat.lastFillAt, now)}` : ''}</dd>
           <dt>Cards</dt><dd>{seat.cards === null ? <span className="pill off">not read</span> : `${seat.cards.filter((c) => c.state === 'both').length} both sides · ${seat.cards.filter((c) => c.state === 'one').length} one side${seat.cardsRead ? ` · ${seat.cards.filter((c) => c.state === 'held').length} held · ${seat.cards.filter((c) => c.state === 'off').length} off` : ''}`}</dd>
-        </dl><p className="note"><a href="#/seats">Open the seats page</a></p><AskAbout what={`the ${seat.label} seat at ${site.site.toUpperCase()}`} /></div>
+        </dl><p className="note"><a href="#/seats">Open the seats page</a></p><AskAbout what={`the ${seat.label} seat at ${site.site.toUpperCase()}`} read={`the seats reading, the books at ${site.site} and the open incidents`} /></div>
       </>
     );
   }
@@ -114,7 +114,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
       <div className="bd"><dl className="kv">
         <dt>Engine</dt><dd>{site.engine}</dd><dt>Gateway</dt><dd>{site.gateway ?? '—'}</dd><dt>Build</dt><dd>{site.build ?? '—'}</dd><dt>Clock</dt><dd>{site.clock ?? '—'}</dd>
         <dt>Session</dt><dd>{site.session ?? '—'}</dd><dt>Uptime</dt><dd>{site.uptime ?? '—'}</dd>
-      </dl><p className="note"><a href={`#/sites/${site.site}`}>Open this site's page</a></p><AskAbout what={`the box at ${site.site.toUpperCase()}`} /></div>
+      </dl><p className="note"><a href={`#/sites/${site.site}`}>Open this site's page</a></p><AskAbout what={`the box at ${site.site.toUpperCase()}`} read={`the site reading of ${site.site}, the builds and the problems of this PC's reads`} /></div>
     </>
   );
 }

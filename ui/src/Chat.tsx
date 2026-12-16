@@ -1,7 +1,72 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, effective, type Accounts, type ChatItem, type ChatSummary, type ChatTool } from './api';
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, api, effective, type Accounts, type ChatItem, type ChatSource, type ChatSummary, type ChatTool } from './api';
 import { useChat } from './hooks';
-import { Markdown } from './Markdown';
+import { DeskLine, Markdown } from './Markdown';
+
+/** True in a trading chat: the desk's words (a site, a seat, OLD, HALTED) are marked in what is shown. */
+const Desk = createContext(false);
+
+/** The page of this application that shows what a reading shows. */
+const READING_PAGE: Readonly<Record<string, (site: string | null) => string>> = {
+  estate: () => '#/estate', site: (s) => `#/sites${s ? `/${s}` : ''}`, seats: () => '#/seats', positions: () => '#/trading', pnl: () => '#/trading', fills: () => '#/trading', books: () => '#/trading',
+  hunters: () => '#/trading', rolls: () => '#/trading', volbot: () => '#/trading', reference: () => '#/reference', timeline: () => '#/timeline', login: () => '#/settings', problems: () => '#/access',
+  incidents: () => '#/incidents', incident: () => '#/incidents', collection: () => '#/settings', knowledge: () => '#/knowledge', document: () => '#/knowledge', glossary: () => '#/knowledge',
+  builds: () => '#/development', accounts: () => '#/accounts', pnl_history: () => '#/trading', activity: () => '#/trading', changes: () => '#/estate',
+};
+const pageOf = (tool: string, site: string | null): string | null => READING_PAGE[tool]?.(site) ?? null;
+const HEAD = /^== (.{1,200}?) == (?:read ([^;]{1,40}); (fresh|OLD READING|PAST MOMENT)|from a file on this PC(?:; document (\d{1,9}) line (\d{1,7}))?)$/;
+
+/**
+ * A reading of the estate, as cards: one per part, with its time and whether it is fresh. The words are the
+ * Core's own, as Claude Code was given them; a text that is not in the form of a reading is shown as it is.
+ */
+function Reading({ tool, site, text, cut }: { tool: string; site: string | null; text: string; cut: boolean }): JSX.Element {
+  const parts: { title: string; read: string | null; state: 'fresh' | 'old' | 'past' | 'file'; doc: number | null; from: number | null; lines: string[] }[] = [];
+  const before: string[] = [];
+  for (const l of text.split('\n')) {
+    const h = HEAD.exec(l);
+    if (h) parts.push({ title: h[1] as string, read: h[2] ?? null, state: h[3] === undefined ? 'file' : h[3] === 'fresh' ? 'fresh' : h[3] === 'PAST MOMENT' ? 'past' : 'old', doc: h[4] ? Number(h[4]) : null, from: h[5] ? Number(h[5]) : null, lines: [] });
+    else if (parts.length) (parts[parts.length - 1] as { lines: string[] }).lines.push(l);
+    else if (l.trim()) before.push(l);
+  }
+  if (parts.length === 0) return <pre className="io out">{text}{cut ? '\n… (cut: the rest is not shown)' : ''}</pre>;
+  const page = pageOf(tool, site);
+  return (
+    <div className="readings">
+      {before.length > 0 && <div className="note rnote">{before.map((l, k) => <div key={k}><DeskLine text={l} /></div>)}</div>}
+      {parts.map((p, k) => (
+        <section key={k} className={`rcard ${p.state}`}>
+          <header>
+            <strong>{p.title}</strong>
+            <span className={`pill ${p.state === 'fresh' ? 'ok' : p.state === 'old' ? 'warn' : p.state === 'past' ? 'acc' : ''}`}>{p.state === 'fresh' ? 'fresh' : p.state === 'old' ? 'old reading' : p.state === 'past' ? 'a past moment' : 'from the records'}</span>
+            {p.read && <span className="note">{p.state === 'past' ? 'as it was at' : 'read'} {p.read}</span>}
+            <span className="sp" />
+            {p.doc !== null ? <a className="rlink" href={`#/knowledge/doc/${p.doc}/${p.from ?? 1}`}>Open the document</a> : page ? <a className="rlink" href={page}>Open the page</a> : null}
+          </header>
+          <div className="rlines">{p.lines.filter((l, j, all) => l.trim() || (j > 0 && j < all.length - 1)).map((l, j) => <div key={j} className={/^\s{2,}/.test(l) ? 'in' : undefined}><DeskLine text={l} /></div>)}</div>
+        </section>
+      ))}
+      {cut && <div className="note">… cut: the rest is not shown.</div>}
+    </div>
+  );
+}
+
+/** What the answer above rests on: every reading and every passage the turn was given, as the Core noted them. */
+function Sources({ list }: { list: ChatSource[] }): JSX.Element | null {
+  if (list.length === 0) return null;
+  const old = list.filter((x) => x.state === 'old').length;
+  return (
+    <div className="sources" role="group" aria-label="What this answer rests on">
+      <span className="stitle">Rests on</span>
+      {list.map((x, k) => {
+        const href = x.doc !== null ? `#/knowledge/doc/${x.doc}/${x.from ?? 1}` : pageOf(x.tool, x.site);
+        const body = <><b className={x.state} aria-hidden="true" /><span className="sname">{x.title}</span><span className="swhen">{x.state === 'file' ? (x.path ?? 'records') : `${x.read ? (x.state === 'past' ? x.read : x.read.replace(/^\d{4}-\d{2}-\d{2} /, '')) : 'not read'}${x.state === 'old' ? ' · old' : x.state === 'past' ? ' · past' : ''}`}</span></>;
+        return href ? <a key={k} className={`src ${x.state}`} href={href} title={x.state === 'file' ? 'A passage of the records on this PC' : x.state === 'past' ? 'The estate as it was written down at that moment, not now' : x.state === 'old' ? 'This reading was old when the answer was written' : 'A fresh reading'}>{body}</a> : <span key={k} className={`src ${x.state}`}>{body}</span>;
+      })}
+      {old > 0 && <span className="note swarn">{old} of these {old === 1 ? 'was an old reading' : 'were old readings'}.</span>}
+    </div>
+  );
+}
 
 // One chat with Claude Code, shown as its own window shows it: the text as it is written, the
 // thinking, every tool step with what went in and what came out, agents with their own steps under
@@ -133,6 +198,8 @@ const Step = memo(function Step({ chat, item, inside }: { chat: string; item: Ch
   const h = headline(t);
   const busy = t.state === 'running' || t.state === 'writing';
   const isAgent = t.name === 'Agent' || t.name === 'Task';
+  const desk = useContext(Desk);
+  const estate = /^mcp__estate__(\w+)$/.exec(t.name);
   const startOpen = t.state === 'asking' || t.state === 'error' || t.state === 'refused' || t.name === 'TodoWrite' || t.name === 'ExitPlanMode' || t.name === 'AskUserQuestion';
   const [open, setOpen] = useState<boolean | null>(null);
   const shown = open ?? (startOpen || (isAgent && busy));
@@ -151,7 +218,7 @@ const Step = memo(function Step({ chat, item, inside }: { chat: string; item: Ch
         <div className="stepbody">
           <Input t={t} />
           {inside.length > 0 && <div className="inside">{inside.map((c) => <Part key={c.id} chat={chat} item={c} inside={[]} />)}</div>}
-          {t.result !== null && t.name !== 'TodoWrite' && (isAgent ? <div className="agentout"><Markdown text={t.result} /></div> : <pre className={`io out${t.state === 'error' || t.state === 'refused' ? ' bad' : ''}`}>{t.result}{t.cut ? '\n… (cut: the rest is not shown)' : ''}</pre>)}
+          {t.result !== null && t.name !== 'TodoWrite' && (isAgent ? <div className="agentout"><Markdown text={t.result} desk={desk} /></div> : estate && t.state === 'done' ? <Reading tool={estate[1] as string} site={typeof rec(t.input)['site'] === 'string' ? (rec(t.input)['site'] as string) : null} text={t.result} cut={t.cut} /> : <pre className={`io out${t.state === 'error' || t.state === 'refused' ? ' bad' : ''}`}>{t.result}{t.cut ? '\n… (cut: the rest is not shown)' : ''}</pre>)}
         </div>
       )}
       <Approval chat={chat} t={t} />
@@ -160,13 +227,14 @@ const Step = memo(function Step({ chat, item, inside }: { chat: string; item: Ch
 }, (a, b) => a.item === b.item && a.inside.length === b.inside.length && a.inside.every((x, i) => x === b.inside[i]));
 
 function Part({ chat, item, inside }: { chat: string; item: ChatItem; inside: ChatItem[] }): JSX.Element | null {
+  const desk = useContext(Desk);
   switch (item.kind) {
     case 'user': return <div className="msg user"><div className="who">{item.by ?? 'you'}</div><div className="bubble">{item.text}</div></div>;
-    case 'text': return item.text || !item.done ? <div className="msg ai"><Markdown text={item.text} live={!item.done} /></div> : null;
+    case 'text': return item.text || !item.done ? <div className="msg ai"><Markdown text={item.text} live={!item.done} desk={desk} /></div> : null;
     case 'thinking': return (
       <details className="think" open={!item.done}>
-        <summary>{item.done ? 'Thought' : 'Thinking…'}</summary>
-        {item.text ? <div className="thinktext">{item.text}</div> : <div className="note">Claude Code did not share the words of this thought.</div>}
+        <summary>{item.done ? `Thought${item.text ? ` · ${item.text.trim().split(/\s+/).length} words` : ''}` : 'Thinking…'}</summary>
+        {item.text ? <div className="thinktext"><Markdown text={item.text} live={!item.done} /></div> : <div className="note">Claude Code did not share the words of this thought.</div>}
       </details>
     );
     case 'tool': return <Step chat={chat} item={item} inside={inside} />;
@@ -176,13 +244,14 @@ function Part({ chat, item, inside }: { chat: string; item: ChatItem; inside: Ch
       if (!r) return null;
       const bits = [`${(r.ms / 1000).toFixed(1)} s`, r.turns !== null ? `${r.turns} step${r.turns === 1 ? '' : 's'}` : '', r.inTokens !== null ? `${kilo(r.inTokens)} in / ${kilo(r.outTokens ?? 0)} out` : ''].filter(Boolean).join(' · ');
       if (!r.ok && /^aborted/.test(r.reason ?? '')) return <div className="turnend" title="The turn was stopped by a person">stopped{bits ? ` · ${bits}` : ''}</div>;
-      return r.ok ? <div className="turnend" title="The end of a turn">{bits}</div> : <div className="turnend bad" role="alert">{item.text || 'The turn did not finish.'}{bits ? <span className="note"> · {bits}</span> : null}</div>;
+      return r.ok ? <><Sources list={r.sources ?? []} /><div className="turnend" title="The end of a turn">{bits}</div></> : <div className="turnend bad" role="alert">{item.text || 'The turn did not finish.'}{bits ? <span className="note"> · {bits}</span> : null}</div>;
     }
     default: return null;
   }
 }
 
 function Composer({ chat, disabled, onError }: { chat: ChatSummary; disabled: string | null; onError: (m: string | null) => void }): JSX.Element {
+  const desk = chat.mode === 'trading' ? DESK_ACTIONS.filter((a) => chat.info.commands === undefined || chat.info.commands.includes(a.cmd)) : [];
   // A question prepared on another page ("Ask about this") waits here for a person to read, change and send. It is taken once.
   const [text, setText] = useState(() => { const k = chat.mode === 'trading' ? 'mmctl.askDraft' : 'mmctl.devDraft'; const d = sessionStorage.getItem(k) ?? ''; sessionStorage.removeItem(k); return d.slice(0, 2000); });
   const [busy, setBusy] = useState(false);
@@ -204,6 +273,7 @@ function Composer({ chat, disabled, onError }: { chat: ChatSummary; disabled: st
   return (
     <div className="composer">
       {commands.length > 0 && <div className="cmds" role="listbox" aria-label="Commands">{commands.map((c) => <button key={c} role="option" aria-selected="false" onClick={() => { setText(`/${c} `); box.current?.focus(); }}>/{c}</button>)}</div>}
+      {desk.length > 0 && !working && <div className="deskrow" role="group" aria-label="Desk commands">{desk.map((a) => <button key={a.cmd} type="button" className="tbtn" title={`${a.about}${a.needs ? `. Then type ${a.needs}` : ''}`} disabled={disabled !== null} onClick={() => { setText(`/${a.cmd} `); box.current?.focus(); }}>{a.label}</button>)}</div>}
       <div className="row">
         <textarea ref={box} aria-label="Message" rows={1} maxLength={30000} placeholder={disabled ?? (chat.state === 'asking' ? 'Answer the request above first…' : chat.mode === 'trading' ? 'Ask about the desk, the estate, a record…  (Enter to send, Shift+Enter for a new line, / for commands)' : 'Ask Claude Code to do something…  (Enter to send, Shift+Enter for a new line, / for commands)')}
           value={text} disabled={disabled !== null} onChange={(e) => { setText(e.target.value); }}
@@ -213,6 +283,34 @@ function Composer({ chat, disabled, onError }: { chat: ChatSummary; disabled: st
       </div>
     </div>
   );
+}
+
+/** The desk's own commands (skills written by this application), as buttons. One that needs a word waits in the box for it. */
+const DESK_ACTIONS: readonly { cmd: string; label: string; needs: string | null; about: string }[] = [
+  { cmd: 'brief', label: 'Desk brief', needs: null, about: 'The state of the desk now, in one screen' },
+  { cmd: 'handover', label: 'Handover', needs: null, about: 'What happened in the last eight hours, for the next shift. Add a time to change the start' },
+  { cmd: 'eod', label: 'End of day', needs: null, about: 'Books, positions left open, the day, checks and incidents' },
+  { cmd: 'seat', label: 'A seat…', needs: 'the seat, like SP_SECTORS', about: 'One seat in depth' },
+  { cmd: 'incident', label: 'An incident…', needs: 'its number, or nothing for the most severe open one', about: 'Review an incident with the records and steps for a person' },
+  { cmd: 'explain', label: 'Explain…', needs: 'a term, an alert or a parameter', about: 'What something means, from the glossary and the catalogues' },
+];
+
+/** The chat as a text file a person can keep: what was asked, what was answered, and what each answer rested on. Built in the page; nothing leaves this PC. */
+function exportChat(chat: ChatSummary, items: ChatItem[]): void {
+  const out: string[] = [`# ${chat.title}`, '', `${chat.mode === 'trading' ? 'Desk chat' : `Development chat in ${chat.repo ?? ''}`} · ${chat.model} · started ${chat.createdAt.slice(0, 16).replace('T', ' ')} UTC`, ''];
+  for (const i of items) {
+    if (i.parent) continue;
+    if (i.kind === 'user') out.push(`## ${i.by ?? 'Operator'} · ${new Date(i.at).toISOString().slice(0, 16).replace('T', ' ')} UTC`, '', i.text, '');
+    else if (i.kind === 'text' && i.text) out.push(i.text, '');
+    else if (i.kind === 'note') out.push(`> ${i.text}`, '');
+    else if (i.kind === 'tool' && i.tool) { const e = /^mcp__estate__(\w+)$/.exec(i.tool.name); out.push(`- step: ${e ? `estate reading ${e[1] as string}` : i.tool.name} (${i.tool.state})`); }
+    else if (i.kind === 'result' && i.result?.sources?.length) out.push('', 'Rests on:', ...i.result.sources.map((x) => `- ${x.title} · ${x.state === 'file' ? (x.path ?? 'records') : `read ${x.read ?? '—'}${x.state === 'old' ? ' (old reading)' : x.state === 'past' ? ' (past moment)' : ''}`}`), '');
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([out.join('\n')], { type: 'text/markdown' }));
+  a.download = `${chat.title.replace(/[^\w -]/g, '').trim().replace(/\s+/g, '_') || 'chat'}_${chat.createdAt.slice(0, 10)}.md`;
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); }, 5000);
 }
 
 const STARTERS: Record<string, string[]> = {
@@ -258,28 +356,31 @@ export function ChatWindow({ id, accounts, onGone, back }: { id: string; account
         {chat.repo && <span className="pill">{chat.repo}</span>}
         <span className="sp" />
         <label className="pick">Model<select aria-label="Model" value={chat.model} onChange={(e) => { act('model', e.target.value); }}>{['fable', 'opus', 'sonnet', 'haiku'].map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
+        <label className="pick">Effort<select aria-label="Effort" value={chat.effort} disabled={working} title={working ? 'The effort is changed between turns' : 'How long the model thinks before it answers. A change closes the chat\'s process; it reopens with its history at your next message.'} onChange={(e) => { act('effort', e.target.value); }}>{(chat.efforts ?? ['medium', 'high', 'max']).map((x) => <option key={x} value={x}>{x === 'medium' ? 'standard' : x === 'max' ? 'maximum' : x}</option>)}</select></label>
         <label className="pick">Approval<select aria-label="Approval" value={chat.permission} onChange={(e) => { act('permission', e.target.value); }}>{chat.permissions.map((p) => <option key={p} value={p}>{p === 'manual' ? 'ask me' : p === 'acceptEdits' ? 'accept edits' : p === 'plan' ? 'plan first' : 'automatic'}</option>)}</select></label>
         <label className="pick">Account<select aria-label="Account" value={chat.auto ? 'auto' : chat.account} disabled={working} title={working ? 'An account is changed between turns' : 'Automatic: the account with the most room, moving on when a limit is reached'} onChange={(e) => { act('account', e.target.value); }}>
           <option value="auto">Automatic · now {chat.accountLabel}</option>
           {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %</option>)}
         </select></label>
+        <button className="tbtn" title="Save this chat as a text file on this PC" disabled={items.length === 0} onClick={() => { exportChat(chat, items); }}>Export</button>
         <button className="tbtn" title="Removes the chat from this list. Claude Code's own history file stays." onClick={() => { if (confirm('Forget this chat? It is removed from the list.')) act('forget', undefined, onGone); }}>Forget</button>
       </div>
       {(msg || error) ? <div className="banner" role="alert"><span className="err">{msg ?? error}</span></div> : <div />}
       <div className="transcript" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-        <div className="col" role="log" aria-live="off" aria-label="The chat">
+        <Desk.Provider value={chat.mode === 'trading'}><div className="col" role="log" aria-live="off" aria-label="The chat">
           {top.length === 0 && (
             <div className="hello">
               <h1>{chat.mode === 'trading' ? 'Ask' : 'Workbench'}</h1>
               <p className="sub">{chat.mode === 'trading'
                 ? 'This is Claude Code, with everything it has. For the live estate it uses the control room\'s own readings (positions, P&L, fills, services, seats) and the desk\'s records. It asks before it runs or writes anything.'
                 : `This is Claude Code in ${chat.repo ?? 'the repository'}, with everything it has: tools, agents, skills, commands. It can also read the live estate through the control room's own readings.`}</p>
+              {chat.mode === 'trading' && <div className="starters deskacts" role="group" aria-label="Desk commands">{DESK_ACTIONS.filter((a) => a.needs === null).map((a) => <button key={a.cmd} className="tbtn pri" disabled={noAccount || starting} title={a.about} onClick={() => { setStarting(true); api.chatSend(chat.id, `/${a.cmd}`).finally(() => { setStarting(false); }).catch((e: unknown) => { setMsg(e instanceof ApiError ? e.message : 'The message was not sent.'); }); }}>{a.label}</button>)}</div>}
               <div className="starters">{(STARTERS[chat.mode] ?? []).map((q) => <button key={q} className="tbtn" disabled={noAccount || starting} onClick={() => { setStarting(true); api.chatSend(chat.id, q).finally(() => { setStarting(false); }).catch((e: unknown) => { setMsg(e instanceof ApiError ? e.message : 'The message was not sent.'); }); }}>{q}</button>)}</div>
             </div>
           )}
           {top.map((i) => <Part key={i.id} chat={chat.id} item={i} inside={i.tool ? inside.get(i.tool.id) ?? [] : []} />)}
           {chat.state === 'working' && <div className="working" role="status"><span className="dots"><i /><i /><i /></span>{chat.status === 'requesting' ? 'Claude Code is thinking' : chat.status === 'starting' ? 'Starting Claude Code' : chat.status ? `Claude Code: ${chat.status}` : 'Claude Code is working'}</div>}
-        </div>
+        </div></Desk.Provider>
       </div>
       <div className="chatfoot">
         <Composer chat={chat} disabled={noAccount ? 'No Claude account is connected. Connect one on the Accounts page.' : null} onError={setMsg} />
@@ -288,6 +389,7 @@ export function ChatWindow({ id, accounts, onGone, back }: { id: string; account
           <span>{chat.accountLabel}{chat.accounts.length > 1 ? ` (was on ${chat.accounts.slice(0, -1).length} other${chat.accounts.length > 2 ? 's' : ''})` : ''}</span>
           {chat.info.tools ? <span>{chat.info.tools} tools · {chat.info.agents?.length ?? 0} agents · {chat.info.skills ?? 0} skills</span> : null}
           {estate ? <span className={estate.status === 'connected' ? '' : 'err'}>estate readings {estate.status}</span> : null}
+          {chat.info.context ? <span data-testid="chat-context">context {kilo(chat.info.context)} tokens{chat.info.contextWindow ? ` of ${kilo(chat.info.contextWindow)} (${Math.max(1, Math.round((chat.info.context / chat.info.contextWindow) * 100))} %)` : ''}</span> : null}
           {chat.costUsd > 0 ? <span title="What this chat would have cost at list prices; a subscription account is not charged per message">≈ ${chat.costUsd.toFixed(2)} at list price</span> : null}
           <span className="sent">What you write and what Claude Code reads goes to Anthropic through this account's own login.</span>
         </div>

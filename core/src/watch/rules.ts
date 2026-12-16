@@ -74,7 +74,11 @@ export interface WatchFacts {
   readonly master: string | null;
   readonly sites: readonly SiteFacts[];
   /** The Claude accounts: how many are connected and how many have room; null when not told. */
-  readonly accounts: { readonly connected: number; readonly usable: number } | null;
+  readonly accounts: {
+    readonly connected: number; readonly usable: number;
+    /** Of the connected accounts: how many Claude Code answered for, how many logins it calls ended, and when each standing login ends (epoch ms). Absent where the logins were not asked. */
+    readonly checked?: number; readonly ended?: number; readonly ends?: readonly number[];
+  } | null;
 }
 
 export type FindingState = 'firing' | 'clear' | 'unknown';
@@ -130,7 +134,9 @@ export const RULES = [
   { id: 'core-fault', name: 'Collection stopped itself', when: 'The Core paused collection by itself (its database could not be written)', severity: 'critical', holdMs: 0, on: true, needsLogin: false, notSeen: '' },
   { id: 'login-refused', name: 'Read-only login refused', when: 'A password is set for a site and Sentinel refuses the read-only login', severity: 'medium', holdMs: 60_000, on: true, needsLogin: false, notSeen: '' },
   { id: 'accounts', name: 'No Claude account has room', when: 'An account is connected and none has room: chats and diagnoses cannot run', severity: 'low', holdMs: 300_000, on: true, needsLogin: false,
-    notSeen: 'When a login ends is not read: the application reads a login file for its plan name only.' },
+    notSeen: '' },
+  { id: 'claude-login', name: 'Claude login ended or ending', when: 'Claude Code says the login of a connected account has ended, or that it ends within the limit', severity: 'medium', holdMs: 300_000, on: true, needsLogin: false,
+    limit: { name: 'Ends within', unit: 'days', dflt: 7, min: 1, max: 30 }, notSeen: 'An account Claude Code has not answered for is not judged.' },
 ] as const satisfies readonly RuleDef[];
 
 export type RuleId = (typeof RULES)[number]['id'];
@@ -142,7 +148,6 @@ export const NOT_WATCHED: readonly { readonly name: string; readonly why: string
   { name: 'CME registration', why: 'Whether the weekly registration is stale is not read by this application.' },
   { name: 'CME message budget, CFE fee budget', why: 'Neither budget is on a route this application reads.' },
   { name: 'Relay units on ny51, RELAY SILENT', why: 'The state of a systemd unit and the engine log are not among the four box reads.' },
-  { name: 'A Claude login about to end', why: 'The application reads a login file for its plan name only.' },
 ];
 
 /** What a person set for a rule: on or off, and its limit. Anything else about a rule is fixed. */
@@ -311,10 +316,26 @@ const MAKERS: Record<RuleId, Make> = {
     return [f.accounts.usable > 0 ? finding('accounts', null, null, null, 'clear')
       : finding('accounts', null, null, null, 'firing', 'No connected Claude account has room', [`${plural(f.accounts.connected, 'account')} connected, none with room`, 'chats and first diagnoses cannot run until a limit resets'])];
   },
+  // The logins of the connected accounts, as Claude Code itself answers for them. Counts and days: no name of an account, no address.
+  'claude-login': (f, limit) => {
+    const a = f.accounts;
+    if (a === null || a.checked === undefined || (a.connected > 0 && a.checked === 0)) return [finding('claude-login', null, null, null, 'unknown')];
+    if (a.connected === 0) return [finding('claude-login', null, null, null, 'clear')];
+    const ended = a.ended ?? 0;
+    const soon = (a.ends ?? []).filter((t) => t - f.now < limit * 86_400_000);
+    if (ended === 0 && soon.length === 0) return [finding('claude-login', null, null, null, 'clear')];
+    const days = Math.max(0, Math.floor((Math.min(...soon) - f.now) / 86_400_000));
+    const title = ended > 0 ? `${plural(ended, 'Claude login')} ended: log in again on the Accounts page` : `${plural(soon.length, 'Claude login')} ${soon.length === 1 ? 'ends' : 'end'} within ${limit} days`;
+    return [finding('claude-login', null, null, null, 'firing', title, [
+      `${plural(a.connected, 'account')} connected, Claude Code answered for ${a.checked}`,
+      ...(ended > 0 ? [`${ended} ended: chats and sessions on ${ended === 1 ? 'it' : 'them'} will be refused`] : []),
+      ...(soon.length > 0 ? [`${soon.length} ending within ${limit} days; the first in ${days === 0 ? 'less than a day' : plural(days, 'day')}`] : []),
+    ])];
+  },
 };
 
 /** Rules that say something about this PC and so are judged even while collection is paused. */
-const ALWAYS: ReadonlySet<RuleId> = new Set(['core-fault', 'accounts']);
+const ALWAYS: ReadonlySet<RuleId> = new Set(['core-fault', 'accounts', 'claude-login']);
 
 /**
  * Every finding of every rule that is on. While nothing is read (no source, or collection paused) the estate

@@ -1321,6 +1321,33 @@ export class LiveEstate {
     return { now: t, source: this.source, paused: this.paused, open: open.map(row), closed: closed.map(row) };
   }
 
+  /**
+   * One incident whole, as a reading for the chats: what was read, the notes people wrote on it and the first diagnosis.
+   * From the local database only. A person's name is not part of a reading: who did something is given as a kind.
+   */
+  incident(idIn: unknown): Record<string, unknown> {
+    if (typeof idIn !== 'number' || !Number.isSafeInteger(idIn) || idIn < 1) throw new ViewError('unknown incident');
+    const r = this.store.incident(idIn);
+    if (!r) throw new ViewError('no such incident');
+    const d = r.diagnosis !== null && typeof r.diagnosis === 'object' ? (r.diagnosis as Record<string, unknown>) : null;
+    return {
+      now: this.now(), source: this.source, paused: this.paused, id: r.id, rule: r.rule, severity: r.severity, title: r.title, site: r.site, seat: r.seat, opened: r.opened, closed: r.closed,
+      closedBy: r.closedBy === null ? null : r.closedBy === WATCHER ? 'the Watcher (the condition cleared)' : r.closedBy === 'rule switched off' ? 'its rule was switched off' : 'a person, by hand',
+      acked: r.acked, lastSeen: r.lastSeen, unknownSince: r.closed === null ? r.unknownSince : null, evidence: r.evidence.slice(0, 20),
+      notes: this.store.incidentNotes(r.id).slice(-40).map((n) => ({ ts: n.ts, text: n.text })),
+      diagnosis: d ? { state: typeof d['state'] === 'string' ? d['state'] : null, at: typeof d['doneAt'] === 'number' ? d['doneAt'] : null, answer: typeof d['answer'] === 'string' ? d['answer'] : null } : null,
+    };
+  }
+
+  /** The instrument a symbol names at a site, from what was read there (the instrument table, then the catalogue). Null when no instrument has that name. */
+  instrumentOf(siteIn: unknown, symbolIn: unknown): number | null {
+    const site = this.site(siteIn);
+    if (typeof symbolIn !== 'string' || !nameOk(symbolIn)) return null;
+    const want = symbolIn.toUpperCase();
+    for (const [id, i] of this.model[site].instruments.value ?? []) if (typeof i.symbol === 'string' && i.symbol.toUpperCase() === want) return id;
+    return this.trading[site].catalogue.value?.find((c) => typeof c.symbol === 'string' && c.symbol.toUpperCase() === want)?.instrumentId ?? null;
+  }
+
   /** The part of the local database the Watcher keeps its incidents and its two settings in. Nothing else of the store is handed out. */
   watchStore(): WatchStore {
     const s = this.store;
@@ -1337,7 +1364,7 @@ export class LiveEstate {
    * What the Watcher's rules judge: the readings they rest on, each with whether it was made on time. Made from the
    * model the views are made from; it reads nothing. No price is in it: a lot is a count and a time, a message a type.
    */
-  watchFacts(accounts: { connected: number; usable: number } | null = null): WatchFacts {
+  watchFacts(accounts: WatchFacts['accounts'] = null): WatchFacts {
     const t = this.now();
     const sites = SITES.map((site): SiteFacts => {
       const m = this.model[site]; const tr = this.trading[site];

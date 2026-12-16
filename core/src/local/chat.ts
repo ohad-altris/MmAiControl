@@ -17,7 +17,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACCOUNT_IDS, effective, isAccountId, type AccountId, type AccountManager } from './accounts.js';
+import { ACCOUNT_IDS, effective, isAccountId, modelUsed, type Account, type AccountId, type AccountManager } from './accounts.js';
+import { BRIEF } from './brief.js';
 import { REPOS, SessionError, cleanTitle, isRepo, sessionEnv, type Repo } from './sessions.js';
 
 export interface Pipe {
@@ -38,19 +39,18 @@ export type Model = (typeof MODELS)[number];
 /** How a chat treats what needs approval. Nothing here lets a chat skip approval altogether. */
 export const PERMISSIONS: Readonly<Record<ChatMode, readonly string[]>> = { trading: ['manual', 'plan'], dev: ['manual', 'acceptEdits', 'plan', 'auto'] };
 
-const BRIEF: Readonly<Record<ChatMode, string>> = {
-  trading: [
-    'You are working inside the MM AI Control Center, the read-only control room of a market-making desk, for an operator of that desk.',
-    'For anything about the live estate (sites, services, seats, positions, P&L, fills, what is paused) use the tools named mcp__estate__*: they are the control room\'s own readings and the desk\'s own records. Say when a reading is marked OLD.',
-    'This PC carries live trading seats. Everything here is read-only towards the trading estate: never try to reach a box, a seat or a service yourself (no ssh, no curl to it), never start, stop or restart anything, and never run a launch or tunnel script. If a person should do something on the estate, describe the steps for them; do not do it.',
-    'Never state a price of crude oil. A line the tools withheld stays withheld: do not try to obtain it another way.',
-  ].join(' '),
-  dev: [
-    'You are working inside the MM AI Control Center on a PC that carries live trading seats.',
-    'The tools named mcp__estate__* give the control room\'s own read-only readings of the live estate and its records; use them when a question is about the estate.',
-    'Follow the CLAUDE.md of the repository you are in: read-only towards the trading estate, never start or stop a process that is not this seat\'s own, never run a launch or tunnel script.',
-  ].join(' '),
-};
+/** How hard the model thinks before it answers. A person's choice per chat; a change takes effect when the chat's process next starts. */
+export const EFFORTS = ['medium', 'high', 'max'] as const;
+export type Effort = (typeof EFFORTS)[number];
+const DEFAULT_EFFORT: Readonly<Record<ChatMode, Effort>> = { trading: 'medium', dev: 'high' };
+
+/**
+ * What an answer rests on: one line per reading of the estate and per passage of the records that the turn
+ * was given. Made by this host from the results of the turn's own tool steps, never from what the model says.
+ */
+export interface Source { readonly tool: string; readonly site: string | null; readonly title: string; readonly read: string | null; readonly state: 'fresh' | 'old' | 'past' | 'file'; readonly doc: number | null; readonly from: number | null; readonly path: string | null }
+const SOURCE_HEAD = /^== (.{1,200}?) == (?:read ([^;]{1,40}); (fresh|OLD READING|PAST MOMENT)|from a file on this PC(?:; document (\d{1,9}) line (\d{1,7}))?)$/;
+const MAX_SOURCES = 40;
 
 export interface ToolPart {
   id: string;
@@ -77,7 +77,7 @@ export interface Item {
   by?: string;
   tone?: 'info' | 'warn' | 'error';
   tool?: ToolPart;
-  result?: { ok: boolean; ms: number; costUsd: number | null; inTokens: number | null; outTokens: number | null; turns: number | null; reason: string };
+  result?: { ok: boolean; ms: number; costUsd: number | null; inTokens: number | null; outTokens: number | null; turns: number | null; reason: string; sources?: Source[] };
 }
 
 export interface ChatRecord {
@@ -91,6 +91,7 @@ export interface ChatRecord {
   /** True when the application chooses the account and moves the chat when a limit is reached. */
   auto: boolean;
   model: Model;
+  effort: Effort;
   permission: string;
   readonly by: string;
   readonly createdAt: string;
@@ -172,6 +173,14 @@ const obj = (v: unknown): Record<string, unknown> => (v !== null && typeof v ===
 const str = (v: unknown, max = 400): string => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+/** Sources read back from a kept transcript, as if someone else wrote them. */
+function readSources(v: unknown): Source[] {
+  return (Array.isArray(v) ? v : []).slice(0, MAX_SOURCES).map(obj).filter((x) => typeof x['title'] === 'string' && typeof x['tool'] === 'string').map((x) => ({
+    tool: str(x['tool'], 40), site: str(x['site'], 10) || null, title: str(x['title'], 200), read: str(x['read'], 40) || null,
+    state: x['state'] === 'fresh' ? 'fresh' as const : x['state'] === 'file' ? 'file' as const : x['state'] === 'past' ? 'past' as const : 'old' as const, doc: num(x['doc']), from: num(x['from']), path: str(x['path'], 300) || null,
+  }));
+}
+
 export class ChatHost {
   private readonly chats = new Map<string, Live>();
   private readonly tokens = new Map<string, string>();
@@ -212,7 +221,7 @@ export class ChatHost {
         const permission = PERMISSIONS[mode].find((p) => p === r['permission']) ?? 'manual';
         const rec: ChatRecord = {
           id, mode, repo: mode === 'dev' ? (r['repo'] as Repo) : null, title: cleanTitle(r['title']) || 'Chat', account: r['account'],
-          accounts: (Array.isArray(r['accounts']) ? r['accounts'] : []).filter(isAccountId).slice(-12), auto: r['auto'] !== false, model, permission,
+          accounts: (Array.isArray(r['accounts']) ? r['accounts'] : []).filter(isAccountId).slice(-12), auto: r['auto'] !== false, model, effort: EFFORTS.find((e) => e === r['effort']) ?? DEFAULT_EFFORT[mode], permission,
           by: str(r['by'], 80), createdAt: str(r['createdAt'], 40), lastActiveAt: str(r['lastActiveAt'], 40), started: r['started'] === true, costUsd: num(r['costUsd']) ?? 0,
         };
         this.chats.set(id, this.fresh(rec, false));
@@ -269,7 +278,7 @@ export class ChatHost {
         }
         if (kind === 'result') {
           const x = obj(r['result']);
-          item.result = { ok: x['ok'] === true, ms: num(x['ms']) ?? 0, costUsd: num(x['costUsd']), inTokens: num(x['inTokens']), outTokens: num(x['outTokens']), turns: num(x['turns']), reason: str(x['reason'], 60) };
+          item.result = { ok: x['ok'] === true, ms: num(x['ms']) ?? 0, costUsd: num(x['costUsd']), inTokens: num(x['inTokens']), outTokens: num(x['outTokens']), turns: num(x['turns']), reason: str(x['reason'], 60), sources: readSources(x['sources']) };
         }
         c.items.push(item);
       }
@@ -287,7 +296,7 @@ export class ChatHost {
     const r = c.rec;
     return {
       id: r.id, mode: r.mode, repo: r.repo, title: r.title, account: r.account, accountLabel: this.o.accounts.label(r.account), accounts: r.accounts, auto: r.auto,
-      model: r.model, permission: r.permission, by: r.by, createdAt: r.createdAt, lastActiveAt: r.lastActiveAt, state: c.state, status: c.status, costUsd: r.costUsd,
+      model: r.model, effort: r.effort, efforts: EFFORTS, permission: r.permission, by: r.by, createdAt: r.createdAt, lastActiveAt: r.lastActiveAt, state: c.state, status: c.status, costUsd: r.costUsd,
       asking: c.asks.size, info: c.info, permissions: PERMISSIONS[r.mode],
     };
   }
@@ -295,6 +304,45 @@ export class ChatHost {
   list(): Record<string, unknown> {
     const chats = [...this.chats.values()].sort((a, b) => b.rec.lastActiveAt.localeCompare(a.rec.lastActiveAt)).map((c) => this.summary(c));
     return { chats, cap: this.o.cap, running: this.running() + this.o.others(), models: MODELS, repos: REPOS, defaultModel: this.o.defaultModel ?? 'fable' };
+  }
+
+  /** The records the chats rested an answer on, most used first: from the sources kept with each finished turn. Counts and paths, no text. */
+  recordsUsed(limit = 12): { doc: number; path: string; title: string; uses: number; lastAt: string }[] {
+    const by = new Map<string, { doc: number; path: string; title: string; uses: number; lastAt: string }>();
+    for (const c of this.chats.values()) {
+      this.loadItems(c);
+      for (const it of c.items) {
+        for (const s of it.result?.sources ?? []) {
+          if (s.state !== 'file' || s.doc === null || s.path === null) continue;
+          const x = by.get(s.path) ?? { doc: s.doc, path: s.path, title: s.title, uses: 0, lastAt: c.rec.lastActiveAt };
+          x.uses += 1; x.doc = s.doc; if (c.rec.lastActiveAt > x.lastAt) x.lastAt = c.rec.lastActiveAt;
+          by.set(s.path, x);
+        }
+      }
+    }
+    return [...by.values()].sort((a, b) => b.uses - a.uses || a.path.localeCompare(b.path)).slice(0, limit);
+  }
+
+  /** The model a new chat starts with. */
+  defaultModel(): Model { return this.o.defaultModel ?? 'fable'; }
+
+  /** The chats of one kind in which a person or Claude Code wrote the words, newest first, each with the passage. */
+  search(q: unknown, mode: unknown): Record<string, unknown> {
+    const words = (typeof q === 'string' ? q : '').toLowerCase().split(/[\s:]+/).filter((w) => w.length >= 2).slice(0, 8);
+    if (words.length === 0) return { hits: [] };
+    const hits: Record<string, unknown>[] = [];
+    for (const c of [...this.chats.values()].sort((a, b) => b.rec.lastActiveAt.localeCompare(a.rec.lastActiveAt))) {
+      if ((mode === 'trading' || mode === 'dev') && c.rec.mode !== mode) continue;
+      this.loadItems(c);
+      const inTitle = words.every((w) => c.rec.title.toLowerCase().includes(w));
+      const found = c.items.find((i) => (i.kind === 'user' || i.kind === 'text') && i.parent === null && words.every((w) => i.text.toLowerCase().includes(w)));
+      if (!inTitle && !found) continue;
+      let snippet = '';
+      if (found) { const low = found.text.toLowerCase(); const at = Math.max(0, low.indexOf(words[0] as string) - 60); snippet = `${at > 0 ? '…' : ''}${found.text.slice(at, at + 220).replace(/\s+/g, ' ')}${found.text.length > at + 220 ? '…' : ''}`; }
+      hits.push({ id: c.rec.id, mode: c.rec.mode, title: c.rec.title, lastActiveAt: c.rec.lastActiveAt, by: found?.kind === 'user' ? 'you' : found ? 'Claude Code' : 'title', snippet: this.o.scrub(snippet) });
+      if (hits.length >= 30) break;
+    }
+    return { hits };
   }
 
   /** Chat processes that are alive. Each takes a place under the cap. */
@@ -363,11 +411,11 @@ export class ChatHost {
     if (!permission) throw new SessionError(400, 'unknown permission mode');
     const auto = input.account === undefined || input.account === 'auto';
     if (!auto && !isAccountId(input.account)) throw new SessionError(400, 'unknown account');
-    const account = auto ? this.best(null) ?? this.connected()[0] ?? 'a1' : (input.account as AccountId);
+    const account = auto ? this.best(null, model) ?? this.connected()[0] ?? 'a1' : (input.account as AccountId);
     const at = new Date(this.now()).toISOString();
     const rec: ChatRecord = {
       id: randomUUID(), mode, repo: mode === 'dev' ? (input.repo as Repo) : null, title: cleanTitle(input.title) || (mode === 'dev' ? `${String(input.repo)} chat` : 'Desk chat'),
-      account, accounts: [account], auto, model, permission, by: by.slice(0, 80), createdAt: at, lastActiveAt: at, started: false, costUsd: 0,
+      account, accounts: [account], auto, model, effort: DEFAULT_EFFORT[mode], permission, by: by.slice(0, 80), createdAt: at, lastActiveAt: at, started: false, costUsd: 0,
     };
     const c = this.fresh(rec, true);
     this.chats.set(rec.id, c);
@@ -379,10 +427,12 @@ export class ChatHost {
     return ACCOUNT_IDS.filter((a) => this.o.accounts.connected(a));
   }
 
-  /** The account with the most room this week that can take work now, other than `except`. */
-  private best(except: AccountId | null, tried: ReadonlySet<AccountId> = new Set()): AccountId | null {
-    const fit = ACCOUNT_IDS.filter((a) => a !== except && !tried.has(a) && this.o.accounts.fit(a)).map((a) => this.o.accounts.get(a));
-    fit.sort((a, b) => effective(a.usage.sevenDay) - effective(b.usage.sevenDay) || effective(a.usage.fiveHour) - effective(b.usage.fiveHour) || a.id.localeCompare(b.id));
+  /** The account with the most room this week for the model, that can take work now, other than `except`. */
+  private best(except: AccountId | null, model: string, tried: ReadonlySet<AccountId> = new Set()): AccountId | null {
+    const fit = ACCOUNT_IDS.filter((a) => a !== except && !tried.has(a) && this.o.accounts.fit(a, model)).map((a) => this.o.accounts.get(a));
+    // A model can be at its own weekly limit while the week has room: the fuller of the two counts.
+    const week = (a: Account): number => Math.max(effective(a.usage.sevenDay), modelUsed(a, model, this.now()));
+    fit.sort((a, b) => week(a) - week(b) || effective(a.usage.fiveHour) - effective(b.usage.fiveHour) || a.id.localeCompare(b.id));
     return fit[0]?.id ?? null;
   }
 
@@ -416,8 +466,8 @@ export class ChatHost {
     const token = randomBytes(32).toString('hex');
     const mcpFile = join(this.dir, `mcp-${r.id}.json`);
     rmSync(mcpFile, { force: true });
-    writeFileSync(mcpFile, JSON.stringify({ mcpServers: { estate: { type: 'http', url: `http://127.0.0.1:${this.o.port}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600, flag: 'wx' });
-    const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', r.permission, '--model', r.model, '--settings', this.o.denySettings, '--mcp-config', mcpFile, '--allowedTools', 'mcp__estate', '--append-system-prompt', BRIEF[r.mode], ...(r.mode === 'trading' ? ['--strict-mcp-config'] : []), ...(r.started ? ['--resume', r.id] : ['--session-id', r.id]), ...(c.switched ? ['--allow-account-switch'] : [])];
+    writeFileSync(mcpFile, JSON.stringify({ mcpServers: { estate: { type: 'http', url: `http://127.0.0.1:${this.o.port}/mcp`, headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } } }), { mode: 0o600, flag: 'wx' });
+    const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', r.permission, '--model', r.model, '--settings', this.o.denySettings, '--mcp-config', mcpFile, '--allowedTools', 'mcp__estate', '--append-system-prompt', BRIEF[r.mode], '--effort', r.effort, '--forward-subagent-text', ...(r.mode === 'trading' ? ['--strict-mcp-config'] : []), ...(r.started ? ['--resume', r.id] : ['--session-id', r.id]), ...(c.switched ? ['--allow-account-switch'] : [])];
     const proc = this.o.spawn(this.o.claude, args, { cwd, env: sessionEnv(this.o.accounts, r.account) });
     c.proc = proc;
     c.token = token;
@@ -508,8 +558,8 @@ export class ChatHost {
     if (text.length > MAX_MESSAGE) throw new SessionError(400, `a message is at most ${MAX_MESSAGE} characters`);
     if (c.state === 'asking') throw new SessionError(409, 'answer the open request first, or stop the turn');
     // The account is looked at between turns only: a turn that is running is never moved.
-    if (c.rec.auto && c.state !== 'working' && !this.o.accounts.fit(c.rec.account)) {
-      const next = this.best(c.rec.account);
+    if (c.rec.auto && c.state !== 'working' && !this.o.accounts.fit(c.rec.account, c.rec.model)) {
+      const next = this.best(c.rec.account, c.rec.model);
       if (next) { await this.end(c); if (this.chats.get(c.rec.id) !== c) throw new SessionError(404, 'no such chat'); this.move(c, next, this.o.accounts.connected(c.rec.account) ? `${this.o.accounts.label(c.rec.account)} is at its limit.` : `${this.o.accounts.label(c.rec.account)} is not connected.`); }
     }
     if (!c.proc) this.launch(c);
@@ -587,6 +637,14 @@ export class ChatHost {
         if (m !== c.rec.model) { c.rec.model = m; if (c.proc) this.control(c, { subtype: 'set_model', model: m }); else this.note(c, `Model: ${m}.`); }
         break;
       }
+      case 'effort': {
+        const e = EFFORTS.find((x) => x === value);
+        if (!e) throw new SessionError(400, 'unknown effort');
+        if (c.state === 'working' || c.state === 'asking') throw new SessionError(409, 'stop the turn first');
+        // Claude Code takes the effort when it starts: a chat that is open is closed here and reopens, with its history, at the next message.
+        if (e !== c.rec.effort) { c.rec.effort = e; await this.end(c); this.note(c, `Effort: ${e === 'medium' ? 'standard' : e === 'max' ? 'maximum' : e}.`); }
+        break;
+      }
       case 'permission': {
         const p = PERMISSIONS[c.rec.mode].find((x) => x === value);
         if (!p) throw new SessionError(400, 'unknown permission mode');
@@ -661,6 +719,8 @@ export class ChatHost {
       case 'assistant': {
         const m = obj(j['message']);
         const mid = str(m['id'], 80);
+        // What the model was sent for this step is the size of the chat's context now: Claude Code's own count, a number.
+        if (parent === null && m['usage'] !== undefined) { const mu = obj(m['usage']); const n = (num(mu['input_tokens']) ?? 0) + (num(mu['cache_read_input_tokens']) ?? 0) + (num(mu['cache_creation_input_tokens']) ?? 0); if (n > 0) c.info['context'] = n; }
         for (const raw of Array.isArray(m['content']) ? m['content'] : []) {
           const b = obj(raw);
           if (b['type'] === 'tool_use') {
@@ -748,6 +808,14 @@ export class ChatHost {
         return;
       }
       case 'status': c.status = str(j['status'], 40); this.bump(c); return;
+      case 'api_retry': {
+        // Claude Code waits and tries again by itself: the page says so, with the time an account's limit ends when that is the reason.
+        const until = num(obj(j['usage_limit'])['resets_at']);
+        const why = str(j['error'], 30) === 'rate_limit' ? 'the account is at a limit' : str(j['error'], 30) === 'overloaded' ? 'Anthropic is busy' : 'the request failed';
+        c.status = `waiting: ${why}${until !== null ? `, until ${new Date(until * 1000).toISOString().slice(11, 16)} UTC` : ''}; try ${String(num(j['attempt']) ?? 1)}`;
+        this.bump(c);
+        return;
+      }
       case 'task_started':
         if (tool?.tool) { tool.tool.agent = { type: str(j['subagent_type'], 60), about: this.o.scrub(str(j['description'], 300)), uses: 0, tokens: 0, status: 'running' }; this.bump(c, tool); }
         return;
@@ -826,14 +894,42 @@ export class ChatHost {
     this.bump(c, item);
   }
 
+  /** The readings and passages the turn that just ended was given, in the order they were made. */
+  private sources(c: Live): Source[] {
+    let from = 0;
+    for (let i = c.items.length - 1; i >= 0; i--) { const it = c.items[i] as Item; if (it.kind === 'user' && it.parent === null) { from = i; break; } }
+    const out: Source[] = [];
+    const seen = new Set<string>();
+    for (const it of c.items.slice(from)) {
+      const t = it.tool;
+      const m = t ? /^mcp__estate__(\w{1,40})$/.exec(t.name) : null;
+      if (!t || !m || t.state !== 'done' || t.result === null) continue;
+      const site = str(obj(t.input)['site'], 10) || null;
+      const lines = t.result.split('\n');
+      lines.forEach((l, k) => {
+        const h = SOURCE_HEAD.exec(l);
+        if (!h || out.length >= MAX_SOURCES) return;
+        const isFile = h[3] === undefined;
+        const path = isFile ? (/^(.{1,300}?), lines \d/.exec(lines[k + 1] ?? '')?.[1] ?? null) : null;
+        const key = `${h[1] as string}|${h[2] ?? path ?? ''}|${h[5] ?? ''}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push({ tool: m[1] as string, site, title: h[1] as string, read: h[2] ?? null, state: isFile ? 'file' : h[3] === 'fresh' ? 'fresh' : h[3] === 'PAST MOMENT' ? 'past' : 'old', doc: h[4] ? Number(h[4]) : null, from: h[5] ? Number(h[5]) : null, path });
+      });
+    }
+    return out;
+  }
+
   private finished(c: Live, j: Record<string, unknown>): void {
     const u = obj(j['usage']);
     const ok = j['is_error'] !== true;
     const cost = num(j['total_cost_usd']);
     const inTokens = (num(u['input_tokens']) ?? 0) + (num(u['cache_read_input_tokens']) ?? 0) + (num(u['cache_creation_input_tokens']) ?? 0);
+    // How much the model can hold, as Claude Code reports it for the model of this turn.
+    for (const mu of Object.values(obj(j['modelUsage']))) { const w = num(obj(mu)['contextWindow']); if (w !== null && w > (num(c.info['contextWindow']) ?? 0)) c.info['contextWindow'] = w; }
     this.settle(c, 'This step did not finish.');
     this.add(c, 'result', null, ok ? '' : this.o.scrub(str(j['result'], 2000) || str(j['api_error'], 200) || 'The turn failed.'), {
-      result: { ok, ms: num(j['duration_ms']) ?? 0, costUsd: cost, inTokens: inTokens || null, outTokens: num(u['output_tokens']), turns: num(j['num_turns']), reason: str(j['terminal_reason'], 60) },
+      result: { ok, ms: num(j['duration_ms']) ?? 0, costUsd: cost, inTokens: inTokens || null, outTokens: num(u['output_tokens']), turns: num(j['num_turns']), reason: str(j['terminal_reason'], 60), sources: this.sources(c) },
     });
     if (cost !== null) { c.rec.costUsd += Math.max(0, cost - c.procCost); c.procCost = cost; }
     if (ok) { c.rec.started = true; c.retried = false; c.tried = new Set(); }
@@ -854,7 +950,7 @@ export class ChatHost {
     if (!c.rec.auto) { this.note(c, `${this.o.accounts.label(c.rec.account)} is at its limit. Choose another account for this chat, or set it to automatic.`, 'warn'); return; }
     // A message is tried on each account once at most, whatever the accounts say about their room.
     c.tried.add(c.rec.account);
-    const next = this.best(c.rec.account, c.tried);
+    const next = this.best(c.rec.account, c.rec.model, c.tried);
     if (!next) { this.note(c, 'Every connected account is at its limit. The chat waits here.', 'error'); return; }
     try {
       await this.end(c);

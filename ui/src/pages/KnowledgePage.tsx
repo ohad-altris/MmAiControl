@@ -3,8 +3,8 @@ import { api, type KnowledgeFound, type KnowledgeKind, type KnowledgeStatus } fr
 import { useRealNow, usePoll } from '../hooks';
 import { Tabs, age } from '../live';
 
-const KINDS = [['all', 'Everything'], ['record', 'Program records'], ['runbook', 'Runbooks'], ['registry', 'Code registries'], ['doc', 'Documents']] as const;
-const KIND_LABEL: Record<KnowledgeKind, string> = { record: 'record', runbook: 'runbook', registry: 'registry', doc: 'document' };
+const KINDS = [['all', 'Everything'], ['record', 'Program records'], ['runbook', 'Runbooks'], ['registry', 'Code registries'], ['doc', 'Documents'], ['reference', 'References']] as const;
+const KIND_LABEL: Record<KnowledgeKind, string> = { record: 'record', runbook: 'runbook', registry: 'registry', doc: 'document', reference: 'reference' };
 
 /** A snippet from the index: the matched words stand between two marker characters. Shown as text. */
 function Snippet({ text }: { text: string }): JSX.Element {
@@ -28,11 +28,12 @@ function Status({ s, onBuilt }: { s: KnowledgeStatus; onBuilt: () => void }): JS
     <section className="card" style={{ marginBottom: 16 }} data-knowledge-status>
       <div className="bd row">
         <span className={`pill ${s.ready ? 'ok' : 'warn'}`}>{s.ready ? '● index ready' : s.building ? 'building…' : '▲ not built'}</span>
-        <span className="note">{s.byKind.record} records · {s.byKind.runbook} runbooks · {s.byKind.registry} registries · {s.byKind.doc} documents · built {age(s.builtAt, now)}</span>
+        <span className="note">{s.byKind.record} records · {s.byKind.runbook} runbooks · {s.byKind.registry} registries · {s.byKind.doc} documents · {s.byKind.reference} references · built {age(s.builtAt, now)}</span>
         <span className="note" title="Lines that looked like a secret, or named crude with a number, were replaced before they were stored">{s.withheldLines} lines withheld · {s.leftOut} files left out</span>
         <span className="sp" />
         <button className="tbtn" disabled={busy || s.building} onClick={rebuild} title="Read again the files that changed. It also happens by itself every ten minutes.">{busy ? 'Reading…' : 'Read the files again'}</button>
       </div>
+      {s.bySource && s.bySource.length > 0 ? <div className="bd note" style={{ paddingTop: 0 }} data-knowledge-sources>From: {s.bySource.map((x) => `${x.source} ${x.docs}`).join(' · ')}. References are the glossary and the P&amp;L definitions (drafts), and the catalogues this application writes from the MarketMaking source.</div> : null}
       {missing.length ? <div className="bd note" style={{ paddingTop: 0 }}>Not on this PC: {missing.join(', ')}.</div> : null}
       {s.error || error ? <div className="bd err" role="alert" style={{ paddingTop: 0 }}>{s.error ?? error}</div> : null}
     </section>
@@ -81,6 +82,13 @@ export function KnowledgePage({ parts }: { parts: string[] }): JSX.Element {
       <h1>Knowledge</h1>
       <p className="sub">Search the desk's program records, runbooks and code registries, and this application's own documents. The index is built from files on this PC and is what the Ask page quotes from.</p>
       {d ? <Status s={d.status} onBuilt={r.reload} /> : null}
+      {d?.used && d.used.length > 0 ? (
+        <section className="card" style={{ marginBottom: 16 }} data-knowledge-used>
+          <div className="hd"><h2>Used by the chats</h2><span className="sp" /><span className="note">the records answers rested on, most used first</span></div>
+          <div className="bd"><table><thead><tr><th>Record</th><th>File</th><th className="num">Times</th></tr></thead>
+            <tbody>{d.used.map((u) => <tr key={u.path}><td><a href={`#/knowledge/doc/${u.doc}/1`}>{u.title}</a></td><td className="mono">{u.path}</td><td className="num">{u.uses}</td></tr>)}</tbody></table></div>
+        </section>
+      ) : null}
       {docId !== null ? <Doc id={docId} from={docFrom} /> : (
         <>
           <div className="row" style={{ marginBottom: 12 }}>

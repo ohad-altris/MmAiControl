@@ -342,8 +342,8 @@ test('the readings a chat may ask for: the new ones say what the pages say, clea
   const { live } = await sample();
   const fresh = ['books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login'] as const;
   for (const t of fresh) { assert.ok((TOOLS as readonly string[]).includes(t)); assert.ok(READINGS[t].length > 30); }
-  assert.deepEqual([...SITE_TOOLS], ['site', 'positions', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference']);
-  const text = (tool: string, site?: string): string => { const r = reading(site ? { tool, site } : { tool }, live, none); assert.equal(r.ok, true, `${tool}: ${r.text}`); return r.text; };
+  assert.deepEqual([...SITE_TOOLS], ['site', 'positions', 'fills', 'activity', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'changes']);
+  const text = (tool: string, site?: string, extra: Record<string, unknown> = {}): string => { const r = reading(site ? { tool, site, ...extra } : { tool, ...extra }, live, none); assert.equal(r.ok, true, `${tool}: ${r.text}`); return r.text; };
   const books = text('books', 'aur');
   assert.match(books, /== Books at aur: .* == read 2026-12-14 18:0\d:\d\d UTC; fresh/);
   assert.match(books, /seat MM, its own book: total 17223\.19 \(realised 18249\.05, unrealised -1025\.86\); 4 open positions/);
@@ -374,9 +374,9 @@ test('the readings a chat may ask for: the new ones say what the pages say, clea
   const seats = text('seats');
   assert.match(seats, /seat ROLL at aur: .*\n {2}TRADER site on, seat OFF \(set by op\.one at 2026-12-14 07:25:00 UTC\); blackout switch on, no window is on; Guardian watchdog does NOT see the seat/);
   assert.match(seats, /not quoting; what was read that explains it: the gateway is closed; TRADER is off for this seat; its Guardian watchdog fired and was not re-armed; a quote-stop was sent for this seat/);
-  assert.match(seats, /the seat's own book: total 17223\.19/);
+  assert.match(seats, /the seat's own book \(the P&L of its own executions\): total 17223\.19/);
   // Nothing that must not be shown is in any of them, and none is longer than a reading may be.
-  const all = [books, hunters, rolls, volbot, ref, timeline, login, seats, ...SITES.flatMap((s) => SITE_TOOLS.map((t) => text(t, s)))];
+  const all = [books, hunters, rolls, volbot, ref, timeline, login, seats, ...SITES.flatMap((s) => SITE_TOOLS.filter((t) => t !== 'changes' && (t !== 'activity' || s === 'aur')).map((t) => text(t, s, t === 'activity' ? { instrument: 'SX01Z6' } : {})))];
   for (const t of all) {
     for (const word of NEVER_SHOWN) assert.ok(!t.includes(word), `${word} is in a reading`);
     assert.ok(t.length <= 24_100 && t.split('\n').length <= 222);

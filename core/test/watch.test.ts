@@ -44,7 +44,7 @@ const site = (name: Site, over: Partial<SiteFacts> = {}): SiteFacts => ({
   collectors: { total: 60, failing: 0, backedOff: 0 }, seats: [seat()], ...over,
 });
 const facts = (aur: Partial<SiteFacts> = {}, over: Partial<WatchFacts> = {}): WatchFacts => ({
-  now: T0, source: 'live', paused: false, fault: null, master: 'a'.repeat(40), sites: [site('aur', aur), site('ny51')], accounts: { connected: 5, usable: 3 }, ...over,
+  now: T0, source: 'live', paused: false, fault: null, master: 'a'.repeat(40), sites: [site('aur', aur), site('ny51')], accounts: { connected: 5, usable: 3, checked: 5, ended: 0, ends: [T0 + 30 * 86_400_000, T0 + 20 * 86_400_000] }, ...over,
 });
 const of = (fs: readonly Finding[], rule: RuleId, subject = 'aur'): Finding => {
   const f = fs.find((x) => x.rule === rule && x.subject === subject);
@@ -167,6 +167,21 @@ test('each rule: the condition fires, its absence clears, and a reading that was
   assert.equal(stateOf({}, 'accounts', 'control', { accounts: { connected: 5, usable: 0 } }), 'firing');
   assert.equal(stateOf({}, 'accounts', 'control', { accounts: { connected: 0, usable: 0 } }), 'clear', 'no account connected: nothing to run out');
   assert.equal(stateOf({}, 'accounts', 'control', { accounts: null }), 'unknown');
+  // The logins of the accounts: what Claude Code answered, as counts and days.
+  const logins = (over: { checked?: number; ended?: number; ends?: number[]; connected?: number }, limit: number | null = null): Finding => of(evaluate(facts({}, { accounts: { connected: 2, usable: 2, checked: 2, ended: 0, ends: [], ...over } }), { ...ALL_ON, 'claude-login': { on: true, limit } }), 'claude-login', 'control');
+  assert.equal(logins({ ends: [T0 + 8 * 86_400_000, T0 + 40 * 86_400_000] }).state, 'clear');
+  const soon = logins({ ends: [T0 + 6 * 86_400_000 + 3_600_000, T0 + 40 * 86_400_000] });
+  assert.deepEqual([soon.state, soon.title, soon.evidence[1]], ['firing', '1 Claude login ends within 7 days', '1 ending within 7 days; the first in 6 days']);
+  assert.equal(logins({ ends: [T0 + 6 * 86_400_000] }, 3).state, 'clear', 'a person set the limit to three days');
+  const ended = logins({ ended: 1, ends: [T0 + 40 * 86_400_000] });
+  assert.deepEqual([ended.state, ended.title], ['firing', '1 Claude login ended: log in again on the Accounts page']);
+  assert.equal(logins({ ends: [] }).state, 'clear', 'a login whose end Claude Code does not give is not called ending');
+  assert.equal(logins({ checked: 0 }).state, 'unknown', 'Claude Code answered for none of them');
+  assert.equal(logins({ connected: 0, checked: 0 }).state, 'clear', 'no account connected: no login to end');
+  assert.equal(stateOf({}, 'claude-login', 'control', { accounts: { connected: 2, usable: 2 } }), 'unknown', 'the logins were not asked');
+  assert.equal(stateOf({}, 'claude-login', 'control', { accounts: null }), 'unknown');
+  // Like the other rules about this PC, it is judged while collection is paused.
+  assert.equal(of(evaluate(facts({}, { paused: true, accounts: { connected: 1, usable: 1, checked: 1, ended: 1, ends: [] } }), ALL_ON), 'claude-login', 'control').state, 'firing');
 });
 
 test('while nothing is read the estate is not judged: paused or without a source, only what is about this PC is', () => {
@@ -197,7 +212,7 @@ test('a rule setting: on or off and a limit inside the bounds; anything else is 
   // Every rule says what it is, and what it cannot see is said in words. What is not built is named.
   for (const r of RULES) { assert.ok(r.name.length > 3 && r.when.length > 20, r.id); assert.ok(/^[a-z-]+$/.test(r.id)); }
   assert.equal(new Set(RULES.map((r) => r.id)).size, RULES.length);
-  assert.ok(NOT_WATCHED.length >= 4 && NOT_WATCHED.every((n) => n.why.length > 20));
+  assert.ok(NOT_WATCHED.length >= 3 && NOT_WATCHED.every((n) => n.why.length > 20));
 });
 
 test('the words of a finding hold names, counts and times: never a price, and nothing the facts do not hold', () => {
@@ -207,7 +222,7 @@ test('the words of a finding hold names, counts and times: never a price, and no
     staleQuoted: [{ name: 'SX01Z6', ageS: 95.2 }], unhedged: { count: 2, oldestAt: T0 - 3_600_000, readAt: T0 }, critical: [{ type: 'WARDEN_ROW_TRIP', ts: T0 - 5000, seat: null }],
     login: { state: 'refused', hasPassword: true }, collectors: { total: 60, failing: 9, backedOff: 1 },
     seats: [seat({ held: ['SX01Z6', 'SX05Z6'], guardian: { sees: false, killed: true, quoteStop: true, heartbeatAgeMs: 400_000 } })],
-  }, { fault: 'the database failed (disk full); reads cannot be logged, so none are made', accounts: { connected: 5, usable: 0 }, master: 'c'.repeat(40) });
+  }, { fault: 'the database failed (disk full); reads cannot be logged, so none are made', accounts: { connected: 5, usable: 0, checked: 5, ended: 1, ends: [T0 + 3 * 86_400_000] }, master: 'c'.repeat(40) });
   // The link cannot be down while the rest is read, and a seat whose Guardian fired is not "dark" as well: their words are taken from other facts.
   const fs = [...evaluate(bad, ALL_ON).filter((f) => (f.subject.startsWith('aur') || f.subject === 'control') && f.rule !== 'link-down' && f.rule !== 'quoter-dark'),
     of(evaluate(facts({ seats: [seat({ held: ['SX01Z6', 'SX05Z6'] })] }), ALL_ON), 'quoter-dark', 'aur/MM'),

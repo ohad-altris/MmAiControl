@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import type { AccountId, AccountManager } from './accounts.js';
-import { isAccountId } from './accounts.js';
+import { ACCOUNT_IDS, isAccountId, parseAuthStatus } from './accounts.js';
 
 /** What the host needs from a pseudo-terminal. node-pty provides it; tests provide a fake. */
 export interface Pty {
@@ -89,6 +89,9 @@ const ASK_PROMPT = 'Answer the operator\'s question from the evidence cards, in 
 const ASK_FILE = /^ask-[0-9a-f-]{36}-\d\.txt$/;
 const ASK_OUTPUT = 2 * 1024 * 1024;
 const ASK_GIVE_UP = 9000;
+/** A check of an account: how long one run may take, and how much of what it prints is kept. */
+const CHECK_MS = 20_000;
+const CHECK_OUTPUT = 200_000;
 
 /** A plain file with one name, readable by this user only: what the Ask engine writes, and nothing put in its place. */
 function plainPrivateFile(path: string): boolean {
@@ -256,6 +259,8 @@ export class SessionHost {
       if (rec.kind === 'connect') this.records.delete(rec.id);
       else this.save();
       done();
+      // A login terminal that ended may have logged in, or out: Claude Code is asked at once.
+      if (rec.kind === 'connect' && !this.closing) void this.checkAccounts(rec.account).catch(() => { /* shown as not checked */ });
     });
     if (rec.kind === 'work') this.save();
   }
@@ -433,6 +438,56 @@ export class SessionHost {
     return { done, cancel: kill };
   }
 
+  private checking: Promise<void> | null = null;
+  private closing = false;
+  private readonly probes = new Set<Pty>();
+
+  /** One short run of Claude Code that prints and ends. At most `ms`; what it printed, or null when it could not be started. */
+  private probe(account: AccountId, args: readonly string[], ms: number): Promise<{ code: number | null; output: string } | null> {
+    let pty: Pty;
+    try { pty = this.o.spawn(this.o.claude, [...args], { cwd: this.o.accounts.askDir(), env: this.env(account), cols: 200, rows: 50 }); } catch { return Promise.resolve(null); }
+    this.probes.add(pty);
+    let output = '';
+    pty.onData((d) => { if (output.length < CHECK_OUTPUT) output += d; });
+    return new Promise((r) => {
+      let ended = false;
+      const end = (code: number | null): void => { if (ended) return; ended = true; clearTimeout(limit); this.probes.delete(pty); r({ code, output }); };
+      const limit = setTimeout(() => { try { pty.kill('SIGKILL'); } catch { /* gone */ } end(null); }, ms);
+      limit.unref();
+      pty.onExit(({ exitCode }) => { end(exitCode); });
+    });
+  }
+
+  /**
+   * Asks Claude Code about one connected account: whether its login stands and when it ends (`auth status`), and its own
+   * usage report (`/usage`, which makes no request to a model and costs nothing: measured 2026-12-16). Both are fixed
+   * arguments; the report runs with no tool, no MCP server, no history and the seat's rules, in the empty Ask folder.
+   * Each run is over in about a second and is ended after twenty; one account is asked at a time.
+   */
+  private async checkOne(account: AccountId): Promise<void> {
+    if (!this.o.accounts.connected(account)) return;
+    try { this.requireRules(); } catch { this.o.accounts.noteCheck(account, { auth: null, report: null, error: 'the deny rules of this seat changed: nothing is started' }); return; }
+    const auth = await this.probe(account, ['auth', 'status', '--json'], CHECK_MS);
+    const said = auth === null ? null : parseAuthStatus(auth.output);
+    // A login Claude Code calls ended is not asked for its usage: the run would only say "log in".
+    const report = said?.loggedIn === true ? await this.probe(account, ['-p', '/usage', '--tools', '', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--safe-mode', '--settings', this.o.denySettings], CHECK_MS) : null;
+    let text: string | null = null;
+    if (report) {
+      const from = report.output.indexOf('{'); const to = report.output.lastIndexOf('}');
+      try { const j = JSON.parse(report.output.slice(from, to + 1)) as Record<string, unknown>; if (typeof j['result'] === 'string' && j['is_error'] !== true) text = j['result'].slice(0, 20_000); } catch { /* not a report */ }
+    }
+    this.o.accounts.noteCheck(account, { auth: auth?.output ?? null, report: text, error: auth === null ? 'Claude Code could not be started' : auth.code === null ? 'Claude Code did not answer in time' : said === null ? 'the login status could not be read' : null });
+  }
+
+  /** Checks one account, or every connected one, one after the other. A check that is running is joined, not doubled. */
+  checkAccounts(only?: unknown): Promise<void> {
+    if (only !== undefined && !isAccountId(only)) throw new SessionError(400, 'unknown account');
+    if (this.checking) return this.checking;
+    const run = async (): Promise<void> => { for (const id of only === undefined ? ACCOUNT_IDS : [only]) { try { await this.checkOne(id); } catch { /* the next account is still asked */ } } };
+    this.checking = run().finally(() => { this.checking = null; });
+    return this.checking;
+  }
+
   /** Stops the session's own process and waits for it to end. A stopped session stays in the list. */
   async stop(id: string): Promise<void> {
     const live = this.live.get(id);
@@ -444,7 +499,8 @@ export class SessionHost {
   }
 
   async stopAll(): Promise<void> {
-    for (const pty of this.asks.keys()) { try { pty.kill('SIGKILL'); } catch { /* gone */ } }
+    this.closing = true;
+    for (const pty of [...this.asks.keys(), ...this.probes]) { try { pty.kill('SIGKILL'); } catch { /* gone */ } }
     await Promise.all([...this.live.keys()].map((id) => this.stop(id)));
   }
 

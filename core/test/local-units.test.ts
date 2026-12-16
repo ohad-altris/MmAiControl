@@ -315,7 +315,7 @@ test('usage readings: shapes, resets and what is unknown', () => {
 
 test('the recommended account has the most weekly room among those that can work', () => {
   const w = (usedPct: number | null, passed = false): Account['usage']['fiveHour'] => ({ usedPct, resetsAt: null, passed });
-  const a = (id: Account['id'], connected: boolean, week: number | null, five: number | null = 0, passed = false): Account => ({ id, label: id, connected, plan: null, shared: true, usage: { fiveHour: w(five), sevenDay: w(week, passed), readAt: 1 } });
+  const a = (id: Account['id'], connected: boolean, week: number | null, five: number | null = 0, passed = false): Account => ({ id, label: id, connected, login: { state: 'unknown', checkedAt: null, expiresAt: null, tier: null, error: null }, models: [], reportAt: null, plan: null, shared: true, usage: { fiveHour: w(five), sevenDay: w(week, passed), readAt: 1 } });
   assert.equal(recommend([a('a1', true, 100), a('a2', true, 81), a('a3', true, 23), a('a4', true, 40), a('a5', false, 0)]), 'a3');
   assert.equal(recommend([a('a1', true, 95), a('a2', true, 90)]), null, 'none below the weekly stop');
   assert.equal(recommend([a('a1', true, 10, 100), a('a2', true, 50, 0)]), 'a2', 'an account at its 5-hour limit is passed over');

@@ -23,11 +23,27 @@ import { NON_DISPLAY_IDS, SITES, type Site } from '../sites.js';
 import { cleanLine, cleaner, hasFigure, isKind, namesCrudeWide, noPaths, WITHHELD_NON_DISPLAY, type Kind, type Knowledge } from '../store/knowledge.js';
 
 /** The whole menu. A reading that is not one of these is not made. */
-export const TOOLS = ['estate', 'site', 'seats', 'positions', 'pnl', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'login', 'problems', 'incidents', 'collection', 'knowledge'] as const;
+export const TOOLS = ['estate', 'site', 'seats', 'positions', 'pnl', 'pnl_history', 'fills', 'activity', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline', 'changes', 'login', 'problems', 'incidents', 'incident', 'builds', 'accounts', 'collection', 'knowledge', 'glossary', 'document'] as const;
 export type Tool = (typeof TOOLS)[number];
-export const SITE_TOOLS: readonly Tool[] = ['site', 'positions', 'fills', 'books', 'hunters', 'rolls', 'volbot', 'reference'];
+export const SITE_TOOLS: readonly Tool[] = ['site', 'positions', 'fills', 'activity', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'changes'];
+/** Readings that can be asked for a past moment (`at`): they are made from the history of the views, as the scrubber shows them. */
+export const AT_TOOLS: readonly Tool[] = ['estate', 'site', 'seats', 'positions', 'pnl', 'pnl_history', 'fills', 'activity', 'books', 'hunters', 'rolls', 'volbot', 'reference', 'timeline'];
+const SEATS = ['MM', 'SP_SECTORS', 'CREDIT_FUTURES', 'ROLL', 'CRYPTO_CFE'] as const;
 
-export interface Request { readonly tool: Tool; readonly site?: Site; readonly query?: string; readonly kind?: Kind }
+export interface Request {
+  readonly tool: Tool; readonly site?: Site; readonly query?: string; readonly kind?: Kind;
+  /** A past moment (epoch ms, a whole second) for the readings of AT_TOOLS. */
+  readonly at?: number;
+  /** `changes`: the earlier and the later moment; without `to` the later one is now. */
+  readonly from?: number; readonly to?: number;
+  readonly seat?: string; readonly strategy?: string; readonly instrument?: string; readonly minutes?: number;
+  /** `incident`: its number. `document`: the document and the line to read from. */
+  readonly id?: number; readonly line?: number;
+  /** The part of a long reading: 1 is the first. */
+  readonly part?: number;
+}
+/** What the estate tools hand in beside the views: readings that are not of the estate. */
+export interface More { readonly accounts?: () => readonly string[] }
 
 export interface Card {
   readonly id: string;
@@ -41,7 +57,7 @@ export interface Card {
   readonly stale: boolean;
   readonly lines: readonly string[];
   /** Where a person can see the same thing. */
-  readonly page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge' | 'incidents';
+  readonly page: 'estate' | 'sites' | 'seats' | 'trading' | 'reference' | 'timeline' | 'access' | 'settings' | 'knowledge' | 'incidents' | 'development' | 'accounts';
   readonly doc: { readonly id: number; readonly from: number; readonly path: string } | null;
   readonly cut: boolean;
 }
@@ -251,12 +267,15 @@ function collectionLine(o: Record<string, unknown>): string {
 }
 
 /** One reading from the menu. Throws AskError for a request that is not on it. */
-export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Draft[] {
+export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, more: More = {}): Draft[] {
   const site = req.site;
+  const at = req.at;
+  /** A view as it is now, or as it was written down at the moment asked for. The shape is the same; the history refuses a moment nobody was looking at. */
+  const then = (name: string, q: Record<string, unknown>): Record<string, unknown> => live.replay(name, q, at);
   if (SITE_TOOLS.includes(req.tool) && (site === undefined || !SITES.includes(site))) throw new AskError(400, `${req.tool} needs a site`);
   switch (req.tool) {
     case 'estate': {
-      const o = live.overview();
+      const o = at === undefined ? live.overview() : then('overview', {});
       const lines = [collectionLine(o)];
       const stamps: Stamp[] = [];
       for (const s of arr(o['sites'])) { const r = siteLines(s); lines.push(...r.lines); if (s['verdict'] !== 'not read') stamps.push(...r.stamps); }
@@ -271,7 +290,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: 'Collection: state and rates', stamp: { at: typeof o['now'] === 'number' ? o['now'] : null, stale: false }, lines, page: 'settings' }];
     }
     case 'site': {
-      const d = live.siteDetail(site);
+      const d = at === undefined ? live.siteDetail(site) : then('site', { site });
       const base = siteLines(d);
       const lines = [...base.lines];
       for (const sv of arr(d['services'])) {
@@ -297,7 +316,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `Site ${String(site)}: detail`, stamp: worst(d['verdict'] === 'not read' ? [] : [...base.stamps, ...more]), lines, page: 'sites' }];
     }
     case 'seats': {
-      const v = live.seats();
+      const v = at === undefined ? live.seats() : then('seats', {});
       const lines: string[] = [];
       const stamps: Stamp[] = [];
       for (const s of arr(v['seats'])) {
@@ -307,14 +326,14 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
         stamps.push(stamp(s['windowsStamp']), stamp(s['gatewayStamp']), stamp(s['positionsStamp']));
         // What the login adds dates the card too, where it was read: a card with an old own book is not a fresh card.
         for (const [value, at] of [['trader', 'traderStamp'], ['blackout', 'blackoutStamp'], ['guardian', 'guardianStamp'], ['book', 'bookStamp']] as const) if (s[value] !== null && s[value] !== undefined) stamps.push(stamp(s[at]));
-        lines.push(`seat ${str(s['group'])} at ${str(s['site'])}: ${num(s['windows'])} windows connected${old(stamp(s['windowsStamp']))}; gateway ${g['open'] === true ? 'open' : g['open'] === false ? 'CLOSED' : 'not read'}${g['siteDisabled'] === true ? ' (site disabled)' : ''}${old(stamp(s['gatewayStamp']))}; P&L ${num(p['total'])}; open positions ${num(s['openPositions'])}${oldIf(s['positionsStamp'])}; quoting ${num(q['both'])} two-sided, ${num(q['one'])} one-sided; fills ${num(s['fills'])}, the most recent at ${utc(s['lastFillAt'])}`);
+        lines.push(`seat ${str(s['group'])} at ${str(s['site'])}: ${num(s['windows'])} windows connected${old(stamp(s['windowsStamp']))}; gateway ${g['open'] === true ? 'open' : g['open'] === false ? 'CLOSED' : 'not read'}${g['siteDisabled'] === true ? ' (site disabled)' : ''}${old(stamp(s['gatewayStamp']))}; P&L of the instruments it owns ${num(p['total'])}; open positions ${num(s['openPositions'])}${oldIf(s['positionsStamp'])}; quoting ${num(q['both'])} two-sided, ${num(q['one'])} one-sided; fills ${num(s['fills'])}, the most recent at ${utc(s['lastFillAt'])}`);
         // What the read-only login adds. Without it these are "not read", and nothing is said in their place.
         const tr = s['trader'] === null || s['trader'] === undefined ? null : obj(s['trader']);
         const bl = s['blackout'] === null || s['blackout'] === undefined ? null : obj(s['blackout']);
         const gd = s['guardian'] === null || s['guardian'] === undefined ? null : obj(s['guardian']);
         const bk = s['book'] === null || s['book'] === undefined ? null : obj(s['book']);
         lines.push(`  TRADER ${tr === null ? 'not read' : `site ${tr['site'] === true ? 'on' : tr['site'] === false ? 'OFF' : 'not read'}, seat ${tr['seat'] === true ? 'on' : tr['seat'] === false ? 'OFF' : 'not read'}${tr['by'] ? ` (set by ${str(tr['by'])} at ${utc(tr['at'])})` : ''}`}${oldIf(tr === null ? null : s['traderStamp'])}; blackout switch ${bl === null ? 'not read' : `${bl['enabled'] === true ? 'on' : bl['enabled'] === false ? 'off' : 'not read'}${bl['locked'] === true ? ', a window is ON now' : bl['locked'] === false ? ', no window is on' : ', whether a window is on was not read'}`}${oldIf(bl === null ? null : s['blackoutStamp'])}; Guardian watchdog ${gd === null ? 'not read' : gd['present'] === true ? 'sees the seat' : gd['present'] === false ? 'does NOT see the seat' : 'has no session for the seat'}${oldIf(gd === null ? null : s['guardianStamp'])}; hedge-auto ${yes(s['hedgeAuto'])}`);
-        lines.push(`  the seat's own book: ${bk === null ? `not read${s['bookError'] ? ` (${str(s['bookError'])})` : ''}` : `total ${num(bk['total'])} (realised ${num(bk['realised'])}, unrealised ${num(bk['unrealised'])}), ${num(bk['open'])} open positions`}${oldIf(bk === null ? null : s['bookStamp'])}`);
+        lines.push(`  the seat's own book (the P&L of its own executions): ${bk === null ? `not read${s['bookError'] ? ` (${str(s['bookError'])})` : ''}` : `total ${num(bk['total'])} (realised ${num(bk['realised'])}, unrealised ${num(bk['unrealised'])}), ${num(bk['open'])} open positions`}${oldIf(bk === null ? null : s['bookStamp'])}`);
         const why = Array.isArray(s['reasons']) ? s['reasons'].filter((x): x is string => typeof x === 'string') : [];
         if (why.length) lines.push(`  not quoting; what was read that explains it: ${why.join('; ')}`);
       }
@@ -326,7 +345,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: 'Seats: every seat', stamp: worst(stamps), lines: lines.length ? lines : ['no seat has been read'], page: 'seats' }];
     }
     case 'positions': {
-      const v = live.positions(site, 'physical');
+      const v = at === undefined ? live.positions(site, 'physical') : then('positions', { site, book: 'physical' });
       const rows = arr(v['rows']);
       const open = rows.filter((r) => ['netFutures', 'netEtf', 'netRevcon', 'netRevconStock'].some((k) => typeof r[k] === 'number' && r[k] !== 0));
       const rest = rows.filter((r) => !open.includes(r)).sort((a, b) => Math.abs(Number(b['total']) || 0) - Math.abs(Number(a['total']) || 0));
@@ -343,28 +362,148 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `Positions at ${String(site)} (physical book)`, stamp: worst([stamp(v['stamp']), ...un]), lines, page: 'trading' }];
     }
     case 'pnl': {
-      const v = live.pnl();
-      const lines: string[] = [];
+      const v = at === undefined ? live.pnl() : then('pnl', {});
+      // Meridian stamps a physical row with the seat that OWNS the instrument, not the seat that traded it: the split below is by owner.
+      const lines: string[] = ['US dollars; Meridian\'s own figures, first-in-first-out over its whole ledger, not the day\'s P&L. The split is by the seat that owns each instrument, whoever traded it: a seat\'s own P&L is "the seat\'s own book" in the seats and books readings, and differs from this by design.'];
       const stamps: Stamp[] = [];
       for (const s of arr(v['sites'])) {
         if (s['verdict'] === 'not read') { lines.push(`site ${str(s['site'])}: not read`); continue; }
         const p = obj(s['pnl']);
         stamps.push(stamp(s['stamp']));
         lines.push(`site ${str(s['site'])}: total ${num(p['total'])} (realised ${num(p['realised'])}, unrealised ${num(p['unrealised'])}, basis ${num(p['basis'])})${old(stamp(s['stamp']))}${s['error'] ? `; reading failed: ${str(s['error'])}` : ''}`);
-        for (const b of arr(s['bySeat'])) lines.push(`  seat ${str(b['group'])}: total ${num(b['total'])} (realised ${num(b['realised'])}, unrealised ${num(b['unrealised'])}) over ${num(b['positions'])} positions`);
+        for (const b of arr(s['bySeat'])) lines.push(`  instruments owned by seat ${str(b['group'])}: total ${num(b['total'])} (realised ${num(b['realised'])}, unrealised ${num(b['unrealised'])}) over ${num(b['positions'])} positions`);
       }
-      return [{ title: 'P&L: every site, by seat', stamp: worst(stamps), lines: lines.length ? lines : ['no P&L has been read'], page: 'trading' }];
+      return [{ title: 'P&L: every site, by the seat that owns the instrument', stamp: worst(stamps), lines: lines.length > 1 ? lines : ['no P&L has been read'], page: 'trading' }];
     }
     case 'fills': {
-      const v = live.fills({ site, limit: 40 });
-      const rows = arr(v['rows']);
-      const info = arr(v['sites']).find((s) => s['site'] === site) ?? {};
-      const lines = [`fills at ${String(site)}, session ${str(info['sessionDate'])}: ${num(info['total'])} in all; the latest ${rows.length} follow, newest first${info['error'] ? `; reading failed: ${str(info['error'])}` : ''}`];
-      for (const r of rows) lines.push(`  ${utc(r['ts'])} ${str(r['side'])} ${num(r['qty'])} ${str(r['symbol'])} at ${num(r['price'], 4)} on ${str(r['venue'])}; seat ${str(r['seat'])}; strategy ${str(r['strategy'])}`);
-      return [{ title: `Fills at ${String(site)}`, stamp: stamp(info['stamp']), lines, page: 'trading' }];
+      // The filters by seat and strategy run in the database; an instrument is picked out of the latest 500 that pass them.
+      const q = { site, ...(req.seat !== undefined ? { seat: req.seat } : {}), ...(req.strategy !== undefined ? { strategy: req.strategy } : {}), limit: req.instrument !== undefined ? 500 : 120 };
+      const v = at === undefined ? live.fills(q) : then('fills', q);
+      const want = req.instrument?.toUpperCase();
+      const all = arr(v['rows']);
+      const rows = want === undefined ? all : all.filter((r) => typeof r['symbol'] === 'string' && r['symbol'].toUpperCase() === want);
+      const info = arr(v['sites']).find((x) => x['site'] === site) ?? {};
+      const said = [req.seat ? `seat ${req.seat}` : '', req.strategy ? `strategy ${req.strategy}` : '', want ? `instrument ${want}` : ''].filter(Boolean).join(', ');
+      const shown = rows.slice(0, 80);
+      const lines = [`fills at ${String(site)}${said ? ` (${said})` : ''}${at === undefined ? `, session ${str(info['sessionDate'])}: ${num(info['total'])} in all at the site` : ''}; ${shown.length} listed, newest first${rows.length > shown.length ? `, ${rows.length - shown.length} more match and are NOT listed` : ''}${v['more'] === true ? '; there are OLDER fills beyond what was searched' : ''}${info['error'] ? `; reading failed: ${str(info['error'])}` : ''}`];
+      // What the listed and matching rows add up to: quantities and counts, the desk's own.
+      const tally = (key: (r: Record<string, unknown>) => string): string => { const m = new Map<string, { n: number; q: number }>(); for (const r of rows) { const k = key(r); const x = m.get(k) ?? { n: 0, q: 0 }; x.n += 1; x.q += typeof r['qty'] === 'number' ? r['qty'] : 0; m.set(k, x); } return [...m.entries()].sort((a, b) => b[1].q - a[1].q).slice(0, 12).map(([k, x]) => `${k} ${x.n} fills, quantity ${num(x.q)}`).join('; '); };
+      if (rows.length > 0) {
+        lines.push(`  by side: ${tally((r) => str(r['side']))}`, `  by seat: ${tally((r) => str(r['seat']))}`, `  by strategy: ${tally((r) => str(r['strategy']))}`);
+        if (want === undefined) lines.push(`  by instrument: ${tally((r) => str(r['symbol']))}`);
+        lines.push(`  from ${utc(rows[rows.length - 1]?.['ts'])} to ${utc(rows[0]?.['ts'])}`);
+      }
+      for (const r of shown) lines.push(`  ${utc(r['ts'])} ${str(r['side'])} ${num(r['qty'])} ${str(r['symbol'])} at ${num(r['price'], 4)} on ${str(r['venue'])}; seat ${str(r['seat'])}; strategy ${str(r['strategy'])}`);
+      // A list of a past moment has no reading time of its own: it is dated by the moment.
+      return [{ title: `Fills at ${String(site)}${said ? `: ${said}` : ''}`, stamp: at === undefined ? stamp(info['stamp']) : { at, stale: false }, lines, page: 'trading' }];
+    }
+    case 'pnl_history': {
+      // The P&L of each site through the last twelve hours before the moment, as the Core sampled it: the series behind the skyline.
+      const v = at === undefined ? live.pnl() : then('pnl', {});
+      const lines: string[] = ['P&L of each site over the twelve hours before the reading, in US dollars, as this application sampled the site total. A seat has no series of its own.'];
+      const stamps: Stamp[] = [];
+      const hm = (ms: unknown): string => utc(ms).slice(11, 16);
+      for (const x of arr(v['sites'])) {
+        if (site !== undefined && x['site'] !== site) continue;
+        if (x['verdict'] === 'not read') { lines.push(`site ${str(x['site'])}: not read`); continue; }
+        const pts = arr(x['series']).filter((p) => typeof p['ts'] === 'number' && typeof p['value'] === 'number') as { ts: number; value: number }[];
+        stamps.push(stamp(x['stamp']));
+        if (pts.length < 2) { lines.push(`site ${str(x['site'])}: fewer than two samples are kept`); continue; }
+        const first = pts[0] as { ts: number; value: number }; const last = pts[pts.length - 1] as { ts: number; value: number };
+        const hi = pts.reduce((a, p) => (p.value > a.value ? p : a)); const lo = pts.reduce((a, p) => (p.value < a.value ? p : a));
+        lines.push(`site ${str(x['site'])}: ${pts.length} samples from ${utc(first.ts)} to ${utc(last.ts)}; first sample ${num(first.value)}, newest sample ${num(last.value)}, change ${num(last.value - first.value)}; highest ${num(hi.value)} at ${hm(hi.ts)}, lowest ${num(lo.value)} at ${hm(lo.ts)}${old(stamp(x['stamp']))}`);
+        const moves = pts.slice(1).map((p, i) => ({ from: pts[i] as { ts: number; value: number }, to: p, d: p.value - (pts[i] as { value: number }).value })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6).filter((m) => m.d !== 0);
+        for (const m of moves) lines.push(`  largest moves: ${num(m.d)} between ${hm(m.from.ts)} and ${hm(m.to.ts)} (a gap between samples longer than a few minutes means the application was not reading then)`.replace(/ \(a gap.*$/, m.to.ts - m.from.ts > 600_000 ? ' (the application was not sampling for part of this stretch)' : ''));
+        // About one line an hour, so the shape of the day can be read.
+        const step = Math.max(1, Math.floor(pts.length / 12));
+        lines.push(`  through the day: ${pts.filter((_, i) => i % step === 0 || i === pts.length - 1).map((p) => `${hm(p.ts)} ${num(p.value)}`).join(', ')}`);
+      }
+      return [{ title: `P&L through the day${site ? ` at ${site}` : ''}`, stamp: worst(stamps), lines, page: 'trading' }];
+    }
+    case 'activity': {
+      // The desk's own resting quantity on each side of one instrument, and its own fills of it: quantities and times, never a price.
+      const id = live.instrumentOf(site, req.instrument);
+      if (id === null) throw new AskError(400, 'activity needs an instrument: its symbol as the positions reading writes it');
+      const v = live.ribbon(site, id, at, req.minutes ?? 30);
+      const hm = (ms: unknown): string => utc(ms).slice(11, 16);
+      const lines = [`${str(v['symbol'])} at ${String(site)}, from ${utc(v['from'])} to ${utc(v['to'])}: the desk's own resting quantity on each side and its own fills. No price is part of this reading.`];
+      if (v['withheld'] === true) lines.push('  this instrument is withheld: nothing of it is read');
+      else {
+        const columns = Array.isArray(v['columns']) ? (v['columns'] as number[]) : []; const cols = Array.isArray(v['cols']) ? (v['cols'] as ({ bidQty: number | null; askQty: number | null } | null)[]) : [];
+        const byMinute = new Map<string, { n: number; read: number; bid: number; ask: number; sides: number }>();
+        columns.forEach((t, i) => { const k = hm(t); const m = byMinute.get(k) ?? { n: 0, read: 0, bid: 0, ask: 0, sides: 0 }; m.n += 1; const c = cols[i]; if (c) { m.read += 1; if (c.bidQty !== null && c.askQty !== null) { m.sides += 1; m.bid += c.bidQty; m.ask += c.askQty; } } byMinute.set(k, m); });
+        const unread = [...byMinute.values()].filter((m) => m.read === 0).length;
+        lines.push(`  ${byMinute.size} minutes, ${unread} of them not read${v['known'] === true ? '' : '; the instrument rested nothing and had no fill in what was read'}`);
+        for (const [k, m] of byMinute) lines.push(`  ${k}  ${m.read === 0 ? 'not read' : m.sides === 0 ? 'resting, sides not kept' : `buy side ${num(m.bid / m.sides, 0)}, sell side ${num(m.ask / m.sides, 0)}${m.bid > 0 && m.ask > 0 ? '' : m.bid + m.ask === 0 ? ' (nothing resting)' : ' (ONE side only)'}`}`);
+        const fills = arr(v['fills']);
+        lines.push(`  fills of the desk in the window: ${fills.length}${v['fillsLeftOut'] ? `, ${num(v['fillsLeftOut'])} more NOT listed` : ''}${v['fillsCut'] === true ? '; the search stopped before the start of the window' : ''}`);
+        for (const x of fills.slice(-60)) lines.push(`  ${utc(x['ts'])} ${str(x['side'])} ${num(x['qty'])}; seat ${str(x['seat'])}; strategy ${str(x['strategy'])}`);
+      }
+      const rp = obj(v['replay']);
+      return [{ title: `Activity of ${str(v['symbol'])} at ${String(site)}`, stamp: { at: typeof v['to'] === 'number' ? v['to'] : null, stale: at !== undefined && rp['covered'] === false }, lines, page: 'trading' }];
+    }
+    case 'changes': {
+      // What a site's readings said at two moments, and the lines that differ. Made from the history of the views.
+      if (req.from === undefined) throw new AskError(400, 'changes needs from: the earlier moment');
+      const side = (t: number | undefined): Map<string, string> => {
+        const m = new Map<string, string>();
+        for (const tool of ['site', 'seats', 'positions', 'reference', 'hunters'] as const) {
+          for (const d of gather({ tool, ...(SITE_TOOLS.includes(tool) ? { site: site as Site } : {}), ...(t === undefined ? {} : { at: t }) }, live, knowledge)) {
+            for (const raw of d.lines) {
+              // How old a reading was is not a change of the estate.
+              const l = raw.replace(/ \((?:OLD, read [^)]*|not read)\)/g, '').trimEnd();
+              if (tool === 'seats' && !new RegExp(`\\b(?:at|site) ${String(site)}\\b`).test(l) && !/^\s/.test(l)) continue;
+              const key = `${tool}|${(/^(\s*[^:;]{1,70})[:;]/.exec(l)?.[1] ?? l.slice(0, 70)).trim()}`;
+              if (!m.has(key)) m.set(key, l.trim());
+            }
+          }
+        }
+        return m;
+      };
+      const a = side(req.from); const b = side(req.to);
+      const lines = [`${String(site)}: what the readings said at ${utc(req.from)} and ${req.to === undefined ? 'now' : `at ${utc(req.to)}`}. Only lines that differ are listed; figures that move all the time (P&L, counts of fills) differ on any two moments.`];
+      let n = 0;
+      for (const [k, was] of a) { const now = b.get(k); if (now === was) continue; n += 1; if (n > 60) continue; lines.push(now === undefined ? `  gone: ${was}` : `  was: ${was}`); if (now !== undefined) lines.push(`  now: ${now}`); }
+      for (const [k, now] of b) { if (a.has(k)) continue; n += 1; if (n <= 60) lines.push(`  new: ${now}`); }
+      if (n === 0) lines.push('  no line differs');
+      if (n > 60) lines.push(`  … ${n - 60} more differences are NOT listed`);
+      return [{ title: `Changes at ${String(site)}`, stamp: { at: req.to ?? Date.now(), stale: false }, lines, page: 'sites' }];
+    }
+    case 'incident': {
+      const v = live.incident(req.id);
+      const blind = v['source'] === 'off' || v['paused'] === true;
+      const since = typeof v['unknownSince'] === 'number' ? v['unknownSince'] : null;
+      const lines = [`incident ${num(v['id'])} [${str(v['severity'])}] ${str(v['title'])} (rule ${str(v['rule'])}${v['site'] ? `; site ${str(v['site'])}` : ''}${v['seat'] ? `; seat ${str(v['seat'])}` : ''})`,
+        `  opened ${utc(v['opened'])}; ${v['closed'] === null ? `OPEN${v['acked'] ? '; acknowledged by a person' : ''}; last seen ${utc(v['lastSeen'])}${since !== null ? `; NOT CHECKED since ${utc(since)}` : ''}${blind ? '; the Watcher is NOT judging now' : ''}` : `closed ${utc(v['closed'])} by ${str(v['closedBy'])}`}`];
+      for (const e of Array.isArray(v['evidence']) ? v['evidence'] as unknown[] : []) if (typeof e === 'string') lines.push(`  read: ${e}`);
+      const notes = arr(v['notes']);
+      lines.push(`  notes written by people: ${notes.length}`);
+      for (const x of notes) for (const [i, l] of str(x['text']).split('\n').slice(0, 12).entries()) lines.push(i === 0 ? `  ${utc(x['ts'])}: ${l}` : `      ${l}`);
+      const dg = v['diagnosis'] === null ? null : obj(v['diagnosis']);
+      lines.push(`  first diagnosis by the AI: ${dg === null ? 'none was asked' : dg['answer'] ? `given ${utc(dg['at'])}; it is an AI's reading of the evidence above, not a reading itself` : str(dg['state'])}`);
+      if (dg?.['answer']) for (const l of str(dg['answer']).split('\n').slice(0, 40)) lines.push(`      ${l}`);
+      return [{ title: `Incident ${num(v['id'])}`, stamp: { at: typeof v['closed'] === 'number' ? v['closed'] : since ?? (typeof v['now'] === 'number' ? v['now'] : null), stale: v['closed'] === null && (blind || since !== null) }, lines, page: 'incidents' }];
+    }
+    case 'builds': {
+      const v = live.builds();
+      const master = v['master'] === null || v['master'] === undefined ? null : obj(v['master']);
+      const lines = [`master of the MarketMaking clone on this PC: ${master ? `${str(master['sha']).slice(0, 9)}, as this PC's clone last had it` : 'not read'}. A box takes master only at a launch.`];
+      const stamps: Stamp[] = [];
+      for (const x of arr(v['sites'])) {
+        if (x['verdict'] === 'not read') { lines.push(`site ${str(x['site'])}: not read`); continue; }
+        const sv = arr(x['services']);
+        const shas = [...new Set(sv.map((b) => (typeof b['sha'] === 'string' ? b['sha'].slice(0, 9) : null)).filter((b): b is string => b !== null))];
+        lines.push(`site ${str(x['site'])}: ${shas.length === 0 ? 'no build read' : shas.length === 1 ? `every service read is on ${shas[0] as string}${master && typeof master['sha'] === 'string' ? (master['sha'].startsWith(shas[0] as string) ? ', which is master' : ', which is NOT master') : ''}` : `services are on DIFFERENT builds: ${shas.join(', ')}`}`);
+        for (const b of sv) { stamps.push(stamp(b['stamp'])); lines.push(`  ${str(b['label'])}: ${typeof b['sha'] === 'string' ? b['sha'].slice(0, 9) : 'not read'}${b['dirty'] === true ? ' (built from a tree with uncommitted changes)' : ''}, built ${str(b['builtAt'])}${old(stamp(b['stamp']))}${b['error'] ? ` (reading failed: ${str(b['error'])})` : ''}`); }
+      }
+      return [{ title: 'Builds: what each box runs', stamp: worst(stamps), lines, page: 'development' }];
+    }
+    case 'accounts': {
+      const lines = more.accounts ? [...more.accounts()] : [];
+      return [{ title: 'Claude accounts: usage and room', stamp: { at: Date.now(), stale: false }, lines: lines.length ? lines : ['the accounts are not known to this reading'], page: 'accounts' }];
     }
     case 'books': {
-      const v = live.books(site);
+      const v = at === undefined ? live.books(site) : then('books', { site });
       const lines: string[] = [loginLine(v)];
       const stamps: Stamp[] = [];
       for (const b of arr(v['seats'])) {
@@ -396,7 +535,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `Books at ${String(site)}: each seat's own book, reconciliation, credit line`, stamp: worst(stamps), lines, page: 'trading' }];
     }
     case 'hunters': {
-      const v = live.hunters(site);
+      const v = at === undefined ? live.hunters(site) : then('hunters', { site });
       const stamps: Stamp[] = [];
       const h = obj(v['hunter']); const a = obj(v['auto']); const ha = obj(v['hedgeAuto']); const hu = obj(v['hunts']);
       const lines = [loginLine(v), `hunters${part(h, stamps)}: ${seen(h) ? `${arr(h['rows']).filter(framed).length} instruments, ${num(h['armed'])} armed, ${num(h['halted'])} halted, ${arr(h['rows']).filter((r) => typeof r['uncoveredNow'] === 'number' && r['uncoveredNow'] !== 0).length} with uncovered lots (${num(h['uncovered'])} lots in all)${unframed(arr(h['rows']), 'hunter')}` : 'not read'}`];
@@ -413,7 +552,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `Hunters at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
     }
     case 'rolls': {
-      const v = live.rolls(site);
+      const v = at === undefined ? live.rolls(site) : then('rolls', { site });
       const stamps: Stamp[] = [];
       const pr = obj(v['pairs']); const ck = obj(v['checks']); const rh = obj(v['hunter']); const hd = obj(v['hedge']);
       const lines = [loginLine(v), `roll pairs${part(pr, stamps)}: ${seen(pr) ? `${arr(pr['rows']).length}` : 'not read'}`];
@@ -428,7 +567,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `Rolls at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
     }
     case 'volbot': {
-      const v = live.volbot(site);
+      const v = at === undefined ? live.volbot(site) : then('volbot', { site });
       const stamps: Stamp[] = [];
       const vb = obj(v['volbot']); const ac = obj(v['autoCenter']); const rg = obj(v['regulation']);
       const lines = [loginLine(v), `VolBot${part(vb, stamps)}: ${seen(vb) ? `${arr(vb['rows']).filter(framed).length} instruments${unframed(arr(vb['rows']), 'VolBot')}` : 'not read'}`];
@@ -446,7 +585,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `VolBot, auto-centre and quoting obligation at ${String(site)}`, stamp: worst(stamps), lines, page: 'trading' }];
     }
     case 'reference': {
-      const v = live.reference(site);
+      const v = at === undefined ? live.reference(site) : then('reference', { site });
       const stamps: Stamp[] = [];
       const q = obj(v['quoters']); const cat = obj(v['catalogue']); const cy = obj(v['carry']); const cc = obj(v['carryChecks']); const mi = obj(v['maInt']); const sg = obj(v['stockGuards']); const cal = obj(v['calendar']); const bl = obj(v['blackout']); const tr = obj(v['trader']);
       const cards = arr(q['rows']);
@@ -479,7 +618,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       return [{ title: `Reference at ${String(site)}: configurations, carry, blackout`, stamp: worst(stamps), lines, page: 'reference' }];
     }
     case 'timeline': {
-      const v = live.timeline({ hours: 24, limit: MAX_TIMELINE_ROWS });
+      const v = at === undefined ? live.timeline({ hours: 24, limit: MAX_TIMELINE_ROWS }) : then('timeline', { hours: 24, limit: MAX_TIMELINE_ROWS });
       const rows = arr(v['rows']);
       const lines = [`events of the last 24 hours from every site, newest first: operator messages, executed hunts, configuration versions. ${rows.length} listed${v['more'] === true ? '; there are MORE that this card does not show' : ''}`];
       const stamps: Stamp[] = [];
@@ -527,17 +666,51 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge): Dr
       const q = typeof req.query === 'string' ? req.query.slice(0, 300) : '';
       // A passage that holds one word of a long question is noise, and everything on a card is sent to
       // the AI: when no passage holds every word, one must hold at least half of them to become a card.
-      const found = knowledge.search({ q, limit: 4, half: true, ...(req.kind ? { kind: req.kind } : {}) });
+      const found = knowledge.search({ q, limit: 8, half: true, ...(req.kind ? { kind: req.kind } : {}) });
       return found.hits.map((h) => ({
-        title: `${h.kind === 'record' ? 'Program record' : h.kind === 'runbook' ? 'Runbook' : h.kind === 'registry' ? 'Code registry' : 'Document'}: ${h.title}`,
+        title: `${KIND_SAYS[h.kind]}: ${h.title}`,
         stamp: { at: null, stale: false },
         lines: [`${h.source}/${h.path}, lines ${h.from} to ${h.to}${h.heading ? `, under "${h.heading}"` : ''}`, ...h.body.split('\n')],
         page: 'knowledge' as const,
         doc: { id: h.doc, from: h.from, path: `${h.source}/${h.path}` },
       }));
     }
+    case 'glossary': {
+      // The references first (the glossary, the catalogues, the definitions); when they hold nothing, every kind.
+      const q = typeof req.query === 'string' ? req.query.slice(0, 300) : '';
+      let found = knowledge.search({ q, limit: 6, half: true, kind: 'reference' });
+      if (found.hits.length === 0) found = knowledge.search({ q, limit: 4, half: true });
+      return found.hits.map((h) => ({
+        title: `${KIND_SAYS[h.kind]}: ${h.title}`, stamp: { at: null, stale: false },
+        lines: [`${h.source}/${h.path}, lines ${h.from} to ${h.to}${h.heading ? `, under "${h.heading}"` : ''}`, ...h.body.split('\n')],
+        page: 'knowledge' as const, doc: { id: h.doc, from: h.from, path: `${h.source}/${h.path}` },
+      }));
+    }
+    case 'document': {
+      // More of a document the index already holds, by the number a passage gave: never by a path.
+      const d = knowledge.doc(req.id ?? 0, req.line ?? 1);
+      if (!d) throw new AskError(400, 'no such document: give the id a knowledge passage named');
+      const text = d.text.slice(0, 160);
+      const to = d.from + text.length - 1;
+      return [{
+        title: `${KIND_SAYS[d.kind]}: ${d.title}`, stamp: { at: null, stale: false },
+        lines: [`${d.source}/${d.path}, lines ${d.from} to ${to} of ${d.lines}${to < d.lines ? `; ask for line ${to + 1} to read on` : '; this is the end of the document'}`, ...text],
+        page: 'knowledge' as const, doc: { id: d.id, from: d.from, path: `${d.source}/${d.path}` },
+      }];
+    }
     default: throw new AskError(400, 'no such reading');
   }
+}
+
+const KIND_SAYS: Readonly<Record<Kind, string>> = { record: 'Program record', runbook: 'Runbook', registry: 'Code registry', doc: 'Document', reference: 'Reference' };
+
+/** A moment as a chat writes it: a date and a time in UTC, like 2026-12-16T14:30Z. Whole seconds; null when it is not one. */
+export function moment(v: unknown): number | null {
+  if (typeof v !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d{1,3})?\s?(?:Z|UTC)?$/.exec(v.trim());
+  if (!m) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0));
+  return Number.isFinite(t) && new Date(t).getUTCDate() === Number(m[3]) && Number(m[4]) < 24 && Number(m[5]) < 60 ? t : null;
 }
 
 /** Reads a request written by the AI (or by anyone). Only what is on the menu comes out. */
@@ -545,15 +718,41 @@ export function parseRequest(raw: unknown): Request | null {
   const r = obj(raw);
   const tool = r['tool'];
   if (typeof tool !== 'string' || !(TOOLS as readonly string[]).includes(tool)) return null;
+  const t = tool as Tool;
   const site = r['site'];
-  const okSite = typeof site === 'string' && (SITES as readonly string[]).includes(site) ? (site as Site) : undefined;
-  if (SITE_TOOLS.includes(tool as Tool) && !okSite) return null;
-  if (tool === 'knowledge') {
+  const okSite = typeof site === 'string' && (SITES as readonly string[]).includes(site.toLowerCase()) ? (site.toLowerCase() as Site) : undefined;
+  if (SITE_TOOLS.includes(t) && !okSite) return null;
+  const whole = (v: unknown, min: number, max: number): number | undefined => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : typeof v === 'string' && /^\d{1,9}$/.test(v) && Number(v) >= min && Number(v) <= max ? Number(v) : undefined);
+  const given = (k: string): boolean => r[k] !== undefined && r[k] !== null && r[k] !== '';
+  // A moment that was given and cannot be read is refused: a reading of now must never pass for one of then.
+  const when = (k: string): number | undefined | null => (!given(k) ? undefined : moment(r[k]));
+  // A reading that is always about now takes no moment: asked with one, it is refused, never answered as of now.
+  if (given('at') && !AT_TOOLS.includes(t)) return null;
+  const part = whole(r['part'], 1, 20);
+  const tail = part !== undefined && part > 1 ? { part } : {};
+  if (t === 'knowledge' || t === 'glossary') {
     const q = typeof r['query'] === 'string' ? r['query'].replace(/[^\p{L}\p{N} _.-]/gu, ' ').trim().slice(0, 200) : '';
     if (q.length < 2) return null;
-    return { tool, query: q, ...(isKind(r['kind']) ? { kind: r['kind'] } : {}) };
+    return { tool: t, query: q, ...(t === 'knowledge' && isKind(r['kind']) ? { kind: r['kind'] } : {}) };
   }
-  return SITE_TOOLS.includes(tool as Tool) ? { tool: tool as Tool, site: okSite as Site } : { tool: tool as Tool };
+  if (t === 'document') { const id = whole(r['id'], 1, 999_999_999); if (id === undefined) return null; return { tool: t, id, line: whole(r['line'], 1, 9_999_999) ?? 1 }; }
+  if (t === 'incident') { const id = whole(r['id'], 1, 999_999_999); return id === undefined ? null : { tool: t, id }; }
+  if (t === 'changes') {
+    const from = when('from'); const to = when('to');
+    if (typeof from !== 'number' || to === null || (to !== undefined && to <= from)) return null;
+    return { tool: t, site: okSite as Site, from, ...(to !== undefined ? { to } : {}), ...tail };
+  }
+  const at = AT_TOOLS.includes(t) ? when('at') : undefined;
+  if (at === null) return null;
+  const out: { -readonly [K in keyof Request]: Request[K] } = { tool: t, ...(okSite && (SITE_TOOLS.includes(t) || t === 'pnl_history') ? { site: okSite } : {}), ...(at !== undefined ? { at } : {}), ...tail };
+  const symbol = (v: unknown): string | undefined => (typeof v === 'string' && /^[A-Za-z0-9_. -]{1,24}$/.test(v.trim()) && /[A-Za-z]/.test(v) ? v.trim() : undefined);
+  if (t === 'fills') {
+    if (given('seat')) { const seat = typeof r['seat'] === 'string' ? SEATS.find((x) => x === (r['seat'] as string).toUpperCase()) : undefined; if (!seat) return null; out.seat = seat; }
+    if (given('strategy')) { if (typeof r['strategy'] !== 'string' || !/^[\w.:-]{1,40}$/.test(r['strategy'])) return null; out.strategy = r['strategy']; }
+    if (given('instrument')) { const i = symbol(r['instrument']); if (!i) return null; out.instrument = i; }
+  }
+  if (t === 'activity') { const i = symbol(r['instrument']); if (!i) return null; out.instrument = i; const m = whole(r['minutes'], 5, 60); if (m !== undefined) out.minutes = m; }
+  return out;
 }
 
 const WORDS: readonly [Tool, RegExp][] = [
@@ -593,24 +792,34 @@ export function plan(question: string, readSites: readonly Site[]): Request[] {
 
 /** What each reading is, as a Claude Code chat is told it. The names are the menu; nothing else can be asked for. */
 export const READINGS: Readonly<Record<Tool, string>> = {
-  estate: 'Every site of the estate in one reading: verdict, link, engine, build, P&L total, open positions, fills today, quoting.',
+  estate: 'Every site of the estate in one reading: verdict, link, engine, build, P&L total, open positions, fills today, quoting. Start here for "how is the desk".',
   site: 'One site in detail (give site): each service, engine, clock, dead-man, unhedged lots, quoting, this application\'s own readings of it.',
   seats: 'Every seat: its windows, its site, whether it is connected, the dead-man; with the login also TRADER, blackout, Guardian presence, the seat\'s own book, and what explains a seat that is not quoting.',
   positions: 'The physical book of one site (give site): the open positions of the desk, by instrument and seat.',
-  pnl: 'P&L by site and by seat: total, realised, unrealised.',
-  fills: 'The latest fills of the desk at one site (give site): time, seat, strategy, side, quantity, the desk\'s own fill price.',
+  pnl: 'P&L by site in US dollars (Meridian\'s figures over its whole ledger, not the day\'s P&L): total, realised, unrealised, and the split by the seat that owns each instrument. A seat\'s own P&L is its own book: see seats or books.',
+  pnl_history: 'P&L of each site through the last twelve hours (site is optional): first, last, high, low, the largest moves and the shape of the day. Use it for "when did we make or lose it".',
+  fills: 'The desk\'s own fills at one site (give site), newest first, with totals by side, seat, strategy and instrument. Optional filters: seat, strategy, instrument (a symbol).',
+  activity: 'One instrument at one site (give site and instrument, a symbol; minutes 5 to 60, default 30): the desk\'s own resting quantity on each side minute by minute, and its own fills. Shows when a quote was one-sided or gone. No price.',
   books: 'One site (give site): each seat\'s own book as Meridian keeps it, the books against the physical position, the credit line, the position check against the clearer, forward bookings, OTC deals.',
   hunters: 'One site (give site): hunter state per instrument, automatic thresholds, hedge-auto per seat, and the executed hunts.',
   rolls: 'One site (give site): roll pairs and their versions, roll checks, roll hunter, roll hedge.',
   volbot: 'One site (give site): VolBot state per instrument, auto-centre, and the quoting-obligation state.',
   reference: 'One site (give site): quoter configurations and whether the engine took them, carry and its checks, MA-INT, stock guards, TRADER, blackout and its calendar.',
-  timeline: 'The last 24 hours of events from every site, newest first: operator messages, executed hunts, configuration versions.',
+  timeline: 'Twenty-four hours of events from every site, newest first: operator messages, executed hunts, configuration versions.',
+  changes: 'One site (give site and from; to is optional, default now): the lines of its readings that differ between two moments: services, flags, seats, positions, configurations, hunters. Use it for "what changed since".',
   login: 'Whether this application\'s read-only login and database role work at each site.',
   problems: 'This application\'s own failed or refused reads of the estate, from its access log.',
   incidents: 'The incidents the Watcher\'s fixed rules opened: those open now with what was read, and those closed in the last day.',
+  incident: 'One incident whole (give id, its number): what was read, the notes people wrote, and the first diagnosis if one was made.',
+  builds: 'The build each service of each box runs, whether the services of a box agree, and whether it is master.',
+  accounts: 'The Claude accounts of this application: which are connected, and how much of the five-hour and weekly limits each has used.',
   collection: 'Whether collection is running or paused, since when, and how often each thing is read.',
-  knowledge: 'Search the desk\'s records, runbooks, code registries and documents (give query: a few words; kind is optional).',
+  knowledge: 'Search the desk\'s records, runbooks, references, code registries and documents (give query: a few words; kind is optional). Each passage names its document id.',
+  glossary: 'What a term, an alert, a parameter, a table or a route of the desk\'s systems means (give query): the glossary, the catalogues and the definitions first.',
+  document: 'Read on in a document a passage named (give id, the document id, and line, where to start): 160 lines at a time.',
 };
+/** Beside the readings: what the estate tools tell Claude Code about asking for them. */
+export const READING_NOTES = 'Times are UTC. A past moment is written like 2026-12-16T14:30Z; the history goes back seven days and has gaps where the application was not running. A long reading says when it was cut: ask again with part 2.';
 
 const MAX_READING_LINES = 220;
 const MAX_READING_CHARS = 24_000;
@@ -620,28 +829,36 @@ const MAX_READING_CHARS = 24_000;
  * views the Core already holds: nothing is asked of a box for it. Every line goes through the same
  * cleaning as an evidence card, and an old reading says so in its first line.
  */
-export function reading(raw: unknown, live: LiveEstate, knowledge: Knowledge): { ok: boolean; tool: string; site: string | null; query: string | null; text: string } {
+export function reading(raw: unknown, live: LiveEstate, knowledge: Knowledge, more: More = {}): { ok: boolean; tool: string; site: string | null; query: string | null; text: string } {
   const r = obj(raw);
-  const named = { tool: typeof r['tool'] === 'string' ? r['tool'].slice(0, 40) : '', site: typeof r['site'] === 'string' ? r['site'].slice(0, 10) : null, query: typeof r['query'] === 'string' ? r['query'].slice(0, 200) : null };
+  const asked = [typeof r['query'] === 'string' ? r['query'] : '', ...['at', 'from', 'to', 'seat', 'strategy', 'instrument', 'id', 'line', 'part'].filter((k) => r[k] !== undefined && r[k] !== null && r[k] !== '').map((k) => `${k} ${String(r[k]).slice(0, 40)}`)].filter(Boolean).join(', ');
+  const named = { tool: typeof r['tool'] === 'string' ? r['tool'].slice(0, 40) : '', site: typeof r['site'] === 'string' ? r['site'].slice(0, 10) : null, query: asked ? asked.slice(0, 200) : null };
   const req = parseRequest(raw);
-  if (!req) return { ok: false, ...named, text: `That reading is not on the menu, or it lacks what it needs. The menu: ${TOOLS.join(', ')}. site is one of ${SITES.join(', ')}; knowledge needs a query of a few words.` };
+  if (!req) return { ok: false, ...named, text: `That reading is not on the menu, or what it needs is missing or not in its form. The menu: ${TOOLS.join(', ')}. site is one of ${SITES.join(', ')}. A moment (at, from, to) is UTC, written like 2026-12-16T14:30Z. knowledge and glossary need a query of a few words; fills takes seat, strategy and instrument; activity needs an instrument; incident and document need an id.` };
   let drafts: Draft[];
-  try { drafts = gather(req, live, knowledge); } catch (e) { return { ok: false, ...named, text: said(e) ?? 'The reading failed.' }; }
+  try { drafts = gather(req, live, knowledge, more); } catch (e) { return { ok: false, ...named, text: said(e) ?? 'The reading failed.' }; }
   const paused = live.paused;
-  const out: string[] = [collectionLine(live.overview())];
-  if (drafts.length === 0) out.push(req.tool === 'knowledge' ? 'No passage of the records holds these words.' : 'Nothing was found.');
-  let cut = false;
+  const past = req.at !== undefined;
+  const files = req.tool === 'knowledge' || req.tool === 'glossary' || req.tool === 'document';
+  const out: string[] = [past ? `a reading of the past: the estate as this application wrote it down at ${utc(req.at)}. It is not the state now.` : collectionLine(live.overview())];
+  if (drafts.length === 0) out.push(files ? 'No passage of the records holds these words.' : 'Nothing was found.');
   for (const d of drafts) {
-    const isLive = req.tool !== 'knowledge';
-    const stale = isLive && (d.stamp.stale || d.stamp.at === null || (paused && req.tool !== 'collection'));
-    out.push('', `== ${d.title} == ${isLive ? `read ${utc(d.stamp.at)}; ${stale ? 'OLD READING' : 'fresh'}` : 'from a file on this PC'}`);
+    // What does not come from the estate (the accounts, a list made now) is not made old by a pause.
+    const own = req.tool === 'collection' || req.tool === 'accounts' || req.tool === 'changes';
+    const stale = !files && (d.stamp.stale || d.stamp.at === null || (paused && !own && !past));
+    out.push('', `== ${d.title} == ${files ? `from a file on this PC${d.doc ? `; document ${d.doc.id} line ${d.doc.from}` : ''}` : `read ${utc(past ? req.at : d.stamp.at)}; ${past ? 'PAST MOMENT' : stale ? 'OLD READING' : 'fresh'}`}`);
     out.push(...d.lines);
   }
-  let lines = safeLines(out);
-  if (lines.length > MAX_READING_LINES) { lines = lines.slice(0, MAX_READING_LINES); cut = true; }
+  const all = safeLines(out);
+  const part = req.part ?? 1;
+  const parts = Math.max(1, Math.ceil(all.length / MAX_READING_LINES));
+  let lines = all.slice((part - 1) * MAX_READING_LINES, part * MAX_READING_LINES);
+  if (part > parts) lines = [`this reading has ${parts} part${parts === 1 ? '' : 's'}`];
   let text = lines.join('\n');
+  let cut = false;
   if (text.length > MAX_READING_CHARS) { text = text.slice(0, MAX_READING_CHARS); cut = true; }
-  if (cut) text += '\n(this reading was cut: it does not show everything)';
+  if (part < parts) text += `\n(this is part ${part} of ${parts}: ask again with part ${part + 1} for the rest)`;
+  else if (cut) text += '\n(this reading was cut: it does not show everything)';
   return { ok: true, ...named, text };
 }
 
@@ -678,6 +895,8 @@ export function buildPrompt(input: { question: string; cards: readonly Card[]; n
     '{"tool":"login"}  whether the read-only login works at each site', '{"tool":"problems"}  the application\'s own failed or refused reads',
     '{"tool":"incidents"}  the incidents the Watcher opened: open now, and closed in the last day',
     '{"tool":"collection"}  whether collection is paused, and its rates',
+    '{"tool":"pnl_history"}  P&L of each site through the last twelve hours', '{"tool":"builds"}  the build each service of each box runs',
+    '{"tool":"incident","id":17}  one incident whole', '{"tool":"glossary","query":"a term"}  what a term, an alert or a parameter means',
     '{"tool":"knowledge","query":"a few words","kind":"record|runbook|registry|doc (optional)"}  the desk\'s records, runbooks and code registries',
   ];
   const head = [
@@ -833,7 +1052,7 @@ function said(e: unknown): string | null {
 }
 
 const STATES: readonly AskState[] = ['gathering', 'thinking', 'done', 'failed', 'cancelled'];
-const PAGES: readonly Card['page'][] = ['estate', 'sites', 'seats', 'trading', 'access', 'settings', 'knowledge'];
+const PAGES: readonly Card['page'][] = ['estate', 'sites', 'seats', 'trading', 'reference', 'timeline', 'access', 'settings', 'knowledge', 'incidents', 'development', 'accounts'];
 
 /** One question as the history file holds it, rebuilt field by field. Anything that is not of its type is dropped or the item is. */
 function fromFile(raw: unknown): AskItem | null {

@@ -19,6 +19,32 @@ const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 
 const account = basename(cfg);
 const loggedIn = () => existsSync(join(cfg, '.credentials.json'));
 
+// The two calls of an account check. Files in the account folder change what they say:
+//   fake-logged-out   the login file is there, and Claude Code says the login has ended
+//   fake-usage.json   the figures (as for the status line); "models": { "Fable": 72 } adds a model's own weekly limit
+if (argv[0] === 'auth' && argv[1] === 'status') {
+  const ok = loggedIn() && !existsSync(join(cfg, 'fake-logged-out'));
+  // The mail address and the organisation are here as the real one prints them: the application must take neither.
+  console.log(JSON.stringify(ok
+    ? { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', loginExpiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString(), email: 'someone@fake-mail.example', orgId: 'org-FAKE-SECRET', orgName: 'Fake Org Ltd', subscriptionType: 'max', planTier: 'max_20x' }
+    : { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }, null, 2));
+  process.exit(ok ? 0 : 1);
+}
+if (argv.includes('-p') && flag('-p') === '/usage') {
+  // An account nothing was run on has used nothing and gets no 5-hour figure; after a session, what its status line last said.
+  let u = { seven_day: { used_percentage: 0 } };
+  try { u = JSON.parse(readFileSync(join(cfg, 'usage-last.json'), 'utf8')).rate_limits ?? u; } catch { /* never used */ }
+  try { u = JSON.parse(readFileSync(join(cfg, 'fake-usage.json'), 'utf8')); } catch { /* default */ }
+  const lines = ['You are currently using your subscription to power your Claude Code usage', ''];
+  if (u.five_hour) lines.push(`Current session: ${u.five_hour.used_percentage}% used · resets 11:59pm (UTC)`);
+  if (u.seven_day) lines.push(`Current week (all models): ${u.seven_day.used_percentage}% used · day 3 of 7 · resets Dec 31, 3am (America/Los_Angeles)`);
+  for (const [name, pct] of Object.entries(u.models ?? {})) lines.push(`Current week (${name}): ${pct}% used · resets Dec 31, 3am (America/Los_Angeles)`);
+  lines.push('', 'What\'s contributing to your usage?', 'someone@fake-mail.example');
+  const bad = !loggedIn() || argv.includes('--disable-slash-commands') || flag('--tools') !== '' || !argv.includes('--no-session-persistence') || !argv.includes('--strict-mcp-config') || !flag('--settings');
+  process.stdout.write(`${JSON.stringify(bad ? { type: 'result', is_error: true, result: 'Not logged in · Please run /login' } : { type: 'result', subtype: 'success', is_error: false, result: lines.join('\n'), total_cost_usd: 0, num_turns: 0 })}\n`);
+  process.exit(bad ? 1 : 0);
+}
+
 // Streaming mode, as a chat starts it: one JSON object per line in and out, in the shapes Claude Code
 // 2.1 was seen to write on this PC. A word in the message drives each path:
 //   FAKE-TOOL      calls the estate tool "positions" for aur through the --mcp-config server, for real
@@ -65,7 +91,7 @@ if (argv.includes('-p') && flag('--input-format') === 'stream-json') {
     const base = { session_id: id, parent_tool_use_id: parent, api_message_id: mid };
     out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: kind === 'text' ? { type: 'text', text: '' } : { type: 'thinking', thinking: '' } }, ...base });
     for (const piece of text.match(/[\s\S]{1,24}/g) ?? []) out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: kind === 'text' ? { type: 'text_delta', text: piece } : { type: 'thinking_delta', thinking: piece } }, ...base });
-    out({ type: 'assistant', message: { id: mid, role: 'assistant', content: [kind === 'text' ? { type: 'text', text } : { type: 'thinking', thinking: text }] }, parent_tool_use_id: parent, session_id: id });
+    out({ type: 'assistant', message: { id: mid, role: 'assistant', content: [kind === 'text' ? { type: 'text', text } : { type: 'thinking', thinking: text }], usage: { input_tokens: 120, cache_read_input_tokens: 20000, cache_creation_input_tokens: 880, output_tokens: 20 } }, parent_tool_use_id: parent, session_id: id });
     out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...base });
   };
   const use = (name, input, parent = null) => {
@@ -83,12 +109,12 @@ if (argv.includes('-p') && flag('--input-format') === 'stream-json') {
     waiting.set(rid, done);
     out({ type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: name, display_name: name, input, tool_use_id: tid, permission_suggestions: suggestions } });
   });
-  const result = (text, more = {}) => { out({ type: 'result', subtype: 'success', is_error: false, result: text, duration_ms: 12, num_turns: 1, total_cost_usd: 0.0123 * n, usage: { input_tokens: 100, output_tokens: 20 }, terminal_reason: 'completed', queued_turn_count: 0, session_id: id, ...more }); };
+  const result = (text, more = {}) => { out({ type: 'result', subtype: 'success', is_error: false, result: text, duration_ms: 12, num_turns: 1, total_cost_usd: 0.0123 * n, usage: { input_tokens: 100, output_tokens: 20 }, terminal_reason: 'completed', queued_turn_count: 0, session_id: id, modelUsage: { [`claude-${flag('--model')}-5`]: { contextWindow: 200000 } }, ...more }); };
 
   const turn = async (text) => {
     stopped = false;
     try { writeFileSync(join(cfg, 'fake-last.json'), JSON.stringify(fake())); } catch { /* the test will say */ }
-    out({ type: 'system', subtype: 'init', session_id: id, cwd: process.cwd(), model: `claude-${flag('--model')}-5`, permissionMode: flag('--permission-mode') === 'manual' ? 'default' : flag('--permission-mode'), claude_code_version: 'fake', tools: ['Bash', 'Read', 'Edit', 'Agent'], slash_commands: ['compact', 'usage', 'code-review'], agents: ['Explore', 'Plan'], skills: ['dataviz'], mcp_servers: mcp ? [{ name: 'estate', status: 'connected' }] : [], fake: fake() });
+    out({ type: 'system', subtype: 'init', session_id: id, cwd: process.cwd(), model: `claude-${flag('--model')}-5`, permissionMode: flag('--permission-mode') === 'manual' ? 'default' : flag('--permission-mode'), claude_code_version: 'fake', tools: ['Bash', 'Read', 'Edit', 'Agent'], slash_commands: ['compact', 'usage', 'code-review', 'brief', 'handover', 'eod', 'seat', 'incident', 'explain'], agents: ['Explore', 'Plan'], skills: ['dataviz'], mcp_servers: mcp ? [{ name: 'estate', status: 'connected' }] : [], fake: fake() });
     out({ type: 'system', subtype: 'status', status: 'requesting', session_id: id });
     if (!loggedIn()) { out({ type: 'assistant', message: { id: 'err', role: 'assistant', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] }, error: 'authentication_failed', session_id: id }); out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', api_error: 'no_credential', terminal_reason: 'api_error', queued_turn_count: 0, session_id: id }); return; }
     if (existsSync(join(cfg, 'fake-limit-hit'))) {

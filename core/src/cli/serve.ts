@@ -24,6 +24,7 @@ import { spawnPipe } from '../local/proc.js';
 import { LiveEstate, type LiveSource } from '../collect/live.js';
 import { askAccount } from '../local/ask.js';
 import { Knowledge } from '../store/knowledge.js';
+import { writeReferences } from '../store/references.js';
 import { allLanePorts } from '../sites.js';
 import { windowsListeners } from '../local/portcheck.js';
 import { spawnPty } from '../local/pty.js';
@@ -90,6 +91,8 @@ async function main(): Promise<number> {
   mkdirSync(a.data, { recursive: true, mode: 0o700 });
   const accounts = new AccountManager(a.accountsDir, join(a.data, 'usage.jsonl'));
   accounts.ensure();
+  // The desk's own skills and agents, from this repository, for every account.
+  try { accounts.installDesk(join(ROOT, 'config', 'desk')); } catch { /* the chats work without them */ }
   // The deny rules every session and chat runs under: a private copy outside both repositories, so that a chat
   // which may edit files in a repository cannot edit its own rules. The copy is what the file said at this start.
   const denyText = readFileSync(join(ROOT, 'config', 'workbench-settings.json'), 'utf8');
@@ -105,7 +108,10 @@ async function main(): Promise<number> {
   const version = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
   const live = new LiveEstate({ source, dbFile: join(a.data, 'control.db'), capBytes: a.dbCapMb * 1024 * 1024, marketMakingClone: resolve(ROOT, '..', 'MarketMaking') });
   // The index reads files on this PC only: the two clones. It is built after the interface is up.
-  const knowledge = new Knowledge({ file: join(a.data, 'knowledge.db'), roots: { MarketMaking: resolve(ROOT, '..', 'MarketMaking'), MmAiControl: ROOT } });
+  // The generated references are written again at each start, from the clone as it stands; the index then takes what changed.
+  const references = join(a.data, 'references');
+  try { writeReferences(resolve(ROOT, '..', 'MarketMaking'), join(references, 'generated')); } catch { /* the index is built from what is there */ }
+  const knowledge = new Knowledge({ file: join(a.data, 'knowledge.db'), roots: { MarketMaking: resolve(ROOT, '..', 'MarketMaking'), MmAiControl: ROOT, References: references } });
   const chats: { of: ChatHost | null } = { of: null };
   const ask = new AskEngine({
     live, knowledge, model: a.askModel, promptDir: accounts.askPromptDir(), historyFile: join(a.data, 'ask-history.json'),
@@ -125,7 +131,14 @@ async function main(): Promise<number> {
   // answer of the Ask engine: no tool, evidence gathered by the Core. It acts on nothing.
   const watcher = new Watcher({
     live, store: live.watchStore(), diagnoser: ask,
-    accounts: () => { const all = accounts.list().filter((x) => x.connected); return { connected: all.length, usable: all.filter((x) => effective(x.usage.sevenDay) < WEEKLY_STOP && effective(x.usage.fiveHour) < 100).length }; },
+    accounts: () => {
+      const all = accounts.list().filter((x) => x.connected);
+      const asked = all.filter((x) => x.login.state !== 'unknown');
+      return {
+        connected: all.length, usable: all.filter((x) => x.login.state !== 'ended' && effective(x.usage.sevenDay) < WEEKLY_STOP && effective(x.usage.fiveHour) < 100).length,
+        checked: asked.length, ended: asked.filter((x) => x.login.state === 'ended').length, ends: asked.flatMap((x) => (x.login.state === 'ok' && x.login.expiresAt !== null ? [x.login.expiresAt] : [])),
+      };
+    },
   });
   const app = new App({ port: a.port, watcher, clones: { MarketMaking: resolve(ROOT, '..', 'MarketMaking'), MmAiControl: ROOT }, users, sessions: new SessionStore(), throttle: new LoginThrottle(), accounts, host, chat, toolsLog: join(a.data, 'estate-tools.jsonl'), live, ask, knowledge, uiDir: join(ROOT, 'ui', 'dist'), version });
 

@@ -63,7 +63,7 @@ export interface WatcherOptions {
   /** The one-shot answer; absent where no AI is wired (the collect command, some tests). */
   readonly diagnoser?: Diagnoser;
   /** How many Claude accounts are connected and how many have room; absent where it is not known. */
-  readonly accounts?: () => { connected: number; usable: number } | null;
+  readonly accounts?: () => { connected: number; usable: number; checked?: number; ended?: number; ends?: readonly number[] } | null;
   readonly now?: () => number;
   readonly everyMs?: number;
 }

@@ -14,9 +14,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { ACCOUNT_IDS, isAccountId, recommend, type AccountManager } from './accounts.js';
+import { ACCOUNT_IDS, isAccountId, recommend, type Account, type AccountManager } from './accounts.js';
 import { type LoginThrottle, type SessionStore, type Session, type UserStore } from './auth.js';
-import { AskError, type AskEngine } from '../ask/engine.js';
+import { AskError, type AskEngine, scrubChat } from '../ask/engine.js';
 import type { ChatHost } from './chat.js';
 import { estateTools } from './mcp.js';
 import { ViewError, type LiveEstate } from '../collect/live.js';
@@ -30,6 +30,8 @@ export const PORT_MIN = 46100;
 /** The interface may use 46100 to 46179. From 46180 up the range belongs to the lanes. */
 export const PORT_MAX = 46179;
 const MAX_BODY = 64 * 1024;
+/** How often every connected account is asked for its login and its usage report. */
+const ACCOUNT_CHECK_MS = 15 * 60_000;
 const MAX_TERMINALS = 16;
 /** Connections that have upgraded but not yet logged in. When full, the oldest is dropped. */
 const MAX_WAITING = 8;
@@ -131,7 +133,10 @@ export class App {
     }
     this.d.sessions.sweep();
     try { this.d.accounts.recordUsage(); } catch { /* a history line is not worth stopping for */ }
+    // Every connected account is asked for its login and its usage when the Core starts and every fifteen minutes after.
+    if (Date.now() - this.lastAccountCheck >= ACCOUNT_CHECK_MS) { this.lastAccountCheck = Date.now(); void this.d.host.checkAccounts().catch(() => { /* shown on the page as not checked */ }); }
   }
+  private lastAccountCheck = 0;
 
   // ---------------------------------------------------------------- requests
 
@@ -212,12 +217,20 @@ export class App {
    * process of one running chat, known by the token written into that process's own private file.
    * A page never calls this (a request that names an origin is refused), and a login does not open it.
    */
+  /** The accounts as a reading for a chat: a label, whether it is connected, and how much of each limit is used. Nothing of a login file. */
+  private accountLines(): string[] {
+    const pct = (w: { usedPct: number | null; resetsAt: number | null; passed: boolean }): string => (w.usedPct === null ? 'not read' : w.passed ? '0 % (the window has reset since the reading)' : `${Math.round(w.usedPct)} %${w.resetsAt !== null ? `, resets ${new Date(w.resetsAt).toISOString().slice(0, 16).replace('T', ' ')} UTC` : ''}`);
+    const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+    const login = (a: Account): string => (a.login.state === 'ended' ? 'Claude Code says the login has ENDED' : a.login.state === 'ok' ? `login verified${a.login.expiresAt !== null ? `, ends ${day(a.login.expiresAt)}` : ''}${a.login.tier ? `, plan ${a.login.tier.replace(/_/g, ' ')}` : ''}` : 'login not verified yet');
+    return this.d.accounts.list().map((a) => `${a.label}: ${a.connected ? `connected; ${login(a)}` : 'NOT connected'}${a.connected ? `; five-hour limit used ${a.usage.fiveHour.usedPct === null && a.reportAt !== null ? 'not reported by Claude Code for this account' : pct(a.usage.fiveHour)}; weekly limit used ${pct(a.usage.sevenDay)}${a.models.map((m) => `; weekly limit of ${m.name} used ${Math.round(m.usedPct)} %`).join('')}; running now: ${this.d.host.inUse(a.id) + this.d.chat.inUse(a.id)}` : ''}`);
+  }
+
   private async tools(req: IncomingMessage, res: ServerResponse, verb: string): Promise<void> {
     if (req.headers.origin !== undefined) throw new HttpError(403, 'not for a page');
     const chat = this.d.chat.byToken(this.token(req));
     if (!chat) throw new HttpError(401, 'no such chat is running');
     if (verb !== 'POST') throw new HttpError(405, 'not allowed');
-    const answer = estateTools(await this.body(req), chat, { live: this.d.live, knowledge: this.d.knowledge, log: this.d.toolsLog });
+    const answer = estateTools(await this.body(req), chat, { live: this.d.live, knowledge: this.d.knowledge, log: this.d.toolsLog, more: { accounts: () => this.accountLines() } });
     if (answer.body === null) { res.writeHead(answer.status, { 'Cache-Control': 'no-store', 'Content-Length': 0 }); res.end(); return; }
     this.json(res, answer.status, answer.body);
   }
@@ -316,7 +329,7 @@ export class App {
           else throw new HttpError(400, 'bad query');
         }
         const found = this.d.knowledge.search({ q: text, ...(isKind(kind) ? { kind } : {}), ...(limit !== undefined ? { limit } : {}) });
-        return { ...found, hits: found.hits.map(({ body: _body, ...h }) => h), status: this.d.knowledge.status() };
+        return { ...found, hits: found.hits.map(({ body: _body, ...h }) => h), status: this.d.knowledge.status(), used: this.d.chat.recordsUsed() };
       }
       case '/api/knowledge/doc': {
         const p = this.query(q, ['id', 'from']);
@@ -324,6 +337,8 @@ export class App {
         if (!doc) throw new HttpError(404, 'no such document');
         return doc;
       }
+      // The chats in which the words were written. The page joins the words with a colon: a query value is a short plain word.
+      case '/api/chats/search': { const p = this.query(q, ['q', 'mode']); return this.d.chat.search(p['q'], p['mode']); }
       default: this.query(q, []);
     }
     switch (path) {
@@ -341,6 +356,8 @@ export class App {
       case '/api/sessions': return this.sessionsView();
       case '/api/ask': return this.d.ask.list();
       case '/api/chats': return this.d.chat.list();
+      // What the trading chats remember, as Claude Code keeps it on this PC. Shown as text, scrubbed like a chat.
+      case '/api/desk/memory': return { items: this.d.accounts.deskMemory().map((m) => ({ name: m.name, at: m.at, text: scrubChat(m.text).slice(0, 20_000) })) };
       default: throw new HttpError(404, 'no such route');
     }
   }
@@ -372,7 +389,9 @@ export class App {
     return {
       accounts: accounts.map((a) => ({ ...a, inUse: this.d.host.inUse(a.id) + this.d.chat.inUse(a.id) })),
       recommended: recommend(accounts),
-      weeklyStop: 90,
+      // The account a chat on the default model would be given: a model can be at its own weekly limit while the week has room.
+      recommendedFor: { model: this.d.chat.defaultModel(), account: recommend(accounts, this.d.chat.defaultModel()) },
+      weeklyStop: 90, checkEveryMs: ACCOUNT_CHECK_MS,
     };
   }
 
@@ -417,6 +436,8 @@ export class App {
         try { this.d.accounts.setLabel(b['id'], b['label']); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'bad label'); }
         return this.accountsView();
       }
+      // A person asks Claude Code about the accounts now: the login of each and its usage report. Nothing is sent to a model.
+      case '/api/accounts/check': await this.d.host.checkAccounts(b['id'] === undefined || b['id'] === null ? undefined : b['id']); return this.accountsView();
       case '/api/ask': return this.d.ask.ask(b['question'], this.d.sessions.get(token)?.user ?? 'someone');
       case '/api/ask/cancel': this.d.ask.cancel(b['id']); return { ok: true };
       case '/api/knowledge/rebuild': {
@@ -427,6 +448,7 @@ export class App {
       case '/api/chat/send': return this.d.chat.send(b['id'], b['text'], this.d.sessions.get(token)?.user ?? 'someone');
       case '/api/chat/permit': return this.d.chat.permit(b['id'], { requestId: b['requestId'], allow: b['allow'], always: b['always'], answers: b['answers'], message: b['message'] });
       case '/api/chat/action': return this.d.chat.action(b['id'], b['action'], b['value']);
+      case '/api/desk/memory/forget': return { ok: this.d.accounts.forgetDeskMemory(b['name']) };
       case '/api/accounts/connect': return publicRecord(this.d.host.connect(b['id']));
       case '/api/sessions': return publicRecord(this.d.host.start({ repo: b['repo'], account: b['account'], title: b['title'], remote: b['remote'] }));
       case '/api/sessions/action': return this.action(b);

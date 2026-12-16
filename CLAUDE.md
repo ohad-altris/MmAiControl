@@ -73,9 +73,10 @@ hard limits above, and `architecture.test.ts` and `local-server.test.ts` pin the
 | I5 | Keeps a login alive by polling or by what a terminal sends: only a person's key press or click extends it; idle 30 minutes, 12 hours at most | `local/auth.ts`; terminal input does not count, the page reports activity itself |
 | I6 | Puts the session token in a cookie or a URL | Header only: cookies on 127.0.0.1 are shared by every port of the machine |
 | I7 | Starts any program but Claude Code, anywhere but the two repositories, an account's connect folder, the empty Ask folder or the desk folder of the trading chats, without the deny rules, or beyond the cap (a terminal session, a connect terminal and a running chat each count) | `local/sessions.ts`, `local/pty.ts`, `local/chat.ts`, `local/proc.ts` |
+| I7b | Runs any short command of Claude Code but the two of an account check (since 2026-12-16): `auth status --json`, and `-p /usage` with no tool, no MCP server, no history and the seat's rules, in the empty Ask folder, in the short environment. One account at a time, each run ended after 20 s; when the Core starts, every fifteen minutes, when a login terminal ends and on a person's "Check now". The usage report sends nothing to a model and uses none of the allowance (measured on this seat: no tokens, cost 0, about a second). These runs are not counted under the cap | `checkOne`, `probe`, `checkAccounts` in `local/sessions.ts`; `architecture.test.ts` pins both argument lists and that there are two |
 | I8 | Passes the Core's environment to a session | A fixed list of variables in `local/sessions.ts` |
 | I9 | Moves a terminal session to another account by itself, or a chat whose account a person chose. A chat set to "automatic" is moved by the application, between turns or after a turn the account's limit refused, to the account with the most room, and every move is written into the chat (owner's decision of 2026-12-15) | `continueOn` is called only from a person's click; `local/chat.ts` (`send`, `rollOver`, `move`) |
-| I10 | Reads a login file beyond its plan name, or sends any part of one to the page | `local/accounts.ts` |
+| I10 | Reads a login file beyond its plan name, or sends any part of one to the page. What the page knows of a login beyond that is what Claude Code itself prints (`claude auth status`): whether it stands, the day it ends and the plan tier. The mail address and the organisation in that answer are never taken | `local/accounts.ts` (`plan`, `parseAuthStatus`); `chat.test.ts` plants both in the stand-in's answer and searches the page's data for them |
 | I11 | Reaches the estate except through the live estate (`collect/live.ts`), whose every read goes through the Guard | `architecture.test.ts` limits what `local/` may import |
 | I12 | Loads anything from outside this PC into the page | Fonts and scripts are built in; the security policy allows `'self'` only, plus inline styles and `data:` images, which load nothing |
 
@@ -165,9 +166,9 @@ The rules (id, severity, hold): `service-down` high 30 s, `build-drift` medium 6
 30 s (limit 60 s without a tick), `relay` high 30 s (limit 250 ms), `presence` critical 20 s, `guardian-fired`
 high at once, `cover-halt` critical 10 s, `naked-lot` high at once (limit: read open 60 s after it was opened; only lots opened in the day before the reading: Meridian lists a lot open until someone closes it, and the older ones are a backlog counted on the Sites page, `unhedgedFact`), `tps-hold` medium 30 s,
 `clock` high 60 s, `critical-message` critical at once (ten minutes), `link-down` high 30 s, `collectors`
-medium 60 s (limit 3 reads), `core-fault` critical at once, `login-refused` medium 60 s, `accounts` low 5 min.
+medium 60 s (limit 3 reads), `core-fault` critical at once, `login-refused` medium 60 s, `accounts` low 5 min, `claude-login` medium 5 min (limit 7 days: Claude Code says the login of a connected account ended, or ends within the limit; counts and days, no account name).
 Not watched, because nothing the application reads could carry it (`NOT_WATCHED`): the CME registration, the
-CME message and CFE fee budgets, the relay units on ny51 and RELAY SILENT, a Claude login about to end.
+CME message and CFE fee budgets, the relay units on ny51 and RELAY SILENT.
 
 No recording of a real past event exists (the estate was never read from this PC), so each rule is proven in
 `watch.test.ts` on an invented event in the real shapes: the sample is read through the real readers, the
@@ -220,18 +221,29 @@ development chat; the Terminal page is Claude Code in a terminal, as before. The
 | # | A chat never | Enforced by |
 |---|---|---|
 | K1 | Is anything but Claude Code, started with the fixed arguments and the short environment, in a repository (development) or the desk folder (trading) | `launch` in `local/chat.ts`; `architecture.test.ts` pins the two lines |
-| K2 | Runs without this seat's deny rules, or in a mode that skips approval. A trading chat asks a person before it runs or writes anything (`manual` or `plan`); a development chat may also accept edits or use Claude Code's auto mode | `PERMISSIONS` in `local/chat.ts`; the deny rules are given to every chat and session as a private copy outside both repositories (`~/.claude-accounts/seat-rules.json`, written at each start from `config/workbench-settings.json`), and no chat starts when the copy no longer says what the Core read; a trading chat does not start when the desk folder holds a `CLAUDE.md`, a `.claude` folder or an `.mcp.json` |
+| K2 | Runs without this seat's deny rules, or in a mode that skips approval. A trading chat asks a person before it runs or writes anything (`manual` or `plan`); a development chat may also accept edits or use Claude Code's auto mode | `PERMISSIONS` in `local/chat.ts`; the deny rules are given to every chat and session as a private copy outside both repositories (`~/.claude-accounts/seat-rules.json`, written at each start from `config/workbench-settings.json`), and no chat starts when the copy no longer says what the Core read; a trading chat does not start when the desk folder holds a `CLAUDE.md`, a `.claude` folder or an `.mcp.json`. Two things Claude Code does without asking, in any mode (seen with the real one on 2026-12-16): it writes notes into its own memory folder, and it runs a shell command it judges to be read-only (`cat`, `ls`). The memory is shown on the Memory page (K13) |
 | K3 | Puts a shell command that matches a deny rule to a person: the Core refuses it itself | `asked` in `local/chat.ts`, with the rules of `config/workbench-settings.json` as patterns (`denyPatterns`: the fixed parts of a rule, in order) |
 | K4 | Reaches the estate through the application except by the readings of the fixed menu (`TOOLS` in `ask/engine.ts`), made from the views the Core already holds, cleaned like an evidence card, marked old when they are, and logged with the chat (`var/app/estate-tools.jsonl`) | `local/mcp.ts`, `reading` in `ask/engine.ts` |
 | K5 | Gets those readings without the token of its own running process; the token is in a private file, never an argument, and ends with the process | `local/chat.ts`, `tools()` in `local/server.ts` |
 | K6 | Keeps, shows or forwards a line that names crude oil with a number | `scrubChat` over every text, tool input (also while it is being written), tool result, agent description and title the Core stores or sends to the page, over what a person writes before it goes to Claude Code, and over the query in the tools log. It is a pattern match on a line, the line under a name and the rows of a table; what Claude Code reads by its own tools and sends to Anthropic does not pass through it |
 | K7 | Keeps "always allow" anywhere but in the chat itself, accepts a suggestion that widens the mode beyond accepting edits, or one that adds a folder | `asked` in `local/chat.ts` |
 | K8 | Is rendered as HTML | `ui/src/Markdown.tsx` and `ui/src/Chat.tsx` build elements from text |
+| K9 | Starts with a briefing that is not the fixed text of the source, or on an effort outside the three offered (standard, high, maximum; a desk chat starts on standard, a development chat on high) | `BRIEF` in `local/brief.ts` (no value of the estate is put into it); `EFFORTS` and the action `effort` in `local/chat.ts`; `architecture.test.ts`, `chat.test.ts` |
+| K10 | Gets a reading of the past from the model of now, or a reading of now for a moment it asked for and that cannot be given: a moment is one UTC form, a reading that is always about now refuses one, and a moment the application did not look at is refused (H2, H3) | `moment`, `parseRequest`, `AT_TOOLS` and `then()` in `ask/engine.ts` (`live.replay`); the header of such a reading says `PAST MOMENT`; `ai.test.ts` |
+| K11 | Reads more of a record than the index holds, or by anything but the number a passage gave: never a path | `document` in `ask/engine.ts` (`knowledge.doc`) |
+| K12 | Gets its desk commands and agents from anywhere but the plain files of `config/desk/`, copied at each start into the accounts' shared folder (never into the desk folder: K2 stands) | `installDesk` in `local/accounts.ts`: a link, a large file or a name that is not plain is left out |
+| K13 | Shows what the desk chats remember as anything but scrubbed text, or removes a remembered file except by a person's click and its plain name | `deskMemory`, `forgetDeskMemory` in `local/accounts.ts`; `/api/desk/memory` in `local/server.ts` |
+| K14 | Says what an answer rests on from anything but the headings of the readings the Core itself gave in that turn | `sources` in `local/chat.ts` (the tool results of `mcp__estate__*`, by `SOURCE_HEAD`); the page shows them under the turn |
 
 What the application does not control: Claude Code in a chat or a terminal runs as this seat's user. It
 can read the clones and, once a person approves a command (or in a development chat's auto mode), run
 it. The deny rules and the approval are the restraint there, not the Guard. What a chat sends to
 Anthropic, through the account's own login, is what the person writes and whatever Claude Code reads.
+
+The thinking of the model is shown (owner's decision of 2026-12-16): the seat's rules file carries `showThinkingSummaries`, so
+Claude Code sends the summary of its thinking: in a chat the page shows it as text, scrubbed like the rest; in a terminal session
+Claude Code prints "Thought for N s" and opens the text with Ctrl+O. The estate readings are loaded when a chat starts (`alwaysLoad` in the chat's own MCP file): measured with the real
+Claude Code on 2026-12-16, a chat otherwise spends a step on looking them up.
 
 Remote Control: a terminal session is started with `--remote-control` unless the person unticks it, so
 the Claude app of the same account (a phone) can follow and drive it. Claude Code connects outwards for
@@ -262,6 +274,14 @@ cards shown under the answer (positions, P&L, the desk's own fills, service stat
 records). Nothing else, and never a market or crude price. Whether that is acceptable for live data is
 the owner's decision D2 of the design; the Ask page says it beside the Ask button.
 
+References (since 2026-12-16). At each start the Core writes four kinds of reference into `var/app/references/generated/`
+from the MarketMaking clone, by fixed rules and with no AI (`store/references.ts`): the alert catalogue, the quoter parameter
+dictionary, the database table guide and the list of each service's routes. Each source file is opened once, without following a
+link; nothing is run. They are indexed as the kind `reference`, cleaned like every indexed line, together with the two written
+references of `docs/knowledge/` (the glossary and the P&L definitions: drafts, each entry with its source, not yet confirmed by
+the desk). The `glossary` reading searches the references first. A search word of the desk also finds its other names
+(`ALIAS_SETS` in `store/knowledge.ts`: a pair only when both mean the same in this estate).
+
 The index is `var/app/knowledge.db` and can be deleted at any time: the next start builds it again
 from the files (about 400 documents in a few seconds, then only what changed, every ten minutes).
 Indexed: program records, operations runbooks, playbooks, support notes, the skills, four code
@@ -284,6 +304,13 @@ Remote Desktop, which is how the owner views the application.
 - No runtime dependency without a reason written beside it. There is one: `node-pty`, the
   pseudo-terminal behind a Workbench session (`core/src/local/pty.ts`). The interface's libraries
   (React, xterm.js, fonts) are build-time: they are bundled into `ui/dist/` and the Core serves files.
+- An account's state (since 2026-12-16) is what Claude Code says, not that a login file exists: `connected` is the file, `login`
+  is Claude Code's own answer (`ok`, `ended`, `unknown`), and an account whose login ended is neither recommended nor given a chat.
+  Usage comes from three places and the newest reading of each window counts: the status line of a terminal session, the limits a
+  chat is told in its stream, and Claude Code's own usage report. Only the report names the weekly limit of a single model
+  (Fable has its own): `recommend` and `fit` take the model, and an automatic chat goes to the account with the most room for its
+  model. A report that gives no 5-hour figure is shown as "not reported" (the report of a Max login that had been in use for hours gave none on 2026-12-16), never as zero and never as "no window open": why Claude Code leaves it out is not known. The report is
+  text for people: `parseUsageReport` and `parseReset` take only lines in the form seen on 2026-12-16 and give nothing otherwise.
 - At most six Claude Code processes at once (`--cap`, 1 to 8): terminal sessions and running chats
   together. A chat nobody has used for 20 minutes gives its place back and reopens at the next message.
   Measured here on 2026-12-15: a chat process holds about 150 MB after its first turns, and a session that has
@@ -298,7 +325,9 @@ Remote Desktop, which is how the owner views the application.
   `docs/ITERATION_4_RESULTS.md`; iteration 5 (the moving map, the time scrubber and replay, the P&L
   skyline, the heat-map of our own resting size) is in `docs/ITERATION_5_RESULTS.md`; iteration 6 (the Watcher and its incidents, the first
   diagnosis, the Development page) is in `docs/ITERATION_6_RESULTS.md`; iteration 7 (the quote ribbon, the audit of every page for layout,
-  wiring and accessibility, the desktop launcher, and what of the plan was left out and why) is in `docs/ITERATION_7_RESULTS.md`.
+  wiring and accessibility, the desktop launcher, and what of the plan was left out and why) is in `docs/ITERATION_7_RESULTS.md`. The AI enhancement of
+  2026-12-16 (thinking shown, the briefing and the form of an answer, 25 readings with past moments, the references, the desk
+  commands, memory, what an answer rests on) is in `docs/AI_ENHANCEMENT_RESULTS_2026-12-16.md`; its plan is `docs/AI_ENHANCEMENT_PLAN_2026-12-16.md`.
 
 ## Layout
 
@@ -324,6 +353,7 @@ core/src/collect/live.ts     the plan (every read and its tier), the model, the 
 core/src/collect/history.ts  the history behind the scrubber: a view made small, the changes between two, a moment rebuilt; reaches nothing
 core/src/store/db.ts         the local database (node:sqlite): access log, samples, fills, events, settings, the history of the views, the incidents and their notes; retention and cap
 core/src/store/knowledge.ts  the knowledge index (FTS5): which files, how a line is cleaned, search
+core/src/store/references.ts the generated references: alert catalogue, parameter dictionary, table guide, route lists; from files of the clone, by fixed rules
 core/src/ask/engine.ts       Ask: the menu of readings, evidence cards, the prompt, checking the answer; starts nothing itself
 core/src/watch/rules.ts      the Watcher's rules: fixed conditions over the facts, each finding firing, clear or unknown; pure
 core/src/watch/watcher.ts    the Watcher: incidents (open after a hold, close after 20 clear seconds), what a person does to one, the first diagnosis, the views
@@ -332,6 +362,7 @@ core/src/local/auth.ts       application users, login throttle, sessions
 core/src/local/ws.ts         server side of the browser's terminal channel
 core/src/local/accounts.ts   the five Claude account folders, usage readings, the recommendation
 core/src/local/sessions.ts   session host: Claude Code in a pseudo-terminal; stop, resume, continue; the headless run of a question
+core/src/local/brief.ts      the briefing of a chat: the rules, the primer of the estate and the form of an answer; fixed text
 core/src/local/chat.ts       chat host: Claude Code in its streaming form; the transcript, approvals, accounts, roll-over
 core/src/local/proc.ts       the pipe behind a chat (node:child_process spawn, one program, no shell)
 core/src/local/mcp.ts        the estate tools of a chat: the menu of readings, served to Claude Code
@@ -342,11 +373,13 @@ core/src/local/portcheck.ts  asks Windows which ports are listening, machine-wid
 core/src/cli/                commands: estate-status, serve, user, collect, estate-login
 core/test/                   tests (node:test)
 config/workbench-settings.json  deny rules given to every Workbench session
+config/desk/                 the desk commands (skills) and agents of the trading chats, copied for the accounts at each start
+docs/knowledge/              the written references: glossary, P&L definitions (drafts until the desk confirms them)
 ui/                          the interface (React, Vite); built to ui/dist/ and served by the Core
 tools/e2e/                   browser end-to-end proof and a stand-in for Claude Code; its last steps walk every page at three widths (var/e2e/tour/)
 tools/launcher/              the desktop launcher: start.sh (starts the Core if needed, opens the browser), install.sh (writes the shortcut)
 tools/ask/                   the acceptance questions and the evidence the Core gathers for each (no AI)
-tools/chat/                  a check of the chats against the real Claude Code, on this seat's own login
+tools/chat/                  a check of the chats against the real Claude Code, on this seat's own login; eval.mjs is the evaluation set (forty desk questions, the six desk commands), judged by fixed checks
 tools/fixtures/              writes fixtures/live-sample.json (invented data in the real shapes)
 fixtures/                    baseline.json: health and builds of the real estate on 2026-12-14; live-sample.json: invented
 tools/bench/                 resource and canvas measurements; map.mjs measures the real estate map
@@ -380,9 +413,10 @@ bash tools/launcher/install.sh   # writes the shortcut "MM AI Control Center" on
 npm run ask:evidence      # the acceptance questions and the cards the Core gathers for each; no AI, offline
 npm run serve -- --model <name>   # the model a new chat starts with: fable (default), opus, sonnet, haiku
 node tools/chat/real-check.mjs    # the chats against the real Claude Code: this seat's own login, a few short messages, invented estate data
+node tools/chat/eval.mjs          # the evaluation set on the real Claude Code: forty desk questions (--desk: the six desk commands; --model fable; --only 1,5; --dist <another build>); listens on 46165
 ```
 
-`npm run serve`, `npm run e2e`, `npm run budget`, `tools/bench/map.mjs`, `tools/chat/real-check.mjs` and the server tests listen in 46100–46179 for as
+`npm run serve`, `npm run e2e`, `npm run budget`, `tools/bench/map.mjs`, `tools/chat/real-check.mjs`, `tools/chat/eval.mjs` and the server tests listen in 46100–46179 for as
 long as they run. `serve` checks the port machine-wide by itself. Before the others, check from
 Linux with PowerShell (`Get-NetTCPConnection -State Listen`, see `docs/ITERATION_0_RESULTS.md`).
 
@@ -437,6 +471,13 @@ to start when a lane port is already in use on this PC.
   mono text is weight 500. A chart is drawn at the width of its box (`useWidth` in `ui/src/hooks.ts`, `fit` on `Spark`), one unit
   for one pixel, never stretched by a `viewBox`. The states canvas of the map is snapped to the pixel grid (`snap` in
   `EstateMap.tsx`). Spacing between cards is 16 px. Under reduced motion colours may fade; nothing moves or animates (H10 stands).
+- A reading that can be asked for a past moment is in `AT_TOOLS` and takes the moment through `then()` (the history of the views,
+  never the model of now); one that cannot refuses a moment. A new argument of a reading is read in `parseRequest` in a fixed form
+  (a name, a whole number, a moment) and refused otherwise; its words go into the tool's schema in `local/mcp.ts`.
+- A new desk command is a folder in `config/desk/skills/` with a `SKILL.md` that tells Claude Code which readings to make and in
+  what form to answer, and a line in `DESK_ACTIONS` of `ui/src/Chat.tsx`. It gives the chat no tool it did not have.
+- A new generated reference is a function in `store/references.ts` over the text of named files, with its test on a small clone in
+  `ai.test.ts`; it says in its first lines what it was made from.
 - To let Ask and the chats use a new reading: a name in `TOOLS`, a case in `gather` that reads a view of
   the live estate or the index and nothing else, its line in `READINGS` and in the prompt's menu, and tests. Never hand the AI a
   tool, a file path or a way to choose what is run; never render its text as anything but text.

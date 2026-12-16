@@ -112,7 +112,7 @@ test('the index: what is read, what is left out, and what a search returns', asy
   const r = await k.build();
   const st = k.status();
   assert.equal(st.ready, true);
-  assert.deepEqual(st.byKind, { record: 2, runbook: 4, registry: 1, doc: 3 });
+  assert.deepEqual(st.byKind, { record: 2, runbook: 4, registry: 1, doc: 3, reference: 0 });
   assert.equal(r.files, 10);
   assert.deepEqual(r.leftOut.map((x) => x.path.replace('MarketMaking/', '')).sort(), [
     'docs/operations/infrastructure_connectivity_reference_2026-09-30.md', 'docs/operations/secrets_rotation_2026-08-19.md',
@@ -201,7 +201,7 @@ test('the index follows the files: a changed one is read again, a deleted one go
   // A root that is not there is no error: the page says it is missing.
   const none = new Knowledge({ file: ':memory:', roots: { MarketMaking: join(dir, 'nowhere') } });
   assert.equal((await none.build()).files, 0);
-  assert.deepEqual(none.status().roots, [{ name: 'MarketMaking', present: false }, { name: 'MmAiControl', present: false }]);
+  assert.deepEqual(none.status().roots, [{ name: 'MarketMaking', present: false }, { name: 'MmAiControl', present: false }, { name: 'References', present: false }]);
   none.close();
 });
 

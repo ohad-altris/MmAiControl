@@ -91,6 +91,28 @@ try {
   const usage = accounts.get('a1').usage;
   check('the account\'s usage was read from the stream', usage.sevenDay.usedPct !== null || usage.fiveHour.usedPct !== null, `7-day ${usage.sevenDay.usedPct ?? 'not told'} % · 5-hour ${usage.fiveHour.usedPct ?? 'not told'} %`);
 
+  // 1b. The enhancement of 2026-12-16: what an answer rests on, the thinking, the references, the effort.
+  const src = v.items.at(-1)?.result?.sources ?? [];
+  check('the turn says what it rests on: each reading with its time and state', src.length > 0 && src.every((x) => x.title && (x.state === 'file' || x.read)), src.map((x) => `${x.tool}${x.site ? `:${x.site}` : ''} ${x.state}`).join(', '));
+  check('the answer leads with figures in the form the briefing asks for (a table, a callout or bold)', /\|.*\|\n\|[ :|-]+\|/.test(texts(v)) || /\[!(WARNING|IMPORTANT|NOTE|ACTION)\]/.test(texts(v)) || /\*\*[^*]+\*\*/.test(texts(v)), one(texts(v)));
+  const g = chat.create({ mode: 'trading', account: 'a1', model: 'fable' }, 'check').id;
+  await chat.action(g, 'effort', 'high');
+  await chat.send(g, 'Two figures are given per seat: "instruments owned by seat X" and "the seat\'s own book". Look the difference up with the glossary tool, think it through, then say in four lines which one is the seat\'s P&L and why the two differ.', 'check');
+  const va = v;
+  v = await turnEnd(g, 1);
+  const tools2 = v.items.filter((i) => i.kind === 'tool').map((i) => `${i.tool.name}:${i.tool.state}`);
+  check('a chat set to a higher effort answers on it', v.chat.effort === 'high' && v.items.filter((i) => i.kind === 'result').at(-1)?.result?.ok === true, `effort ${v.chat.effort}`);
+  check('it read the references through the glossary or knowledge reading', tools2.some((t) => /^mcp__estate__(glossary|knowledge|document):done$/.test(t)), tools2.join(', '));
+  const src2 = v.items.filter((i) => i.kind === 'result').at(-1)?.result?.sources ?? [];
+  check('a passage of the records is named as a source, with its document', src2.some((x) => x.state === 'file' && x.doc !== null), src2.map((x) => `${x.tool} ${x.state} ${x.path ?? ''}`).join(', '));
+  const thought = v.items.filter((i) => i.kind === 'thinking').map((i) => i.text).join(' ');
+  check('the thinking of the model is shown as text', thought.length > 20, `${thought.length} characters · ${one(thought).slice(0, 160)}`);
+  check('the answer says the seat\'s own book is the seat\'s P&L', /own book/i.test(texts(v)), one(texts(v).slice(-500)));
+  const desk = ['brief', 'handover', 'eod', 'seat', 'incident', 'explain'];
+  await chat.action(g, 'stop');
+  v = va;
+  console.log(`       desk commands Claude Code reports here: ${desk.filter((c) => v.chat.info.commands.includes(c)).join(', ') || 'none (this check runs on the seat\'s own login folder, where the Core installs nothing)'}`);
+
   // 2. Approval: a write waits for a person; a refusal is respected; an allowed one happens. Model and mode change in place.
   await chat.action(a, 'model', 'haiku');
   await chat.send(a, 'Create a file named check.txt in the current folder containing the single word harbour. Use the Write tool. If it is refused, say "refused" and stop.', 'check');
@@ -145,6 +167,8 @@ try {
   check('the check ran to its end', false, e?.stack ?? String(e));
 } finally {
   await chat.stopAll(); await host.stopAll(); live.stop(); knowledge.close(); ask.stop(); await app.close().catch(() => {});
+  // Claude Code kept the history (and any memory) of these chats under this login, by the name of the temporary folders: they go too.
+  for (const dir of [accounts.deskDir(), repo]) rmSync(join(own, 'projects', dir.replace(/[^A-Za-z0-9]/g, '-')), { recursive: true, force: true });
   rmSync(tmp, { recursive: true, force: true });
 }
 const bad = results.filter((r) => !r.ok).length;

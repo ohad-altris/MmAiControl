@@ -7,7 +7,7 @@
  * plain field (the plan name). A person makes every switch; this only recommends.
  */
 import {
-  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync,
+  appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
   copyFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -41,10 +41,31 @@ export interface Usage {
   readonly readAt: number | null;
 }
 
+/** What Claude Code itself says about an account's login (`claude auth status`). Never the mail address or the organisation. */
+export interface Login {
+  /** ok: Claude Code says it is logged in. ended: it says it is not, though a login file is there. unknown: not asked yet, or the answer could not be read. */
+  readonly state: 'ok' | 'ended' | 'unknown';
+  readonly checkedAt: number | null;
+  /** When the login ends (epoch ms), as Claude Code says it, or null. */
+  readonly expiresAt: number | null;
+  /** The plan tier, like max_20x, or null. */
+  readonly tier: string | null;
+  /** Why the last check gave nothing, in a few words, or null. */
+  readonly error: string | null;
+}
+
+/** A weekly limit of one model, from Claude Code's own usage report. */
+export interface ModelLimit { readonly name: string; readonly usedPct: number; readonly resetsAt: number | null }
+
 export interface Account {
   readonly id: AccountId;
   readonly label: string;
   readonly connected: boolean;
+  readonly login: Login;
+  /** The weekly limits of single models the last usage report named. An account can have room in its week and none for one model. */
+  readonly models: readonly ModelLimit[];
+  /** When Claude Code's usage report was last read for this account (epoch ms), or null. */
+  readonly reportAt: number | null;
   readonly plan: string | null;
   /** True when this folder's history is the shared one. False means a session cannot simply follow. */
   readonly shared: boolean;
@@ -78,6 +99,74 @@ export function parseUsage(text: string, readAt: number, now: number): Usage {
   return { fiveHour: window(l['five_hour'], now), sevenDay: window(l['seven_day'], now), readAt };
 }
 
+/** What `claude auth status --json` printed, reduced to four facts. The mail address and the organisation in it are not taken. */
+export function parseAuthStatus(text: string): { loggedIn: boolean; expiresAt: number | null; plan: string | null; tier: string | null } | null {
+  const from = text.indexOf('{'); const to = text.lastIndexOf('}');
+  if (from < 0 || to <= from) return null;
+  let j: unknown;
+  try { j = JSON.parse(text.slice(from, to + 1)); } catch { return null; }
+  if (j === null || typeof j !== 'object' || Array.isArray(j)) return null;
+  const r = j as Record<string, unknown>;
+  if (typeof r['loggedIn'] !== 'boolean') return null;
+  const name = (v: unknown): string | null => (typeof v === 'string' && /^[\w .-]{1,40}$/.test(v) ? v : null);
+  return { loggedIn: r['loggedIn'], expiresAt: toMs(r['loginExpiresAt']), plan: name(r['subscriptionType']), tier: name(r['planTier']) };
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** "Dec 21, 3am (America/Los_Angeles)" or "3:30pm (Asia/Jerusalem)" as a moment after `now`; null when it is not in that form. */
+export function parseReset(words: string, now: number): number | null {
+  const m = /^(?:([A-Za-z]{3})[a-z]* (\d{1,2}),? (?:at )?)?(\d{1,2})(?::(\d{2}))? ?(am|pm) \(([A-Za-z_]+(?:\/[A-Za-z_+-]+){0,2})\)$/i.exec(words.trim());
+  if (!m) return null;
+  const hour = (Number(m[3]) % 12) + (m[5]?.toLowerCase() === 'pm' ? 12 : 0); const minute = Number(m[4] ?? 0);
+  if (Number(m[3]) < 1 || Number(m[3]) > 12 || minute > 59) return null;
+  let fmt: Intl.DateTimeFormat;
+  try { fmt = new Intl.DateTimeFormat('en-US', { timeZone: m[6], hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }); } catch { return null; }
+  // The wall clock of the zone at a moment, as if it were UTC: the difference is the zone's offset then.
+  const wall = (t: number): number => { const p: Record<string, number> = {}; for (const x of fmt.formatToParts(new Date(t))) if (x.type !== 'literal') p[x.type] = Number(x.value); return Date.UTC(p['year'] ?? 0, (p['month'] ?? 1) - 1, p['day'] ?? 1, p['hour'] ?? 0, p['minute'] ?? 0, p['second'] ?? 0); };
+  const at = (y: number, mo: number, d: number): number => { const guess = Date.UTC(y, mo, d, hour, minute); return guess - (wall(guess) - guess); };
+  const here = new Date(wall(now));
+  if (m[1] === undefined) {
+    // A time alone is today in that zone, or tomorrow when it has passed.
+    const t = at(here.getUTCFullYear(), here.getUTCMonth(), here.getUTCDate());
+    return t > now ? t : at(here.getUTCFullYear(), here.getUTCMonth(), here.getUTCDate() + 1);
+  }
+  const mo = MONTHS.indexOf(m[1].toLowerCase()); const day = Number(m[2]);
+  if (mo < 0 || day < 1 || day > 31) return null;
+  const t = at(here.getUTCFullYear(), mo, day);
+  // A reset is ahead: a date that has passed by more than a day is next year's.
+  return t > now - 86_400_000 ? t : at(here.getUTCFullYear() + 1, mo, day);
+}
+
+/**
+ * Claude Code's own usage report (`/usage`, which costs nothing), reduced to its figures: the session (5-hour) window, the
+ * week over all models, and the week of each model it names. Null when the text holds no such line: never a guess.
+ */
+export function parseUsageReport(text: string, now: number): { fiveHour: Window | null; sevenDay: Window | null; models: ModelLimit[] } | null {
+  let fiveHour: Window | null = null; let sevenDay: Window | null = null; const models: ModelLimit[] = [];
+  let any = false;
+  for (const line of text.split('\n').slice(0, 200)) {
+    const m = /^\s*Current (session|week)(?: \(([^)]{1,40})\))?: (\d{1,3})% used\b(.{0,200})$/.exec(line);
+    if (!m || Number(m[3]) > 100) continue;
+    any = true;
+    const usedPct = Number(m[3]);
+    const r = /\bresets (.{1,80})$/.exec(m[4] ?? '');
+    const resetsAt = r ? parseReset(r[1] as string, now) : null;
+    const w: Window = { usedPct, resetsAt, passed: false };
+    if (m[1] === 'session') fiveHour = w;
+    else if (m[2] === undefined || /^all models$/i.test(m[2])) sevenDay = w;
+    else { const name = m[2].replace(/ only$/i, '').trim(); if (/^[\w .-]{1,30}$/.test(name) && models.length < 8) models.push({ name, usedPct, resetsAt }); }
+  }
+  return any ? { fiveHour, sevenDay, models } : null;
+}
+
+/** The share of a model's own weekly limit that is used, or 0 when the account's report names no limit for it. */
+export function modelUsed(a: Pick<Account, 'models'>, model: string | undefined, now: number): number {
+  if (!model) return 0;
+  const m = a.models.find((x) => x.name.toLowerCase() === model.toLowerCase());
+  return m && !(m.resetsAt !== null && m.resetsAt <= now) ? m.usedPct : 0;
+}
+
 /** The percentage that counts now: a figure from a window that has since reset counts as 0. */
 export function effective(w: Window): number {
   if (w.usedPct === null || w.passed) return 0;
@@ -89,9 +178,11 @@ export function effective(w: Window): number {
  * weekly room; ties go to the one with more 5-hour room, then the lower number. An account never
  * read counts as unused.
  */
-export function recommend(accounts: readonly Account[]): AccountId | null {
-  const fit = accounts.filter((a) => a.connected && effective(a.usage.sevenDay) < WEEKLY_STOP && effective(a.usage.fiveHour) < 100);
-  fit.sort((a, b) => effective(a.usage.sevenDay) - effective(b.usage.sevenDay) || effective(a.usage.fiveHour) - effective(b.usage.fiveHour) || a.id.localeCompare(b.id));
+export function recommend(accounts: readonly Account[], model?: string, now = Date.now()): AccountId | null {
+  // The week that counts for a model is the fuller of the two: all models, and the model's own limit when the report names one.
+  const week = (a: Account): number => Math.max(effective(a.usage.sevenDay), modelUsed(a, model, now));
+  const fit = accounts.filter((a) => a.connected && a.login.state !== 'ended' && week(a) < WEEKLY_STOP && effective(a.usage.fiveHour) < 100);
+  fit.sort((a, b) => week(a) - week(b) || effective(a.usage.fiveHour) - effective(b.usage.fiveHour) || a.id.localeCompare(b.id));
   return fit[0]?.id ?? null;
 }
 
@@ -164,6 +255,60 @@ export class AccountManager {
       }
       this.writeSettings(id);
     }
+  }
+
+  /**
+   * Puts the desk's own skills and agents where every account finds them: the shared folders. The text is this
+   * repository's (`config/desk`), written again at each start, so what a chat is offered is what the source says.
+   * Only files with plain names are taken, each read once without following a link; nothing else there is touched.
+   */
+  installDesk(src: string): { skills: string[]; agents: string[] } {
+    const plain = /^[a-z][a-z0-9-]{1,40}$/;
+    const text = (path: string): string | null => {
+      try { const st = lstatSync(path); if (!st.isFile() || st.size > 40_000) return null; return readFileSync(path, 'utf8'); } catch { return null; }
+    };
+    const put = (path: string, body: string): void => { writeFileSync(`${path}.tmp`, body, { mode: 0o600 }); renameSync(`${path}.tmp`, path); };
+    const names = (dir: string): string[] => { try { return readdirSync(dir).sort().slice(0, 60); } catch { return []; } };
+    const skills: string[] = []; const agents: string[] = [];
+    for (const name of names(join(src, 'skills'))) {
+      const body = plain.test(name) ? text(join(src, 'skills', name, 'SKILL.md')) : null;
+      if (body === null) continue;
+      const dir = join(this.root, 'shared', 'skills', name);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      put(join(dir, 'SKILL.md'), body);
+      skills.push(name);
+    }
+    for (const file of names(join(src, 'agents'))) {
+      mkdirSync(join(this.root, 'shared', 'agents'), { recursive: true, mode: 0o700 });
+      const name = file.replace(/\.md$/, '');
+      const body = file.endsWith('.md') && plain.test(name) ? text(join(src, 'agents', file)) : null;
+      if (body === null) continue;
+      put(join(this.root, 'shared', 'agents', file), body);
+      agents.push(name);
+    }
+    return { skills, agents };
+  }
+
+  /** Where Claude Code keeps what the trading chats remember: its own memory folder for the desk folder, shared by the accounts. */
+  private deskMemoryDir(): string {
+    return join(this.root, 'shared', 'projects', this.deskDir().replace(/[^A-Za-z0-9]/g, '-'), 'memory');
+  }
+
+  /** What the trading chats remember, file by file, as text. A link, a large file or a name that is not plain is left out. */
+  deskMemory(): { name: string; text: string; at: number }[] {
+    const dir = this.deskMemoryDir();
+    let names: string[] = [];
+    try { names = readdirSync(dir).filter((n) => /^[\w.-]{1,80}\.md$/.test(n)).sort().slice(0, 200); } catch { return []; }
+    return names.flatMap((name) => {
+      try { const st = lstatSync(join(dir, name)); if (!st.isFile() || st.size > 100_000) return []; return [{ name, text: readFileSync(join(dir, name), 'utf8'), at: Math.floor(st.mtimeMs) }]; } catch { return []; }
+    });
+  }
+
+  /** Removes one remembered file, on a person's click. True when it was there. */
+  forgetDeskMemory(name: unknown): boolean {
+    if (typeof name !== 'string' || !/^[\w.-]{1,80}\.md$/.test(name)) return false;
+    const path = join(this.deskMemoryDir(), name);
+    try { if (!lstatSync(path).isFile()) return false; rmSync(path); return true; } catch { return false; }
   }
 
   private exists(path: string): boolean {
@@ -289,14 +434,42 @@ export class AccountManager {
     return { fiveHour: pick(line.fiveHour, told?.fiveHour), sevenDay: pick(line.sevenDay, told?.sevenDay), readAt: readAt > 0 ? readAt : null };
   }
 
-  /** True when the account can take work now: connected, below the weekly stop, not at its 5-hour limit. */
-  fit(id: AccountId): boolean {
+  /** True when the account can take work now: connected, its login not ended, below the weekly stop (for the model too, when one is named), not at its 5-hour limit. */
+  fit(id: AccountId, model?: string): boolean {
     const a = this.get(id);
-    return a.connected && effective(a.usage.sevenDay) < WEEKLY_STOP && effective(a.usage.fiveHour) < 100;
+    return a.connected && a.login.state !== 'ended' && Math.max(effective(a.usage.sevenDay), modelUsed(a, model, this.now())) < WEEKLY_STOP && effective(a.usage.fiveHour) < 100;
+  }
+
+  /** What the last check of each account gave. Kept in memory: a restart asks again. */
+  private readonly checks = new Map<AccountId, { login: Login; models: ModelLimit[]; reportAt: number | null }>();
+
+  /**
+   * Takes what Claude Code printed for an account: its login status and its usage report. Either may be null (not asked,
+   * or the run failed, with the reason in `error`). The figures of the report count like any newer reading.
+   */
+  noteCheck(id: AccountId, got: { auth: string | null; report: string | null; error: string | null }): void {
+    const at = this.now();
+    const was = this.checks.get(id);
+    const auth = got.auth === null ? null : parseAuthStatus(got.auth);
+    const why = got.error === null ? null : got.error.replace(/[^\w .,:'-]/g, ' ').slice(0, 120);
+    const login: Login = auth
+      ? { state: auth.loggedIn ? 'ok' : 'ended', checkedAt: at, expiresAt: auth.loggedIn ? auth.expiresAt : null, tier: auth.tier, error: null }
+      : { state: was?.login.state ?? 'unknown', checkedAt: was?.login.checkedAt ?? null, expiresAt: was?.login.expiresAt ?? null, tier: was?.login.tier ?? null, error: why ?? 'Claude Code gave no login status' };
+    const report = got.report === null ? null : parseUsageReport(got.report, at);
+    if (report) {
+      const cur = this.limits.get(id) ?? {};
+      if (report.fiveHour) cur.fiveHour = { w: report.fiveHour, at }; else delete cur.fiveHour;
+      if (report.sevenDay) cur.sevenDay = { w: report.sevenDay, at };
+      this.limits.set(id, cur);
+    }
+    this.checks.set(id, { login, models: report ? report.models : was?.models ?? [], reportAt: report ? at : was?.reportAt ?? null });
   }
 
   get(id: AccountId): Account {
-    return { id, label: this.label(id), connected: this.connected(id), plan: this.plan(id), shared: this.shared(id), usage: this.usage(id) };
+    const connected = this.connected(id);
+    const c = connected ? this.checks.get(id) : undefined;
+    const login: Login = c?.login ?? { state: 'unknown', checkedAt: null, expiresAt: null, tier: null, error: null };
+    return { id, label: this.label(id), connected, login, models: c?.models ?? [], reportAt: c?.reportAt ?? null, plan: this.plan(id), shared: this.shared(id), usage: this.usage(id) };
   }
 
   list(): Account[] {

@@ -590,7 +590,7 @@ try {
     await page.locator('nav.rail a', { hasText: 'Settings' }).click();
     const card = page.locator('[data-card="watcher"]');
     await card.locator('[data-table="rules"] tr[data-rule]').first().waitFor();
-    if ((await card.locator('[data-table="rules"] tr[data-rule]').count()) !== 18) throw new Error('the 18 rules are not listed');
+    if ((await card.locator('[data-table="rules"] tr[data-rule]').count()) !== 19) throw new Error('the 19 rules are not listed');
     if (await card.getByLabel('Build is not master: on').isChecked()) throw new Error('the rule that would be open most days is on by default');
     await card.locator('tr[data-rule="guardian-fired"]', { hasText: /holds for 1/ }).waitFor({ timeout: 15000 });
     // The box shows what the Core holds: it changes when the Core has saved the choice, not at the click.
@@ -643,7 +643,7 @@ try {
       await typeLine('/exit');
       await page.getByText('The program ended').waitFor();
       await page.getByRole('button', { name: 'Close terminal' }).click();
-      await page.locator(`.acct[data-account="${id}"] .pill`, { hasText: /recommended next|connected/ }).waitFor();
+      await page.locator(`.acct[data-account="${id}"] .pill`, { hasText: /^connected/ }).waitFor();
     }
     await page.locator('.acct[data-account="a3"] .pill', { hasText: 'not connected' }).waitFor();
   });
@@ -684,6 +684,20 @@ try {
     await page.locator('.acct[data-account="a1"]', { hasText: '34 %' }).waitFor({ timeout: 15000 });
     await page.locator('.acct[data-account="a1"] .pill', { hasText: 'in use: 1' }).waitFor();
     await page.locator('.acct[data-account="a2"] .pill', { hasText: 'recommended next' }).waitFor();
+    // The login of each connected account is what Claude Code itself says: verified, with the day it ends and the plan tier.
+    await page.getByRole('button', { name: 'Check now' }).click();
+    for (const id of ['a1', 'a2']) {
+      const row = page.locator(`.acct[data-account="${id}"]`);
+      await row.locator('.acctline', { hasText: /Login verified \d+ s ago · ends \d{1,2} \w{3} \d{4} \(in (19|20) days\)/ }).waitFor({ timeout: 15000 });
+      await row.locator('.pill', { hasText: 'max 20x' }).waitFor();
+    }
+    await page.locator('.acct[data-account="a1"] .pill', { hasText: 'connected · verified' }).waitFor();
+    // An account nothing ran on: the report was read, its week is at 0 % and the report gives no 5-hour figure. That is said as "not reported", not "no reading".
+    await page.locator('.acct[data-account="a2"] .gauge', { hasText: '5-hour' }).locator('b', { hasText: 'not reported' }).waitFor();
+    await page.locator('.acct[data-account="a2"] .gauge', { hasText: '7-day, all models' }).locator('b', { hasText: '0 %' }).waitFor();
+    await page.locator('.acct[data-account="a3"] .pill', { hasText: 'not connected' }).waitFor();
+    const accountsText = await page.locator('main').innerText();
+    for (const w of ['fake-mail', 'FAKE-SECRET', 'Fake Org']) if (accountsText.includes(w)) throw new Error(`${w}, which Claude Code printed with the login status, is on the Accounts page`);
     await page.screenshot({ path: join(shots, '05-accounts.png') });
   });
 
@@ -712,6 +726,9 @@ try {
   await step('Knowledge: the index is built from files on this PC; search, filter and open a document', async () => {
     await page.locator('nav.rail a', { hasText: 'Knowledge' }).click();
     await page.locator('[data-knowledge-status] .pill.ok', { hasText: 'index ready' }).waitFor({ timeout: 30000 });
+    // What the index holds, by where it comes from; the references have a filter of their own.
+    await page.locator('[data-knowledge-sources]', { hasText: /From: .*MmAiControl \d+/ }).waitFor();
+    await page.getByRole('tab', { name: 'References' }).waitFor();
     const search = page.getByLabel('Search the records');
     await search.fill('pause all collection');
     await page.locator('.hit', { hasText: 'MmAiControl/CLAUDE.md' }).first().waitFor();
@@ -767,21 +784,54 @@ try {
     await reading.locator('.stephead', { hasText: 'Estate reading' }).waitFor();
     await reading.locator('.stephead .det', { hasText: 'positions · aur' }).waitFor();
     await reading.locator('.stephead').click();
-    await reading.locator('.io.out', { hasText: 'collection: running' }).waitFor();
+    // A reading is shown as a card: its title, when it was read, whether it was fresh, and a way to the page it comes from.
+    await reading.locator('.readings .rnote', { hasText: 'collection: running' }).waitFor();
+    const card = reading.locator('.rcard').first();
+    await card.locator('header strong').waitFor();
+    await card.locator('header .pill', { hasText: /^(fresh|old reading)$/ }).waitFor();
+    await card.locator('header .note', { hasText: /read \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC/ }).waitFor();
+    if ((await card.locator('header a.rlink').getAttribute('href')) !== '#/trading') throw new Error('the positions reading does not lead to the Trading page');
     // The reading is made from the same view as the Trading page.
     const token = await page.evaluate(() => sessionStorage.getItem('mmctl.token'));
-    const out = await reading.locator('.io.out').innerText();
+    const out = await reading.locator('.readings').innerText();
     const positions = await (await fetch(`${BASE}/api/live/positions?site=aur`, { headers: { authorization: `Bearer ${token}` } })).json();
     const symbol = positions.rows?.[0]?.symbol ?? positions.rows?.[0]?.instrument;
     if (symbol && !out.includes(String(symbol))) throw new Error(`the reading does not show ${symbol}, the first row of the Trading page`);
-    if (!/fresh|OLD READING/.test(out)) throw new Error('the reading does not say whether it is fresh');
-    await page.locator('.msg.ai', { hasText: 'The estate tools list 17 readings.' }).waitFor();
+    // Under the finished turn: what the answer rests on, each with its time and state.
+    const rests = page.locator('.sources[aria-label="What this answer rests on"]');
+    await rests.locator('.stitle', { hasText: 'Rests on' }).waitFor();
+    if ((await rests.locator('.src').count()) < 1) throw new Error('the turn does not say what it rests on');
+    await rests.locator('.src .swhen', { hasText: /\d\d:\d\d:\d\d UTC/ }).first().waitFor();
+    // The effort is the chat's own setting; the desk commands are the skills the Core installed for the accounts.
+    const effort = page.getByRole('combobox', { name: 'Effort' });
+    if ((await effort.inputValue()) !== 'medium') throw new Error('a desk chat does not start on the standard effort');
+    if ((await effort.locator('option').count()) !== 3) throw new Error('the effort offers something else than its three levels');
+    const cmds = page.locator('.deskrow[aria-label="Desk commands"] button');
+    if ((await cmds.count()) !== 6) throw new Error(`six desk commands are expected, ${await cmds.count()} are shown`);
+    await page.getByRole('button', { name: 'Export' }).waitFor();
+    // How full the chat's context is, as Claude Code counts it.
+    await page.locator('[data-testid="chat-context"]', { hasText: /context 21k tokens of 200k \(11 %\)/ }).waitFor();
+    await page.locator('.msg.ai', { hasText: 'The estate tools list 25 readings.' }).waitFor();
     await page.locator('.msg.ai', { hasText: 'A tool that is not on the menu answered: refused.' }).waitFor();
     await page.locator('.chatfoot .foot', { hasText: 'claude-fable-5' }).waitFor();
     await page.locator('.chatfoot .foot', { hasText: 'estate readings connected' }).waitFor();
     const text = await page.locator('main').innerText();
     for (const word of ['71.23', 'CLF7']) if (text.includes(word)) throw new Error(`${word} is on the Ask page`);
     await page.screenshot({ path: join(shots, '18-ask.png') });
+    // The chats are searched by their words; what the desk chats remember has its own page, and nothing is remembered yet.
+    const find = page.getByRole('textbox', { name: 'Search the chats' });
+    await find.fill('open at aur');
+    await page.locator('.sess.hit .snip', { hasText: 'what is open at aur?' }).waitFor();
+    await find.fill('zebra crossing');
+    await page.locator('.empty', { hasText: 'No chat holds these words.' }).waitFor();
+    await find.fill('');
+    await page.locator('a', { hasText: 'What the desk chats remember' }).click();
+    await page.locator('.memorypane .ctitle', { hasText: 'What the desk chats remember' }).waitFor();
+    await page.locator('.memorypane .cnote', { hasText: 'Nothing is remembered yet.' }).waitFor();
+    await page.screenshot({ path: join(shots, '18b-ask-memory.png') });
+    await page.locator('nav.rail a', { hasText: 'Ask' }).click();
+    await page.locator('.sess .t').first().click();
+    await page.locator('.msg.user .bubble', { hasText: 'FAKE-TOOL what is open at aur?' }).waitFor();
   });
 
   await step('Ask: approval by buttons, the seat\'s rules, a question, an agent with its steps, stop, formatting, no crude price, old readings', async () => {
@@ -839,8 +889,10 @@ try {
     await say('FAKE-TOOL and while paused?');
     await turns(9);
     await lastStep().locator('.stephead').click();
-    await lastStep().locator('.io.out', { hasText: 'collection: PAUSED' }).waitFor();
-    await lastStep().locator('.io.out', { hasText: 'OLD READING' }).waitFor();
+    await lastStep().locator('.readings .rnote', { hasText: 'collection: PAUSED' }).waitFor();
+    await lastStep().locator('.rcard.old header .pill', { hasText: 'old reading' }).first().waitFor();
+    // And the strip under the answer says that what it rests on was old.
+    await page.locator('.sources').last().locator('.swarn', { hasText: /old reading/ }).waitFor();
     await page.screenshot({ path: join(shots, '20-ask-steps.png') });
     await page.getByRole('button', { name: 'Resume' }).click();
   });
@@ -922,8 +974,12 @@ try {
     const tour = join(shots, 'tour');
     mkdirSync(tour, { recursive: true });
     const PAGES = ['estate', 'sites', 'sites/aur', 'seats', 'trading/positions/aur', 'trading/pnl', 'trading/fills', 'trading/books/aur', 'trading/hunters/aur', 'trading/rolls/aur', 'trading/volbot/aur', 'trading/skyline/aur', 'trading/depth/aur', 'trading/ribbon/aur',
-      'reference', 'timeline', 'incidents', 'ask', 'code', 'workbench', 'development', 'accounts', 'knowledge', 'access', 'settings'];
-    const NAMES = { ask: 'ask', code: 'workbench', workbench: 'terminal' };
+      'reference', 'timeline', 'incidents', 'ask', 'ask/memory', 'code', 'workbench', 'development', 'accounts', 'knowledge', 'access', 'settings'];
+    const NAMES = { ask: 'ask', code: 'workbench', workbench: 'terminal', 'ask/memory': 'ask-memory' };
+    // An open desk chat too: the reading cards, the tables, the strip of what an answer rests on.
+    const tourToken = await page.evaluate(() => sessionStorage.getItem('mmctl.token'));
+    const deskChat = ((await (await fetch(`${BASE}/api/chats`, { headers: { authorization: `Bearer ${tourToken}` } })).json()).chats ?? []).find((c) => c.mode === 'trading');
+    if (deskChat) { PAGES.push(`ask/${deskChat.id}`); NAMES[`ask/${deskChat.id}`] = 'ask-chat'; }
     const found = [];
     for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
       await page.setViewportSize({ width: w, height: h });

@@ -272,8 +272,13 @@ export interface UsageWindow { usedPct: number | null; resetsAt: number | null; 
 export interface Account {
   id: string; label: string; connected: boolean; plan: string | null; shared: boolean; inUse: number;
   usage: { fiveHour: UsageWindow; sevenDay: UsageWindow; readAt: number | null };
+  /** What Claude Code itself says about the login: asked when the Core starts, every fifteen minutes and on a click. */
+  login: { state: 'ok' | 'ended' | 'unknown'; checkedAt: number | null; expiresAt: number | null; tier: string | null; error: string | null };
+  /** The weekly limits of single models, from Claude Code's own usage report. */
+  models: { name: string; usedPct: number; resetsAt: number | null }[];
+  reportAt: number | null;
 }
-export interface Accounts { accounts: Account[]; recommended: string | null; weeklyStop: number }
+export interface Accounts { accounts: Account[]; recommended: string | null; recommendedFor?: { model: string; account: string | null }; weeklyStop: number; checkEveryMs?: number }
 export interface SessionRec {
   id: string; kind: 'work' | 'connect'; repo: string | null; title: string; account: string; accounts: string[]; createdAt: string; lastActiveAt: string;
   state: 'running' | 'stopped'; exitCode: number | null; remote?: boolean;
@@ -297,13 +302,13 @@ export interface AskList {
   tools: string[]; collectionPaused: boolean; source: string;
   items: { id: string; question: string; by: string; askedAt: number; state: AskItem['state']; finishedAt: number | null; cards: number; warnings: number; hasAction: boolean }[];
 }
-export type KnowledgeKind = 'record' | 'runbook' | 'registry' | 'doc';
+export type KnowledgeKind = 'record' | 'runbook' | 'registry' | 'doc' | 'reference';
 export interface KnowledgeStatus {
-  ready: boolean; building: boolean; builtAt: number | null; docs: number; passages: number; byKind: Record<KnowledgeKind, number>; withheldLines: number; leftOut: number;
+  ready: boolean; building: boolean; builtAt: number | null; docs: number; passages: number; byKind: Record<KnowledgeKind, number>; bySource?: { source: string; docs: number }[]; withheldLines: number; leftOut: number;
   roots: { name: string; present: boolean }[]; error: string | null; lastBuild: { files: number; changed: number; removed: number; leftOut: { path: string; why: string }[]; ms: number } | null;
 }
 export interface KnowledgeHit { doc: number; source: string; path: string; kind: KnowledgeKind; title: string; heading: string; from: number; to: number; snippet: string; matched: number }
-export interface KnowledgeFound { terms: string[]; mode: 'all' | 'any' | 'none'; hits: KnowledgeHit[]; status: KnowledgeStatus }
+export interface KnowledgeFound { terms: string[]; mode: 'all' | 'any' | 'none'; hits: KnowledgeHit[]; status: KnowledgeStatus; used?: { doc: number; path: string; title: string; uses: number; lastAt: string }[] }
 export interface KnowledgeDoc { id: number; source: string; path: string; kind: KnowledgeKind; title: string; lines: number; withheld: number; from: number; text: string[] }
 
 export const api = {
@@ -365,11 +370,16 @@ export const api = {
   accounts: () => call<Accounts>('/api/accounts'),
   setLabel: (id: string, label: string) => call<Accounts>('/api/accounts/label', { id, label }),
   connect: (id: string) => call<SessionRec>('/api/accounts/connect', { id }),
+  /** Asks Claude Code about every connected account now: its login and its usage report. Nothing is sent to a model. */
+  checkAccounts: () => call<Accounts>('/api/accounts/check', {}),
   sessions: () => call<Sessions>('/api/sessions'),
   start: (repo: string, account: string, title: string, remote = false) => call<SessionRec>('/api/sessions', { repo, account, title, remote }),
   chats: () => call<Chats>('/api/chats'),
   chatNew: (o: { mode: ChatMode; repo?: string; title?: string; model?: string; account?: string; permission?: string }) => call<ChatSummary>('/api/chats', o),
   chatPoll: (id: string, after: number, signal: AbortSignal) => call<ChatView>(`/api/chat?id=${encodeURIComponent(id)}&after=${after}`, undefined, signal),
+  chatSearch: (q: string, mode: ChatMode) => call<{ hits: ChatHit[] }>(`/api/chats/search?mode=${mode}&q=${encodeURIComponent(q.trim().split(/\s+/).map((w) => w.replace(/[^\w.-]/g, '')).filter(Boolean).slice(0, 6).join(':').slice(0, 40))}`),
+  deskMemory: () => call<{ items: { name: string; at: number; text: string }[] }>('/api/desk/memory'),
+  deskMemoryForget: (name: string) => call<{ ok: boolean }>('/api/desk/memory/forget', { name }),
   chatSend: (id: string, text: string) => call<ChatSummary>('/api/chat/send', { id, text }),
   chatPermit: (id: string, o: { requestId: string; allow: boolean; always?: boolean; answers?: Record<string, string>; message?: string }) => call<ChatSummary>('/api/chat/permit', { id, ...o }),
   chatAction: (id: string, action: string, value?: string) => call<ChatSummary>('/api/chat/action', { id, action, value }),
@@ -383,9 +393,9 @@ export function effective(w: UsageWindow): number {
 
 export type ChatMode = 'trading' | 'dev';
 export interface ChatSummary {
-  id: string; mode: ChatMode; repo: string | null; title: string; account: string; accountLabel: string; accounts: string[]; auto: boolean; model: string; permission: string;
+  id: string; mode: ChatMode; repo: string | null; title: string; account: string; accountLabel: string; accounts: string[]; auto: boolean; model: string; effort: string; efforts: string[]; permission: string;
   by: string; createdAt: string; lastActiveAt: string; state: 'idle' | 'ready' | 'working' | 'asking'; status: string; costUsd: number; asking: number; permissions: string[];
-  info: { model?: string; permissionMode?: string; version?: string; tools?: number; commands?: string[]; agents?: string[]; skills?: number; mcp?: { name: string; status: string }[] };
+  info: { model?: string; permissionMode?: string; version?: string; tools?: number; commands?: string[]; agents?: string[]; skills?: number; mcp?: { name: string; status: string }[]; context?: number; contextWindow?: number };
 }
 export interface ChatTool {
   id: string; name: string; input: unknown; partial: string; state: 'writing' | 'asking' | 'running' | 'done' | 'error' | 'refused'; result: string | null; cut: boolean;
@@ -394,7 +404,9 @@ export interface ChatTool {
 }
 export interface ChatItem {
   id: string; v: number; kind: 'user' | 'text' | 'thinking' | 'tool' | 'note' | 'result'; parent: string | null; at: number; text: string; done: boolean; by?: string; tone?: 'info' | 'warn' | 'error';
-  tool?: ChatTool; result?: { ok: boolean; ms: number; costUsd: number | null; inTokens: number | null; outTokens: number | null; turns: number | null; reason: string };
+  tool?: ChatTool; result?: { ok: boolean; ms: number; costUsd: number | null; inTokens: number | null; outTokens: number | null; turns: number | null; reason: string; sources?: ChatSource[] };
 }
+export interface ChatSource { tool: string; site: string | null; title: string; read: string | null; state: 'fresh' | 'old' | 'past' | 'file'; doc: number | null; from: number | null; path: string | null }
+export interface ChatHit { id: string; mode: ChatMode; title: string; lastActiveAt: string; by: string; snippet: string }
 export interface ChatView { chat: ChatSummary; v: number; reset: boolean; items: ChatItem[] }
 export interface Chats { chats: ChatSummary[]; cap: number; running: number; models: string[]; repos: string[]; defaultModel: string }
