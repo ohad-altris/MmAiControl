@@ -29,6 +29,12 @@ export interface AllowRule {
    * a feature is off). Its body is then kept, scrubbed like any other. No other error body is ever kept.
    */
   readonly errorBody?: true;
+  /**
+   * Top-level fields of the answer that are lists of instrument keys (ids and symbols) and nothing else, as read in
+   * the handler's source. The non-display scrub takes the crude keys out of such a list and keeps the rest of the
+   * answer, where its general rule would drop the whole answer for one crude name in a list (`cleanKeyLists`).
+   */
+  readonly keyLists?: readonly string[];
   /** Smallest gap between two calls of this route on one site. */
   readonly minIntervalMs?: number;
   /** Name of the path parameter that carries an instrument id, for the non-display check. */
@@ -130,7 +136,10 @@ export const ALLOW: readonly AllowRule[] = [
   // writes an audit row on Sentinel. The same body is an element of /quoters/configs. `/quoters` (the names
   // alone) is not here either: Sentinel fetches every configuration to build it, and the names are in the same answer.
   s('/instruments', 'instrument table'),
-  s('/seat-groups', 'which seat owns which instrument'),
+  // `shared` is the list of keys of the instruments no seat owns (Sentinel's SharedKeys: decimal ids and symbols). At
+  // AUR it names the crude reference contracts, and without the declaration the whole answer was dropped (found on
+  // the first real login, 2026-12-16).
+  s('/seat-groups', 'which seat owns which instrument', { keyLists: ['shared'] }),
   s('/blackout/seat-states', 'blackout switch per seat, and whether a window is on'),
   // Without a window it answers 40 days of events. An unreadable time is silently ignored by Sentinel, so the
   // shape is checked here: whole seconds, UTC.

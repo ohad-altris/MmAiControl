@@ -158,10 +158,38 @@ function walk(v: unknown, ids: ReadonlySet<number>, count: { n: number }, depth:
   return v;
 }
 
+/** An instrument key as a box writes it in a list of keys: a decimal id, or a symbol (it starts with a letter, so it is never a price). */
+const PLAIN_KEY = /^(?:\d{1,9}|[A-Za-z][A-Za-z0-9._ -]{0,39})$/;
+
+/**
+ * A top-level field a route declares to be a list of instrument keys (`keyLists` of its rule, after its handler was
+ * read): ids and symbols, nothing beside them. The general rule drops a whole tuple for one crude name in it, because
+ * the numbers beside the name are its data, and the object around the tuple with it. In a list of keys there is no
+ * data beside the name, so here the crude keys alone are taken out: a crude symbol, and a listed id (which the
+ * general rule would have let through as a bare number). A list that holds anything but plain keys is not such a
+ * list: it is left to the general rule, which drops it whole.
+ */
+function cleanKeyLists(value: unknown, ids: ReadonlySet<number>, keyLists: readonly string[], count: { n: number }): unknown {
+  if (keyLists.length === 0 || value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  const o = value as Record<string, unknown>;
+  let out: Record<string, unknown> | null = null;
+  for (const name of keyLists) {
+    if (!Object.hasOwn(o, name)) continue;
+    const list = o[name];
+    if (!Array.isArray(list) || !list.every((x): x is string => typeof x === 'string' && PLAIN_KEY.test(x))) continue;
+    const kept = list.filter((x) => { const id = asId(x); return !(namesCrude(x) || BARE_ROOT.test(x) || ROOT_TOKEN.test(x) || (id !== null && ids.has(id))); });
+    if (kept.length === list.length) continue;
+    count.n += list.length - kept.length;
+    out ??= { ...o };
+    Object.defineProperty(out, name, { value: kept, enumerable: true, writable: true, configurable: true });
+  }
+  return out ?? value;
+}
+
 /** Returns a copy with everything that names a non-display instrument removed. */
-export function scrubJson(value: unknown, ids: ReadonlySet<number>): ScrubResult<unknown> {
+export function scrubJson(value: unknown, ids: ReadonlySet<number>, keyLists: readonly string[] = []): ScrubResult<unknown> {
   const count = { n: 0 };
-  const w = walk(value, ids, count, 0);
+  const w = walk(cleanKeyLists(value, ids, keyLists, count), ids, count, 0);
   return { value: w === DROP ? null : w, dropped: count.n };
 }
 
@@ -178,7 +206,7 @@ export interface ScrubbedBody {
  *  - kind 'json': the body must be JSON; if it is not, ScrubError (the answer is withheld).
  *  - kind 'text' or 'auto': JSON when it parses as JSON, otherwise line by line.
  */
-export function scrubBody(body: string, kind: 'json' | 'text' | 'auto', ids: ReadonlySet<number>): ScrubbedBody {
+export function scrubBody(body: string, kind: 'json' | 'text' | 'auto', ids: ReadonlySet<number>, keyLists: readonly string[] = []): ScrubbedBody {
   const clean = body.charCodeAt(0) === 0xfeff ? body.slice(1) : body;
   const trimmed = clean.trim();
   if (kind === 'json' || trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -186,7 +214,7 @@ export function scrubBody(body: string, kind: 'json' | 'text' | 'auto', ids: Rea
     let ok = true;
     try { parsed = JSON.parse(trimmed); } catch { ok = false; }
     if (ok) {
-      const sc = scrubJson(parsed, ids);
+      const sc = scrubJson(parsed, ids, keyLists);
       return { text: JSON.stringify(sc.value), json: sc.value, isJson: true, dropped: sc.dropped };
     }
     if (kind === 'json') throw new ScrubError('answer of a JSON route is not JSON');

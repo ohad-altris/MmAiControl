@@ -103,3 +103,44 @@ test('audit: the JSON scrub knows the keys and shapes the text scrub knows, and 
   assert.equal(scrubJson([{ instrument: { id: 275 }, bid: 1 }, { symbol: 'CLX', last: 2 }, { instrument: 'SPCL', last: 3 }], ids).dropped, 0);
   for (const line of ['symbol=CLX last=1', 'symbol=SX5 last=2', 'class=CL 3']) assert.equal(lineIsNonDisplay(line, ids), false, line);
 });
+
+test('a declared list of instrument keys loses its crude keys and the answer around it is kept (seat groups at AUR, first real login 2026-12-16)', async () => {
+  const { ALLOW } = await import('../src/guard/routes.js');
+  const { readSeatGroups } = await import('../src/collect/trading.js');
+  const rule = ALLOW.find((r) => r.service === 'sentinel' && r.path === '/api/v1/seat-groups');
+  assert.deepEqual(rule?.keyLists, ['shared']);
+  // The shape of Sentinel's handler: ids and symbols as keys; `shared` is ids and symbols of what no seat owns.
+  const answer = {
+    reference_dependencies: { ROLL: ['26', '158'] }, trading_dependencies: { ROLL: ['300'] }, version: 7,
+    groups: { '26': 'MM', '158': 'MM', '276': 'MM', '277': 'MM' },
+    symbols: { ESH7: 'MM', ESZ6: 'MM', CLF7: 'MM', CLG7: 'MM' },
+    shared: ['158', '26', '276', '277', 'CLF7', 'CLG7', 'ESH7', 'ESZ6'],
+  };
+  // Without the declaration the general rule stands: one crude name in a list takes the list and the object with it.
+  assert.equal(scrubJson(answer, ids).value, null);
+  const sc = scrubJson(answer, ids, ['shared']);
+  const v = sc.value as typeof answer;
+  assert.deepEqual(v.shared, ['158', '26', 'ESH7', 'ESZ6'], 'crude symbols and listed ids are taken out, the other keys stay');
+  assert.deepEqual(Object.keys(v.groups), ['26', '158']);
+  assert.deepEqual(Object.keys(v.symbols), ['ESH7', 'ESZ6']);
+  assert.equal(sc.dropped, 8, 'four keys of the list, two ids of the map, two symbols of the map');
+  assert.ok(!/CL[FG]7|27[67]/.test(JSON.stringify(v)), 'nothing of crude is left');
+  const read = readSeatGroups(scrubBody(JSON.stringify(answer), 'json', ids, ['shared']).json);
+  assert.equal(read.version, 7); assert.equal(read.shared, 4); assert.deepEqual(Object.keys(read.byId), ['26', '158']);
+
+  // A list that holds anything but plain keys is not a list of keys: the general rule drops it whole, as before.
+  for (const shared of [['CLG7', 71.2], ['CLG7', '71.20'], ['CLG7', { px: 71.2 }], ['CLG7', ['71.2']], ['CLG7', null], ['CLG7', '']]) {
+    assert.equal(scrubJson({ version: 1, shared }, ids, ['shared']).value, null, JSON.stringify(shared));
+  }
+  // Only the declared field, only at the top, and only an own field of the answer.
+  assert.equal(scrubJson({ other: ['CLG7', 'ESH7'] }, ids, ['shared']).value, null);
+  assert.equal(scrubJson({ a: { shared: ['CLG7', 'ESH7'] } }, ids, ['shared']).value, null);
+  assert.equal(scrubJson([{ shared: ['CLG7'] }], ids, ['shared']).value === null || JSON.stringify(scrubJson([{ shared: ['CLG7'] }], ids, ['shared']).value) === '[]', true);
+  assert.deepEqual(scrubJson({ shared: ['ESH7'] }, ids, ['toString', '__proto__', 'shared']), { value: { shared: ['ESH7'] }, dropped: 0 });
+  // A list of keys with no crude in it is returned as it came.
+  assert.deepEqual(scrubJson({ shared: ['26', 'ESH7'] }, ids, ['shared']), { value: { shared: ['26', 'ESH7'] }, dropped: 0 });
+  // The bare root as a key is crude too.
+  assert.deepEqual((scrubJson({ shared: ['CL', 'QM', 'ES'] }, ids, ['shared']).value as { shared: string[] }).shared, ['ES']);
+  // No other route declares such a list: a new one is declared after its handler was read.
+  assert.deepEqual(ALLOW.filter((r) => r.keyLists !== undefined).map((r) => r.path), ['/api/v1/seat-groups']);
+});

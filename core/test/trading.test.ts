@@ -159,6 +159,8 @@ test('the views: books, hunters, rolls, VolBot, reference, as the sample holds t
 test('the seats: TRADER, blackout, Guardian presence, the seat\'s own book, and why a seat is dark, from facts that were read', async () => {
   const { live } = await sample();
   const seats = obj(live.seats())['seats'] as J[];
+  // The name a Guardian gives itself is the name of a seat PC (seen on the first real login, 2026-12-16): the view does not carry it.
+  assert.ok(!/controller|seat-\d/.test(JSON.stringify(seats.map((x) => x['guardian']))), 'no controller name in the seats view');
   const of = (site: string, group: string): J => seats.find((s) => s['site'] === site && s['group'] === group) as J;
   const mm = of('aur', 'MM');
   assert.deepEqual(obj(mm['trader']), { site: true, seat: true, by: 'op.one', at: Date.parse('2026-12-14T07:25:00Z') });

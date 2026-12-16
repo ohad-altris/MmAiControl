@@ -144,7 +144,7 @@ export interface SeatView {
   // With the read-only login (iteration 4). Null where it was not read.
   trader: { site: boolean | null; seat: boolean | null; by: string | null; at: number | null } | null; traderStamp: Stamp;
   blackout: { enabled: boolean | null; locked: boolean | null; lockedUntil: number | null; by: string | null; at: number | null } | null; blackoutStamp: Stamp;
-  guardian: { present: boolean | null; sessions: { state: string | null; killOnly: boolean; fresh: boolean | null; presence: string | null; heartbeatAgeMs: number | null; quoteStopFired: boolean; controller: string | null }[] } | null; guardianStamp: Stamp;
+  guardian: { present: boolean | null; sessions: { state: string | null; killOnly: boolean; fresh: boolean | null; presence: string | null; heartbeatAgeMs: number | null; quoteStopFired: boolean }[] } | null; guardianStamp: Stamp;
   hedgeAuto: boolean | null; book: (Pnl & { open: number }) | null; bookStamp: Stamp; bookError: string | null; reasons: string[];
   /** One entry per instrument the seat rests orders on and, with the login, per card that rests nothing. Null when the orders were not read just now. */
   cards: SeatCard[] | null; cardsRead: boolean; cardsLeftOut: number;

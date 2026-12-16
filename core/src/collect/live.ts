@@ -730,7 +730,7 @@ export class LiveEstate {
     return {
       trader: trader ? { site: trader.enabled, seat: tg?.enabled ?? null, by: tg?.by ?? null, at: tg?.at ?? null } : null, traderStamp: this.stamp(t.trader, 'health'),
       blackout: blackout ? { enabled: bs?.enabled ?? null, locked: blackout.locked, lockedUntil: blackout.lockedUntil, by: bs?.by ?? null, at: bs?.at ?? null } : null, blackoutStamp: this.stamp(t.blackout, 'health'),
-      guardian: guardian ? { present, sessions: sessions.map((x) => ({ state: x.state, killOnly: x.killOnly, fresh: x.fresh, presence: x.presence, heartbeatAgeMs: x.heartbeatAgeMs, quoteStopFired: x.quoteStopFired, controller: x.controller })) } : null, guardianStamp: this.stamp(t.guardian, 'health'),
+      guardian: guardian ? { present, sessions: sessions.map((x) => ({ state: x.state, killOnly: x.killOnly, fresh: x.fresh, presence: x.presence, heartbeatAgeMs: x.heartbeatAgeMs, quoteStopFired: x.quoteStopFired })) } : null, guardianStamp: this.stamp(t.guardian, 'health'),
       hedgeAuto: this.fresh(t.hedgeAuto, 'health')?.known === true ? (t.hedgeAuto.value?.groups[g] ?? null) : null,
       book: book.value ? { ...book.value.pnl, open: book.value.positions.filter(hasNet).length } : null, bookStamp: this.stamp(book, 'health'), bookError: book.error,
       reasons,

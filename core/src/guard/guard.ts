@@ -361,7 +361,7 @@ export class Guard {
       // An error answer's body is never kept: only its status matters, and it is not a known shape. One exception, by
       // name: a health route that answers 503 in the shape of its 200 (`errorBody`). It is scrubbed like any answer.
       const none: { text: string; json: unknown; isJson: boolean; dropped: number } = { text: '', json: undefined, isJson: false, dropped: 0 };
-      const scrub = (): typeof none => scrubBody(raw.body, d.rule.body === 'json' ? 'json' : 'text', new Set(NON_DISPLAY_IDS[d.site]));
+      const scrub = (): typeof none => scrubBody(raw.body, d.rule.body === 'json' ? 'json' : 'text', new Set(NON_DISPLAY_IDS[d.site]), d.rule.keyLists ?? []);
       // A 503 whose body is not the shape of the 200 (a proxy's page, nothing at all) is a status and no more.
       const body = okStatus ? scrub() : raw.status === 503 && d.rule.errorBody === true ? (() => { try { return scrub(); } catch { return none; } })() : none;
       this.opts.log.write({ ...base, decision: 'sent', status: raw.status, ms: raw.ms, bytes: raw.body.length, dropped: body.dropped });
