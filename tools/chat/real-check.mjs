@@ -105,7 +105,8 @@ try {
   check('it read the references through the glossary or knowledge reading', tools2.some((t) => /^mcp__estate__(glossary|knowledge|document):done$/.test(t)), tools2.join(', '));
   const src2 = v.items.filter((i) => i.kind === 'result').at(-1)?.result?.sources ?? [];
   check('a passage of the records is named as a source, with its document', src2.some((x) => x.state === 'file' && x.doc !== null), src2.map((x) => `${x.tool} ${x.state} ${x.path ?? ''}`).join(', '));
-  const thought = v.items.filter((i) => i.kind === 'thinking').map((i) => i.text).join(' ');
+  // The model thinks when it finds a reason to, not on every turn: what is checked is that its thinking, when sent, is shown. Both chats so far count.
+  const thought = [...va.items, ...v.items].filter((i) => i.kind === 'thinking').map((i) => i.text).join(' ');
   check('the thinking of the model is shown as text', thought.length > 20, `${thought.length} characters · ${one(thought).slice(0, 160)}`);
   check('the answer says the seat\'s own book is the seat\'s P&L', /own book/i.test(texts(v)), one(texts(v).slice(-500)));
   const desk = ['brief', 'handover', 'eod', 'seat', 'incident', 'explain'];

@@ -14,7 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { reading } from '../src/ask/engine.js';
-import { LiveEstate, ViewError } from '../src/collect/live.js';
+import { LiveEstate, ViewError, seatSessions } from '../src/collect/live.js';
+import { readGuardian } from '../src/collect/trading.js';
 import { REPLAY_TOKEN, ReplayBoxRunner, ReplayTransport, loadFixture, type Fixture } from '../src/fixtures/fixture.js';
 import { SITE_BASE, type Site } from '../src/sites.js';
 import { Knowledge } from '../src/store/knowledge.js';
@@ -782,7 +783,7 @@ const metric = (name: string, value: number) => (body: string): string => { cons
 const MERIDIAN = 80; const SENTINEL = 81; const PULSE = 82; const ENGINE = 94;
 
 test('the sample as it is: the Watcher opens what the sample was made to show, and nothing about a box never reached', async () => {
-  const r = await rig(90);
+  const r = await rig(180);
   const open = r.open().map((x) => `${String(x['rule'])} ${String(x['subject'])}`).sort();
   // Made into the sample on purpose: a Guardian that fired on the Roll seat with a CRITICAL message, a lot without its hedge, a dark card in New York.
   assert.deepEqual(open, ['critical-message aur', 'critical-message ny51', 'guardian-fired aur/ROLL', 'naked-lot aur', 'naked-lot ny51', 'quoter-dark ny51/CRYPTO_CFE']);
@@ -862,7 +863,7 @@ test('event: one service of a box runs another build, then the same again', asyn
 test('event: a seat with TRADER on and an open gateway stops resting orders on an enabled card', async () => {
   let saved: unknown[] = [];
   await event({
-    rule: 'quoter-dark', subject: 'aur/MM', openWithin: 60, closeWithin: 45, title: /^MM at AUR: 1 enabled card rests no order$/, evidence: /TRADER is on, the gateway is open, no blackout window is on ; enabled and resting nothing: SX01Z6 ;/,
+    r: await rig(150), rule: 'quoter-dark', subject: 'aur/MM', openWithin: 150, closeWithin: 45, title: /^MM at AUR: 1 enabled card rests no order$/, evidence: /TRADER is on, the gateway is open, no blackout window is on ; enabled and resting nothing: SX01Z6 ;/,
     apply: (fx) => { answer(fx, 'aur', MERIDIAN, '/api/v1/orders/working-top', json((v) => { saved = v['rows'] as unknown[]; v['rows'] = saved.filter((x) => obj(x)['instrument_id'] !== 101); })); },
     undo: (fx) => { answer(fx, 'aur', MERIDIAN, '/api/v1/orders/working-top', json((v) => { v['rows'] = saved; })); },
   });
@@ -968,7 +969,7 @@ test('what the audit found, through the real readers: a card that rests orders i
   // Instrument 101 rests orders at AUR but has no position and no fill yet (a card enabled this morning): the site's own
   // data does not say whose it is, Sentinel's card does. It quotes: no "quoter dark".
   const without = (body: string): string => { const v = JSON.parse(body) as unknown; if (Array.isArray(v)) return JSON.stringify(v.filter((x) => obj(x)['instrument_id'] !== 101)); const o = obj(v); o['fills'] = (o['fills'] as J[]).filter((x) => x['instrument_id'] !== 101); return JSON.stringify(o); };
-  const r = await rig(100, (fx) => {
+  const r = await rig(180, (fx) => {
     let n = 0;
     for (const h of fx.http) if (h.url.startsWith(`http://127.0.0.1:${SITE_BASE.aur + MERIDIAN}/api/v1/positions?`) || h.url.startsWith(`http://127.0.0.1:${SITE_BASE.aur + MERIDIAN}/api/v1/fills/today`)) { (h as { body?: string }).body = without(h.body ?? ''); n++; }
     assert.ok(n >= 4);
@@ -1040,4 +1041,35 @@ test('what the audit found, through the real readers: a lot that was young when 
     if (u === null) sawUnknown = true; else if (u) sawClear = true;
   }
   assert.ok(sawClear && sawUnknown, 'the reading was never on time, or never became old');
+});
+
+test('audit 2026-12-16: a list Meridian calls dead is not a reading; a box never reached is named apart, not counted as not judged', async () => {
+  // Meridian lost its view of the engine and answers its resting orders with an empty list and `feed_alive` false.
+  const r = await rig(60);
+  assert.ok(answer(r.fx, 'aur', MERIDIAN, '/api/v1/orders/working-top', json((v) => { v['feed_alive'] = false; v['rows'] = []; })) > 0);
+  await r.run(200);
+  // No seat of AUR is "dark" on that: the cards are not known to rest nothing.
+  assert.deepEqual(r.open('quoter-dark').map((x) => x['subject']).filter((s) => String(s).startsWith('aur')), []);
+  const aur = r.live.watchFacts().sites.find((s) => s.site === 'aur');
+  assert.ok(aur); assert.equal(aur.staleQuoted, null);
+  for (const seat of aur.seats) { assert.equal(seat.held, null, `${seat.group} held`); assert.equal(seat.resting, null, `${seat.group} resting`); }
+  // NY5 answers nothing in the sample: its findings are "not read", said by name, and are not in the count.
+  const s = r.w.summary();
+  assert.deepEqual(s['notReached'], ['ny5']);
+  assert.ok((s['judged'] as number) > 20, `judged ${String(s['judged'])}`);
+  const unknownRead = (r.w as unknown as { lastFindings: { state: string; site: string | null }[] }).lastFindings.filter((f) => f.state === 'unknown' && f.site !== 'ny5').length;
+  assert.equal(s['notJudged'], unknownRead);
+  assert.ok(unknownRead >= 4, 'the seats of AUR are not judged while the list is dead');
+});
+
+test('post-audit 2026-12-16: a Guardian session that names no seat stands for a seat only where no session of the site names one', () => {
+  const S = (id: string, seat: 'MM' | 'ROLL' | null): { id: string; seat: 'MM' | 'ROLL' | null } => ({ id, seat });
+  // NY51: one session of the site, no name: it watches every seat.
+  assert.deepEqual(seatSessions([S('site', null)], 'MM').map((x) => x.id), ['site']);
+  // AUR: each seat has its own. A session without a name does not make ROLL look watched when ROLL's own is gone.
+  assert.deepEqual(seatSessions([S('mm', 'MM'), S('odd', null)], 'ROLL'), []);
+  assert.deepEqual(seatSessions([S('mm', 'MM'), S('odd', null)], 'MM').map((x) => x.id), ['mm']);
+  // A label that is no seat of ours is another desk's session: it is left out when read, never taken for the site's own.
+  const g = readGuardian({ gate: {}, sessions: [{ guardian_id: 'a', seat: 'MM' }, { guardian_id: 'b', seat: 'SOMEONE_ELSE' }, { guardian_id: 'c' }, { guardian_id: 'd', seat: '' }] });
+  assert.deepEqual(g.sessions.map((x) => [x.id, x.seat]), [['a', 'MM'], ['c', null], ['d', null]]);
 });

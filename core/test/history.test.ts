@@ -246,7 +246,8 @@ test('a look that could not be written is a look that did not happen; a row that
   assert.equal(obj(live.replay('overview', {}, clock.now)['replay'])['covered'], true);
   assert.equal((live.history()['runs'] as unknown[]).length, 2);
   // One row of changes is damaged on the disk.
-  inner(live).model.aur.working.at = null;
+  // Something of the site's view changes: the box read of the engine's processes (asked every two minutes) is forgotten.
+  (inner(live).model.aur as unknown as { engineProcs: { value: unknown } }).engineProcs.value = null;
   await run(20);
   const row = db1(store).prepare("SELECT ts FROM snapshot WHERE view = 'site:aur' AND whole = 0 ORDER BY ts DESC LIMIT 1").get() as { ts: number } | undefined;
   assert.ok(row, 'the sample wrote no change to damage');

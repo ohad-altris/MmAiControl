@@ -18,6 +18,11 @@
  */
 
 const CRUDE_SYMBOL = /(?<![A-Za-z0-9])(?:M?CL|QM|BZ)(?:[FGHJKMNQUVXZ]\d{1,4}(?:[CP]\d+)?|=F|1!)(?![A-Za-z0-9])/i;
+// The generic forms of a data vendor: `CL1`, `CL1 Comdty`, `CL Comdty`. In capitals only, as a vendor writes them: in small
+// letters the same shape is an ordinary word of a program (`bz2`), and one such word must not take a whole answer.
+const CRUDE_GENERIC = /(?<![A-Za-z0-9])(?:M?CL|QM|BZ)(?:\d{1,2}(?:\s+(?:Comdty|COMDTY))?|\s+(?:Comdty|COMDTY))(?![A-Za-z0-9])/;
+/** The root alone, in capitals, as the key of a map or an element of a list: `{"CL": …}`, `["CL", 71.2]`. */
+const ROOT_ALONE = /^(?:M?CL|QM|BZ)$/;
 const CRUDE_WORD = /(?<![A-Za-z])(?:WTI|crude)(?![A-Za-z])/i;
 const BARE_ROOT = /^\s*(?:M?CL|QM|BZ)\s*$/i;
 /** The root as a whole token inside a value that is known to be a symbol: `CL.F27`, `NYMEX:CL`. */
@@ -66,10 +71,12 @@ export interface ScrubResult<T> {
 
 const norm = (key: string): string => key.toLowerCase().replace(/[^a-z0-9]/g, '');
 // The same family of keys the text pattern knows: inst, instr, instrument with their id/no/num/uid/idx forms and any prefix.
+/** A key whose value is a symbol: the listed ones, and any that says so in its name (`bloomberg_underlier`, `future_ticker`, `product`). */
+const isSymbolKey = (n: string): boolean => SYMBOL_KEYS.has(n) || /symbol|ticker|underl|root|product/.test(n);
 const isIdKey = (n: string): boolean => ID_KEYS.has(n) || /inst(?:r|rument)?(?:ids?|no|num|uid|idx)?$/.test(n);
 
 export function namesCrude(s: string): boolean {
-  return CRUDE_SYMBOL.test(s) || CRUDE_WORD.test(s);
+  return CRUDE_SYMBOL.test(s) || CRUDE_GENERIC.test(s) || CRUDE_WORD.test(s);
 }
 
 export function lineIsNonDisplay(line: string, ids: ReadonlySet<number>): boolean {
@@ -114,7 +121,7 @@ function objectIsNonDisplay(o: Record<string, unknown>, ids: ReadonlySet<number>
   let looksLikeInstrument = false;
   for (const [k, v] of Object.entries(o)) {
     const n = norm(k);
-    if ((SYMBOL_KEYS.has(n) || isIdKey(n)) && typeof v === 'string' && v.length <= 40 && (namesCrude(v) || BARE_ROOT.test(v) || ROOT_TOKEN.test(v))) return true;
+    if ((isSymbolKey(n) || isIdKey(n)) && typeof v === 'string' && v.length <= 40 && (namesCrude(v) || BARE_ROOT.test(v) || ROOT_TOKEN.test(v))) return true;
     if (ids.size > 0 && isIdKey(n) && valueHasId(v, ids)) return true;
     if (n === 'id') bareId = v;
     if (INSTRUMENT_ROW_HINTS.has(n)) looksLikeInstrument = true;
@@ -131,6 +138,8 @@ function walk(v: unknown, ids: ReadonlySet<number>, count: { n: number }, depth:
     return v;
   }
   if (Array.isArray(v)) {
+    // The bare root beside a number in one tuple: `["CL", 71.2]`. Alone, two letters are not taken for crude.
+    if (v.some((el) => typeof el === 'string' && ROOT_ALONE.test(el.trim())) && v.some((el) => typeof el === 'number')) { count.n++; return DROP; }
     const out: unknown[] = [];
     for (const el of v) {
       const w = walk(el, ids, count, depth + 1);
@@ -147,7 +156,7 @@ function walk(v: unknown, ids: ReadonlySet<number>, count: { n: number }, depth:
     for (const [k, val] of Object.entries(o)) {
       // A map keyed by instrument id, e.g. {"276": ...}, or by symbol.
       const keyId = asId(k);
-      if ((keyId !== null && ids.has(keyId)) || namesCrude(k)) { count.n++; continue; }
+      if ((keyId !== null && ids.has(keyId)) || namesCrude(k) || ROOT_ALONE.test(k)) { count.n++; continue; }
       const w = walk(val, ids, count, depth + 1);
       // A field that named crude takes its whole object with it: the price must not outlive its label.
       if (w === DROP) return DROP;

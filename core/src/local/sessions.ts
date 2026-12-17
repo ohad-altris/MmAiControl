@@ -410,6 +410,7 @@ export class SessionHost {
    */
   ask(job: { account: unknown; promptFile: unknown; model: unknown }): { done: Promise<{ code: number | null; output: string }>; cancel: () => void } {
     const account = this.requireAccount(job.account);
+    this.plainAskFolder();
     const dir = this.o.accounts.askPromptDir();
     if (typeof job.promptFile !== 'string' || !job.promptFile.startsWith(dir + sep) || !ASK_FILE.test(job.promptFile.slice(dir.length + 1)) || !plainPrivateFile(job.promptFile)) throw new SessionError(400, 'not a prompt file of the Ask page');
     if (typeof job.model !== 'string' || !/^[a-z0-9][a-z0-9.-]{0,39}$/.test(job.model)) throw new SessionError(400, 'not a model name');
@@ -438,6 +439,12 @@ export class SessionHost {
     return { done, cancel: kill };
   }
 
+  /** The Ask folder is empty of instructions, and so are the folders above it: a question and an account check stand in it (A1, I7b). */
+  private plainAskFolder(): void {
+    const found = this.o.accounts.askFolderProblem();
+    if (found.length) throw new SessionError(409, `The Ask folder, or a folder above it, holds ${found.join(', ')}, which would instruct Claude Code. A person must remove it first.`);
+  }
+
   private checking: Promise<void> | null = null;
   private closing = false;
   private readonly probes = new Set<Pty>();
@@ -445,6 +452,9 @@ export class SessionHost {
   /** One short run of Claude Code that prints and ends. At most `ms`; what it printed, or null when it could not be started. */
   private probe(account: AccountId, args: readonly string[], ms: number): Promise<{ code: number | null; output: string } | null> {
     let pty: Pty;
+    // Nothing is started once the Core is closing: a round that was waiting ends with nothing asked.
+    if (this.closing) return Promise.resolve(null);
+    try { this.plainAskFolder(); } catch { return Promise.resolve(null); }
     try { pty = this.o.spawn(this.o.claude, [...args], { cwd: this.o.accounts.askDir(), env: this.env(account), cols: 200, rows: 50 }); } catch { return Promise.resolve(null); }
     this.probes.add(pty);
     let output = '';
@@ -479,13 +489,36 @@ export class SessionHost {
     this.o.accounts.noteCheck(account, { auth: auth?.output ?? null, report: text, error: auth === null ? 'Claude Code could not be started' : auth.code === null ? 'Claude Code did not answer in time' : said === null ? 'the login status could not be read' : null });
   }
 
-  /** Checks one account, or every connected one, one after the other. A check that is running is joined, not doubled. */
+  /** The accounts the running check has not begun to ask yet. */
+  private checkLeft = new Set<AccountId>();
+  /** The one check that waits behind the running one, and the accounts it will ask. */
+  private checkNext: { ids: Set<AccountId>; done: Promise<void> } | null = null;
+
+  /**
+   * Checks one account, or every connected one, one after the other. A check that is running is joined, not doubled,
+   * when it has still to ask what is wanted. When it has passed an account (a check asked for right after a login), the
+   * account is asked again in one more round behind the running one: still one account at a time, and at most one round waits.
+   */
   checkAccounts(only?: unknown): Promise<void> {
     if (only !== undefined && !isAccountId(only)) throw new SessionError(400, 'unknown account');
-    if (this.checking) return this.checking;
-    const run = async (): Promise<void> => { for (const id of only === undefined ? ACCOUNT_IDS : [only]) { try { await this.checkOne(id); } catch { /* the next account is still asked */ } } };
-    this.checking = run().finally(() => { this.checking = null; });
-    return this.checking;
+    const want: readonly AccountId[] = only === undefined ? ACCOUNT_IDS : [only];
+    const round = (ids: ReadonlySet<AccountId>): Promise<void> => {
+      this.checkLeft = new Set(ids);
+      const run = async (): Promise<void> => { for (const id of ACCOUNT_IDS) { if (!ids.has(id)) continue; this.checkLeft.delete(id); try { await this.checkOne(id); } catch { /* the next account is still asked */ } } };
+      const p: Promise<void> = run().finally(() => { if (this.checking === p) this.checking = null; });
+      this.checking = p;
+      return p;
+    };
+    const running = this.checking;
+    if (!running && !this.checkNext) return round(new Set(want));
+    if (running && want.every((id) => this.checkLeft.has(id))) return running;
+    if (!this.checkNext) {
+      const next = { ids: new Set<AccountId>(), done: Promise.resolve() };
+      next.done = (running ?? Promise.resolve()).then(() => { this.checkNext = null; return round(next.ids); });
+      this.checkNext = next;
+    }
+    for (const id of want) this.checkNext.ids.add(id);
+    return this.checkNext.done;
   }
 
   /** Stops the session's own process and waits for it to end. A stopped session stays in the list. */

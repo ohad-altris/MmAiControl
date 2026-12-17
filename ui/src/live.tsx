@@ -24,6 +24,11 @@ export function V({ stamp, now, children }: { stamp: Stamp; now: number; childre
   return <span className="stale" title={`read ${age(stamp.at, now)}`}>{children} <span className="pill warn">stale · {age(stamp.at, now)}</span></span>;
 }
 
+/** As `V`, for a stamp that an older Core or an old written-down moment does not send: the value then shows as it is. */
+export function VO({ stamp, now, children }: { stamp: Stamp | undefined; now: number; children: ReactNode }): JSX.Element {
+  return stamp ? <V stamp={stamp} now={now}>{children}</V> : <>{children}</>;
+}
+
 const VERDICT: Record<string, [string, string]> = {
   up: ['ok', '●'], degraded: ['warn', '▲'], 'no stack': ['off', '○'], unreachable: ['bad', '✕'], 'link failed': ['bad', '✕'], 'not reachable': ['off', '○'], paused: ['warn', '‖'], 'not read': ['off', '○'],
 };
@@ -38,6 +43,9 @@ export function OnOff({ on, yes = 'on', no = 'off' }: { on: boolean | null | und
   if (on === null || on === undefined) return <span className="pill off">not read</span>;
   return on ? <span className="pill ok"><span aria-hidden="true">● </span>{yes}</span> : <span className="pill warn"><span aria-hidden="true">○ </span>{no}</span>;
 }
+
+/** A switch in words, inside a sentence: what it says when on, when off, and "not read" when the box did not say. */
+export const tri = (v: boolean | null | undefined, yes = 'on', no = 'off'): string => (v === true ? yes : v === false ? no : 'not read');
 
 const NUM = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 export const n0 = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : NUM.format(v));
@@ -141,7 +149,7 @@ export function loginPill(l: LoginView): JSX.Element {
 export function PartHead({ title, stamp, error, now, children }: { title: string; stamp: Stamp; error: string | null; now: number; children?: ReactNode }): JSX.Element {
   return (
     <div className="hd"><h2>{title}</h2>{children}<span className="sp" />
-      {error && stamp.at !== null ? <span className="pill warn" title={error}>last read failed</span> : null}
+      {error && stamp.at !== null ? <><span className="pill warn">last read failed</span><span className="note" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{error.length > 160 ? `${error.slice(0, 160)}…` : error}</span></> : null}
       {stamp.at === null ? <span className="pill off">{error ? `not read: ${error}` : 'not read'}</span> : stamp.stale ? <span className="pill warn">stale · {age(stamp.at, now)}</span> : <span className="note">read {age(stamp.at, now)}</span>}</div>
   );
 }

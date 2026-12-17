@@ -413,7 +413,9 @@ export function readGuardian(json: unknown): Guardian {
     sessions: list(o['sessions'], 64).flatMap((r): GuardianSession[] => {
       const id = isObj(r) ? str(r['guardian_id'], 48) : null;
       const kill = isObj(r) ? num(r['last_kill_request_ms']) : null;
-      return id === null || !isObj(r) ? [] : [{ id, state: str(r['state'], 12), seat: seat(r['seat']), killOnly: r['kill_only'] === true, controller: str(r['controller_name'], 40), version: str(r['client_version'], 24), heartbeatAgeMs: num(r['heartbeat_age_ms']), fresh: bool(r['heartbeat_fresh']), presence: str(r['last_presence'], 10), quoteStopFired: r['quote_stop_fired'] === true, lastKillAt: kill !== null && kill > 0 ? kill : null, lastKillReason: words(r['last_kill_reason'], 80), rearmAllowed: bool(r['rearm_allowed']) }];
+      // A seat label that is no seat of ours is another desk's session: it is left out, never taken for the site's own.
+      if (isObj(r) && typeof r['seat'] === 'string' && r['seat'].trim() !== '' && seat(r['seat']) === null) return [];
+      return id === null || !isObj(r) ? [] : [{ id, state: str(r['state'], 12), seat: seat(r['seat']), killOnly: r['kill_only'] === true, controller: str(r['controller_name'], 40), version: str(r['client_version'], 24), heartbeatAgeMs: ((v) => (v !== null && v < 0 ? null : v))(num(r['heartbeat_age_ms'])), fresh: bool(r['heartbeat_fresh']), presence: str(r['last_presence'], 10), quoteStopFired: r['quote_stop_fired'] === true, lastKillAt: kill !== null && kill > 0 ? kill : null, lastKillReason: words(r['last_kill_reason'], 80), rearmAllowed: bool(r['rearm_allowed']) }];
     }),
   };
 }

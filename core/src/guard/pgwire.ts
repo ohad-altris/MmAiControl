@@ -40,6 +40,8 @@ export interface PgResult {
 }
 
 export interface PgOptions {
+  /** The socket of a session. Default: a new one of `node:net`. A test hands in one that never connects. */
+  readonly socket?: () => Socket;
   readonly timeoutMs: number;
   readonly statementTimeoutMs: number;
   readonly maxBytes: number;
@@ -145,8 +147,12 @@ export class PgSession {
     // Anything the server sent while nothing was asked is not the answer to what is asked now.
     if (this.queue.length > 0) { const e = new PgError('protocol', 'the server spoke while nothing was asked'); this.kill(e); throw e; }
     this.busy = true;
-    const timer = setTimeout(() => { this.kill(new PgError('timeout', `no answer in ${this.o.timeoutMs} ms`)); }, this.o.timeoutMs);
-    try { return await what(); } catch (e) {
+    // The time limit ends the exchange itself, not only the socket: while the connection is still being made nothing
+    // waits for an answer, so closing the socket alone would leave this call, and every read queued behind it, open for ever.
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_ok, fail) => { timer = setTimeout(() => { const e = new PgError('timeout', `no answer in ${this.o.timeoutMs} ms`); this.kill(e); fail(e); }, this.o.timeoutMs); });
+    const run = what(); run.catch(() => undefined);
+    try { return await Promise.race([run, late]); } catch (e) {
       const err = e instanceof PgError ? e : new PgError('protocol', 'unexpected answer');
       // A statement the server refused leaves the session usable only after its ReadyForQuery, which was read.
       if (err.kind !== 'server') this.kill(err);
@@ -156,7 +162,7 @@ export class PgSession {
 
   async connect(): Promise<void> {
     if (this.sock || this.dead) throw new PgError('closed', 'a session connects once');
-    const sock = new Socket();
+    const sock = this.o.socket ? this.o.socket() : new Socket();
     this.sock = sock;
     sock.setNoDelay(true);
     sock.on('data', (c: Buffer) => { this.onData(c); });

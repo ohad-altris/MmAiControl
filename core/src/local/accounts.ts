@@ -10,7 +10,7 @@ import {
   appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
   copyFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
 export const ACCOUNT_IDS = ['a1', 'a2', 'a3', 'a4', 'a5'] as const;
 export type AccountId = (typeof ACCOUNT_IDS)[number];
@@ -124,7 +124,8 @@ export function parseReset(words: string, now: number): number | null {
   try { fmt = new Intl.DateTimeFormat('en-US', { timeZone: m[6], hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }); } catch { return null; }
   // The wall clock of the zone at a moment, as if it were UTC: the difference is the zone's offset then.
   const wall = (t: number): number => { const p: Record<string, number> = {}; for (const x of fmt.formatToParts(new Date(t))) if (x.type !== 'literal') p[x.type] = Number(x.value); return Date.UTC(p['year'] ?? 0, (p['month'] ?? 1) - 1, p['day'] ?? 1, p['hour'] ?? 0, p['minute'] ?? 0, p['second'] ?? 0); };
-  const at = (y: number, mo: number, d: number): number => { const guess = Date.UTC(y, mo, d, hour, minute); return guess - (wall(guess) - guess); };
+  // Twice: the zone's offset at the first answer can differ from the offset at the guess on a day the clocks change.
+  const at = (y: number, mo: number, d: number): number => { const guess = Date.UTC(y, mo, d, hour, minute); const first = guess - (wall(guess) - guess); return guess - (wall(first) - first); };
   const here = new Date(wall(now));
   if (m[1] === undefined) {
     // A time alone is today in that zone, or tomorrow when it has passed.
@@ -213,6 +214,26 @@ export class AccountManager {
   /** The empty folder a connect terminal starts in, so a login never happens inside a repository. */
   connectDir(id: AccountId): string {
     return join(this.root, 'connect', id);
+  }
+
+  /**
+   * Instruction files Claude Code would read from the folders above one of the accounts' folders (the desk folder, the
+   * Ask folder), up to the accounts' root and no further: what the home folder holds is the user's own. A chat or a
+   * question started under one of them would be briefed by a text that is not the application's (K2, K9, A1).
+   */
+  briefedAbove(dir: string): string[] {
+    const root = resolve(this.root); const found: string[] = [];
+    for (let d = dirname(resolve(dir)); d === root || d.startsWith(root + sep); d = dirname(d)) {
+      for (const f of ['CLAUDE.md', 'CLAUDE.local.md']) if (existsSync(join(d, f))) found.push(f);
+      if (d === root) break;
+    }
+    return [...new Set(found)];
+  }
+
+  /** What the Ask folder, or a folder above it, holds that would instruct Claude Code: a question and an account check stand in it (A1, I7b). */
+  askFolderProblem(): string[] {
+    const dir = join(this.root, 'ask', 'cwd');
+    return [...new Set([...['CLAUDE.md', 'CLAUDE.local.md', '.claude', '.mcp.json'].filter((f) => existsSync(join(dir, f))), ...this.briefedAbove(dir)])];
   }
 
   /** An empty folder a headless Ask run stands in: no repository, no CLAUDE.md, nothing to read. */
@@ -458,7 +479,10 @@ export class AccountManager {
     const report = got.report === null ? null : parseUsageReport(got.report, at);
     if (report) {
       const cur = this.limits.get(id) ?? {};
-      if (report.fiveHour) cur.fiveHour = { w: report.fiveHour, at }; else delete cur.fiveHour;
+      if (report.fiveHour) cur.fiveHour = { w: report.fiveHour, at };
+      // A report that gives no 5-hour figure takes the earlier figure away ("not reported"), with one exception: a window
+      // a chat was told is full (a turn the limit refused) stays full until its reset, or the account would be offered again.
+      else if (!(cur.fiveHour && cur.fiveHour.w.usedPct === 100 && cur.fiveHour.w.resetsAt !== null && cur.fiveHour.w.resetsAt > at)) delete cur.fiveHour;
       if (report.sevenDay) cur.sevenDay = { w: report.sevenDay, at };
       this.limits.set(id, cur);
     }

@@ -163,6 +163,17 @@ test('a past moment: read from what the application wrote down, marked PAST MOME
   const gap = reading({ tool: 'site', site: 'aur', at: iso(T0 + 60_000 + 300_000) }, live, none);
   assert.equal(gap.ok, false, gap.text);
   assert.match(gap.text, /not looking/);
+  // The lists (fills, the timeline, the activity of an instrument) have no kept view to refuse them: they are refused in
+  // the same words, never answered as an empty list of a past moment.
+  for (const t of ['fills', 'timeline', 'activity'] as const) {
+    const r = reading({ tool: t, ...(SITE_TOOLS.includes(t) ? { site: 'aur' } : {}), ...(t === 'activity' ? { instrument: 'SX01Z6' } : {}), at: iso(T0 + 60_000 + 300_000) }, live, none);
+    assert.equal(r.ok, false, `${t}: ${r.text}`);
+    assert.match(r.text, /the application was not looking at that moment/, t);
+    assert.ok(!/PAST MOMENT|listed/.test(r.text), t);
+  }
+  const act = reading({ tool: 'activity', site: 'aur', instrument: 'SX01Z6', at: iso(then) }, live, none);
+  assert.equal(act.ok, true, act.text);
+  assert.match(act.text, /== Activity of SX01Z6 at aur == read 2026-12-14 18:01:10 UTC; PAST MOMENT/);
   // A reading that is always about now takes no moment.
   for (const t of ['builds', 'incidents', 'accounts', 'collection', 'knowledge'] as const) assert.equal(reading({ tool: t, query: 'cover', at: iso(then) }, live, none).ok, false, t);
 
@@ -175,6 +186,19 @@ test('a past moment: read from what the application wrote down, marked PAST MOME
   assert.match(two.text, /and at 2026-12-14 18:01:10 UTC/);
   for (const w of NEVER_SHOWN) { assert.ok(!ch.text.includes(w)); assert.ok(!two.text.includes(w)); }
   assert.equal(reading({ tool: 'changes', site: 'aur', from: iso(T0 - 3_600_000) }, live, none).ok, false);
+  // Changes against now rest on the readings of now. While they are fresh the card is fresh; when collection is paused
+  // they are old, the card says OLD READING, and a line that is shown keeps its own mark. Between two moments of the
+  // history nothing of now is read, so a pause does not make that card old.
+  assert.match(ch.text, /== Changes at aur == read [^;]+; fresh$/m);
+  live.setPaused(true, 'dev');
+  clock.now += 120_000;
+  const paused = reading({ tool: 'changes', site: 'aur', from: iso(then) }, live, none);
+  assert.equal(paused.ok, true, paused.text);
+  assert.match(paused.text, /== Changes at aur == read [^;]+; OLD READING$/m);
+  assert.ok(!/== Changes at aur == .*; fresh$/m.test(paused.text));
+  assert.match(paused.text, /^ {2}now: .*\(OLD, read [^)]*\)$/m, 'a line of now that is old no longer says so');
+  const between = reading({ tool: 'changes', site: 'aur', from: iso(T0 + 20_000), to: iso(then) }, live, none);
+  assert.match(between.text, /== Changes at aur == read 2026-12-14 18:01:10 UTC; fresh$/m);
 });
 
 /** A small MarketMaking clone in the real shapes, with what must never reach the index planted in it. */
@@ -371,6 +395,28 @@ test('what Claude Code says about an account is read by its form only: the login
   assert.match(String(kept.login.error), /^Claude Code did not answer in time[\w ]*$/);
   accounts.noteCheck('a1', { auth: '{"loggedIn":true}', report: 'Current week (all models): 12% used', error: null });
   assert.deepEqual([accounts.get('a1').usage.fiveHour.usedPct, accounts.get('a1').usage.sevenDay.usedPct, accounts.get('a1').models], [null, 12, []]);
+  // A turn the limit refused says the 5-hour window is full until its reset. A report with no session line says nothing
+  // about that window, so the account is not offered again before the reset; once the reset has passed, the reading goes.
+  const clock = { now };
+  const refused = new AccountManager(tmp(), null, () => clock.now);
+  refused.ensure();
+  writeFileSync(join(refused.dir('a1'), '.credentials.json'), '{}', { mode: 0o600 });
+  refused.noteLimits('a1', { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(now / 1000) + 1800 });
+  assert.equal(refused.fit('a1'), false);
+  refused.noteCheck('a1', { auth: '{"loggedIn":true}', report: 'Current week (all models): 12% used', error: null });
+  assert.deepEqual([refused.get('a1').usage.fiveHour.usedPct, refused.get('a1').usage.sevenDay.usedPct, refused.fit('a1')], [100, 12, false]);
+  clock.now += 1_801_000;
+  refused.noteCheck('a1', { auth: '{"loggedIn":true}', report: 'Current week (all models): 12% used', error: null });
+  assert.deepEqual([refused.get('a1').usage.fiveHour.usedPct, refused.fit('a1')], [null, true]);
   // An account that is not connected shows nothing of an earlier check.
   assert.equal(accounts.get('a2').login.state, 'unknown');
+});
+
+test('audit 2026-12-16: a reset on a day the clocks change is read at that day\'s own offset', () => {
+  // 2027-03-14 is the day Los Angeles goes to summer time (02:00 becomes 03:00): 3am is 10:00 UTC, not 11:00.
+  const now = Date.UTC(2027, 2, 13, 20, 0);
+  assert.equal(parseReset('Mar 14, 3am (America/Los_Angeles)', now), Date.UTC(2027, 2, 14, 10, 0));
+  assert.equal(parseReset('Mar 14, 1am (America/Los_Angeles)', now), Date.UTC(2027, 2, 14, 9, 0));
+  // 2027-11-07 goes back to winter time: 3am is 11:00 UTC.
+  assert.equal(parseReset('Nov 7, 3am (America/Los_Angeles)', Date.UTC(2027, 10, 6, 20, 0)), Date.UTC(2027, 10, 7, 11, 0));
 });

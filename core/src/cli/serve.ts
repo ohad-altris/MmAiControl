@@ -165,6 +165,13 @@ async function main(): Promise<number> {
     setTimeout(() => { process.exit(code); }, 8000).unref();
   };
   for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const) process.on(sig, () => { stop(code); });
+  // The last resort. A promise nobody caught is said in the window and the Core goes on: one failed step of one page or
+  // one read must not take the collectors, the terminals and the chats of everyone down. An exception nobody caught leaves
+  // the program in a state nobody can vouch for: it is said, and the Core ends the ordinary way (links closed first).
+  // Only the error's name and message are written: a stack names files of this PC, and nothing else is in an Error.
+  const said = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : 'not an Error').replace(/\s+/g, ' ').slice(0, 300);
+  process.on('unhandledRejection', (e) => { console.error(`${new Date().toISOString()}  a step failed and nobody caught it: ${said(e)}`); });
+  process.on('uncaughtException', (e) => { console.error(`${new Date().toISOString()}  the Core met an error it cannot go on from and stops: ${said(e)}`); stop(1); });
   return -1;
 }
 

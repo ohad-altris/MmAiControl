@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, api, effective, getToken, onLocked, type Accounts, type Estate, type IncidentSummary, type Me } from './api';
-import { SEV_MARK, noneOpen, watchNote } from './incidents';
-import { clock, curfewIn } from './format';
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import { ApiError, api, getToken, onLocked, type Accounts, type Estate, type IncidentSummary, type Me } from './api';
+import { SEV_MARK, noneOpen, noneOpenShort, watchNote } from './incidents';
+import { clock, curfewIn, pct } from './format';
 import { useHash, usePoll, useRealNow, useReplay } from './hooks';
 import { Scrubber } from './Scrubber';
 import { AccountsPage } from './pages/AccountsPage';
@@ -104,10 +104,10 @@ function Collection({ estate, reload }: { estate: Estate; reload: () => void }):
     // A pause that did not reach the Core is said, loudly: the person must not believe that reading stopped.
     api.setPaused(paused).then(() => { reload(); }, (e: unknown) => { setFailed(`${paused ? 'The pause' : 'Resume'} did not reach the Core (${e instanceof Error ? e.message : 'no answer'}). Collection is ${paused ? 'NOT known to be paused' : 'as it was'}.`); reload(); }).finally(() => { setBusy(false); });
   };
-  const sent = Object.values(estate.lastMinute).reduce((a, x) => a + x.sent, 0);
+  const sent = Object.values(estate.lastMinute ?? {}).reduce((a, x) => a + x.sent, 0);
   const said = failed ? <span className="chip bad" role="alert" data-pause-failed>{failed}</span> : null;
   return estate.paused
-    ? <>{said}{estate.fault ? <span className="chip bad" role="alert" title={estate.fault}><b />database fault</span> : !estate.pauseSaved ? <span className="chip bad" role="alert" title="The pause could not be written to the database. After a restart of the Core, collection would start again."><b />pause not saved</span> : null}<span className="chip degraded" role="status" title={estate.fault ?? undefined}><b />PAUSED{estate.pausedBy ? ` by ${estate.pausedBy}` : ''}</span><button className="tbtn pri" disabled={busy} onClick={() => { set(false); }}>Resume</button></>
+    ? <>{said}{estate.fault ? <span className="chip bad" role="alert"><b />database fault<span className="note" style={{ overflowWrap: 'anywhere' }}>{estate.fault.length > 140 ? `${estate.fault.slice(0, 140)}…` : estate.fault}</span></span> : !estate.pauseSaved ? <span className="chip bad" role="alert" title="The pause could not be written to the database. After a restart of the Core, collection would start again."><b />pause not saved<span className="note">a restart of the Core would read again</span></span> : null}<span className="chip degraded" role="status" title={estate.fault ?? undefined}><b />PAUSED{estate.pausedBy ? ` by ${estate.pausedBy}` : ''}</span><button className="tbtn pri" disabled={busy} onClick={() => { set(false); }}>Resume</button></>
     : <>{said}<span className="chip lg" style={{ color: 'var(--mut)' }} title="Reads sent to the estate in the last full minute">{estate.source === 'replay' ? 'fixture' : 'reading'} · {sent}/min</span><button className="tbtn danger" disabled={busy} title="Stop every read and close every link, at once" onClick={() => { set(true); }}>Pause all collection</button></>;
 }
 
@@ -117,7 +117,7 @@ function IncidentChip({ s, error }: { s: IncidentSummary | null; error: string |
   if (!s || s.source === 'off') return null;
   const note = watchNote(s, real, error);
   const blind = note !== null;
-  if (s.open === 0) return <a href="#/incidents" className="chip lg" data-incidents="0" style={{ textDecoration: 'none', color: 'var(--mut)' }} title={noneOpen(s, note)}>{blind ? (s.blind !== null ? 'Watcher not judging' : 'Watcher: not checked now') : s.notJudged > 0 ? `no open incident · ${s.notJudged} not judged` : 'no open incident'}</a>;
+  if (s.open === 0) return <a href="#/incidents" className="chip lg" data-incidents="0" style={{ textDecoration: 'none', color: 'var(--mut)' }} title={noneOpen(s, note)}>{blind ? (s.blind !== null ? 'Watcher not judging' : 'Watcher: not checked now') : noneOpenShort(s)}</a>;
   const worst = s.worst ?? 'low';
   return (
     <a href={`#/incidents${s.open === 1 && s.top[0] ? `/${s.top[0].id}` : ''}`} className={`chip sev-${worst}`} data-incidents={s.open} style={{ textDecoration: 'none' }}
@@ -146,12 +146,42 @@ function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, 
       <span className="sp" />
       <span className="right">
         {estate && <Collection estate={estate} reload={reloadEstate} />}
-        {rec && <a href="#/accounts" className="chip xl" style={{ textDecoration: 'none', color: 'var(--mut)' }} title="The account with the most room this week">Next: {rec.label} · {Math.round(effective(rec.usage.sevenDay))} %</a>}
+        {rec && <a href="#/accounts" className="chip xl" style={{ textDecoration: 'none', color: 'var(--mut)' }} title="The account with the most room this week">Next: {rec.label} · {pct(rec.usage.sevenDay)}</a>}
         <span className="clk">{me.user}</span>
         <button className="tbtn" onClick={onLock}>Lock</button>
       </span>
     </header>
   );
+}
+
+/**
+ * A page that fails while it is drawn (a field an older Core or an old written-down moment does not send) takes only
+ * itself down: the top bar, the pause button, the rail and the scrubber stay. The error is shown as text.
+ * `at` is where the person is: going anywhere else tries the page again.
+ */
+class ErrorBoundary extends Component<{ at: string; children: ReactNode }, { error: Error | null; at: string }> {
+  override state: { error: Error | null; at: string } = { error: null, at: this.props.at };
+  static getDerivedStateFromError(error: unknown): { error: Error } {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+  static getDerivedStateFromProps(props: { at: string }, state: { error: Error | null; at: string }): { error: Error | null; at: string } | null {
+    return props.at === state.at ? null : { error: null, at: props.at };
+  }
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('A page could not be drawn.', error, info.componentStack);
+  }
+  override render(): ReactNode {
+    const { error } = this.state;
+    if (error === null) return this.props.children;
+    return (
+      <div style={{ padding: 16 }} data-page-error>
+        <h1>This page could not be drawn</h1>
+        <p className="err" role="alert" style={{ overflowWrap: 'anywhere' }}>{(error.message || 'An error with no text.').slice(0, 600)}</p>
+        <p className="note">Nothing else stopped: the top bar, the pause button and the other pages work. The reading that came from the Core did not have the form this page expects.</p>
+        <button className="tbtn pri" onClick={() => { this.setState({ error: null }); }}>Try again</button>
+      </div>
+    );
+  }
 }
 
 export function App(): JSX.Element {
@@ -197,28 +227,33 @@ export function App(): JSX.Element {
   if (!me) return <Login onDone={setMe} />;
 
   const def = PAGES.find((p): p is PageDef => p !== 'sep' && p.id === page);
+  const flush = page === 'workbench' || page === 'ask' || page === 'code';
   // On a phone the rail is a scrolling bar: keep the current page's entry in view.
   // (Declared before the early returns above would break the hook order, so it lives in Rail.)
   return (
     <div className={`app ${replay === null ? '' : 'replaying'}`}>
       <TopBar me={me} estate={estateNow.data} estateError={estateNow.data ? estateNow.error : null} accounts={accounts.data} incidents={incidents.data} incidentsError={incidents.error} onLock={lock} reloadEstate={estateNow.reload} />
       <Rail page={page} incidents={incidents.data} />
-      {page === 'workbench' ? <main className="flush"><WorkbenchPage accounts={accounts.data} reloadAccounts={accounts.reload} selected={hash.split('/')[1] ?? null} /></main>
-        : page === 'accounts' ? <main><AccountsPage data={accounts.data} error={accounts.error} reload={accounts.reload} /></main>
-        : page === 'estate' ? <main><EstatePage estate={estate.data} error={estate.error} /></main>
-        : page === 'sites' ? <main><SitesPage estate={estate.data} selected={parts[1] ?? null} /></main>
-        : page === 'seats' ? <main><SeatsPage estate={estate.data} /></main>
-        : page === 'trading' ? <main><TradingPage estate={estate.data} parts={parts.slice(1)} /></main>
-        : page === 'reference' ? <main><ReferencePage estate={estate.data} parts={parts.slice(1)} /></main>
-        : page === 'timeline' ? <main><TimelinePage estate={estate.data} /></main>
-        : page === 'incidents' ? <main><IncidentsPage estate={estate.data} selected={parts[1] ?? null} /></main>
-        : page === 'development' ? <main><DevelopmentPage /></main>
-        : page === 'access' ? <main><AccessPage estate={estate.data} /></main>
-        : page === 'settings' ? <main><SettingsPage /></main>
-        : page === 'ask' ? <main className="flush"><ChatPage key="trading" mode="trading" accounts={accounts.data} selected={parts[1] ?? null} /></main>
-        : page === 'code' ? <main className="flush"><ChatPage key="dev" mode="dev" accounts={accounts.data} selected={parts[1] ?? null} /></main>
-        : page === 'knowledge' ? <main><KnowledgePage parts={parts.slice(1)} /></main>
-        : <main><PlannedPage label={def?.label ?? 'Not a page'} iteration={def?.iteration ?? null} plan={def?.plan ?? 'There is no page with this name.'} /></main>}
+      <main className={flush ? 'flush' : undefined}>
+        <ErrorBoundary key={page} at={`${hash}@${replay ?? 'now'}`}>
+          {page === 'workbench' ? <WorkbenchPage accounts={accounts.data} reloadAccounts={accounts.reload} selected={hash.split('/')[1] ?? null} />
+            : page === 'accounts' ? <AccountsPage data={accounts.data} error={accounts.error} reload={accounts.reload} />
+            : page === 'estate' ? <EstatePage estate={estate.data} error={estate.error} />
+            : page === 'sites' ? <SitesPage estate={estate.data} selected={parts[1] ?? null} />
+            : page === 'seats' ? <SeatsPage estate={estate.data} />
+            : page === 'trading' ? <TradingPage estate={estate.data} parts={parts.slice(1)} />
+            : page === 'reference' ? <ReferencePage estate={estate.data} parts={parts.slice(1)} />
+            : page === 'timeline' ? <TimelinePage estate={estate.data} />
+            : page === 'incidents' ? <IncidentsPage estate={estate.data} selected={parts[1] ?? null} />
+            : page === 'development' ? <DevelopmentPage />
+            : page === 'access' ? <AccessPage estate={estate.data} />
+            : page === 'settings' ? <SettingsPage />
+            : page === 'ask' ? <ChatPage key="trading" mode="trading" accounts={accounts.data} selected={parts[1] ?? null} />
+            : page === 'code' ? <ChatPage key="dev" mode="dev" accounts={accounts.data} selected={parts[1] ?? null} />
+            : page === 'knowledge' ? <KnowledgePage parts={parts.slice(1)} />
+            : <PlannedPage label={def?.label ?? 'Not a page'} iteration={def?.iteration ?? null} plan={def?.plan ?? 'There is no page with this name.'} />}
+        </ErrorBoundary>
+      </main>
       <Scrubber page={page} />
     </div>
   );

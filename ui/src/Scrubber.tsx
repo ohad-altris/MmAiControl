@@ -3,7 +3,7 @@
 // in words, on every page: an old state must never pass for the present one.
 import { useEffect, useRef, useState } from 'react';
 import { api, setReplay } from './api';
-import { usePoll, useRealNow, useReplay } from './hooks';
+import { usePoll, useRealNow, useReplay, useWidth } from './hooks';
 import { age } from './live';
 
 const SPANS = [[3_600_000, '1 hour'], [6 * 3_600_000, '6 hours'], [24 * 3_600_000, '24 hours'], [7 * 86_400_000, '7 days']] as const;
@@ -35,6 +35,8 @@ export function Scrubber({ page }: { page: string }): JSX.Element | null {
   };
   // Playing: the moment moves forward by itself until it reaches now. It stops when the page is hidden.
   const atRef = useRef(at); atRef.current = at;
+  // The track is drawn at its own width, one unit for one pixel: a stretch of looking, the moment and a mark stand on whole pixels.
+  const [track, trackW] = useWidth<HTMLDivElement>();
   useEffect(() => {
     if (!playing) return;
     const t = setInterval(() => { if (document.hidden) return; const cur = atRef.current; if (cur === null) { setPlaying(false); return; } go(cur + speed * 500); }, 500);
@@ -46,8 +48,8 @@ export function Scrubber({ page }: { page: string }): JSX.Element | null {
   const looked = (t: number): boolean => runs.some((r, i) => r.from <= t && t <= (i === runs.length - 1 && now - r.to < 3 * step + 30_000 ? now : r.to + 1.5 * step));
   const covered = at === null ? true : looked(at);
   const lastLook = at === null || covered ? null : runs.filter((r) => r.to <= at).reduce<number | null>((a, r) => (a === null || r.to > a ? r.to : a), null);
-  const W = 1000;
-  const x = (t: number): number => Math.max(0, Math.min(W, ((t - from) / Math.max(1, now - from)) * W));
+  const W = Math.max(0, trackW - 16);
+  const x = (t: number): number => Math.round(Math.max(0, Math.min(W, ((t - from) / Math.max(1, now - from)) * W)));
   const follows = REPLAYED_PAGES.has(page);
   return (
     <div className={`scrub ${at === null ? '' : 'on'}`} data-replay={at === null ? 'now' : String(at)}>
@@ -63,15 +65,17 @@ export function Scrubber({ page }: { page: string }): JSX.Element | null {
       <div className="scrubrow">
         <button className="tbtn" title="Back one minute" aria-label="Back one minute" onClick={() => { go((at ?? now) - 60_000); }}>−1 min</button>
         <button className="tbtn" title="Back one look (ten seconds)" aria-label="Back ten seconds" onClick={() => { go((at ?? now) - step); }}>−10 s</button>
-        <div className="scrubtrack">
-          <svg viewBox={`0 0 ${W} 10`} preserveAspectRatio="none" aria-hidden="true">
-            <rect x="0" y="3" width={W} height="4" className="gap" />
-            {runs.filter((r) => r.to >= from).map((r, i, all) => { const a = x(r.from); const b = x(i === all.length - 1 && now - r.to < 3 * step + 30_000 ? now : r.to); return <rect key={r.from} x={a} y="3" width={Math.max(1.5, b - a)} height="4" className="run" />; })}
-            {at !== null && at >= from ? <rect x={x(at) - 1} y="0" width="2" height="10" className="at" /> : null}
-          </svg>
+        <div className="scrubtrack" ref={track}>
+          {W > 0 ? (
+            <svg width={W} height={10} viewBox={`0 0 ${W} 10`} style={{ width: W }} shapeRendering="crispEdges" aria-hidden="true">
+              <rect x="0" y="3" width={W} height="4" className="gap" />
+              {runs.filter((r) => r.to >= from).map((r, i, all) => { const a = x(r.from); const b = x(i === all.length - 1 && now - r.to < 3 * step + 30_000 ? now : r.to); return <rect key={r.from} x={a} y="3" width={Math.max(2, b - a)} height="4" className="run" />; })}
+              {at !== null && at >= from ? <rect x={x(at) - 1} y="0" width="2" height="10" className="at" /> : null}
+            </svg>
+          ) : null}
           <div className="scrubmarks" role="group" aria-label="Incidents on the scrubber">
             {(marks.data?.rows ?? []).filter((m) => m.opened >= now - span && m.opened >= oldest - 60_000 && m.opened <= now).slice(0, 80).map((m) => (
-              <button key={m.id} tabIndex={-1} className={`sev-${m.severity}`} style={{ left: `${(x(m.opened) / W) * 100}%` }} title={`${m.severity}: ${m.title}\nopened ${moment(m.opened)}${m.closed === null ? ', still open' : `, closed ${moment(m.closed)}`}\nClick to see the estate at that moment${now - m.opened < step + 3000 ? ' (it opened just now: that moment is now)' : ''}`}
+              <button key={m.id} tabIndex={-1} className={`sev-${m.severity}`} style={{ left: x(m.opened) }} title={`${m.severity}: ${m.title}\nopened ${moment(m.opened)}${m.closed === null ? ', still open' : `, closed ${moment(m.closed)}`}\nClick to see the estate at that moment${now - m.opened < step + 3000 ? ' (it opened just now: that moment is now)' : ''}`}
                 aria-label={`Go to ${moment(m.opened)}, when this ${m.severity} incident opened: ${m.title}`} onClick={() => { setPlaying(false); go(Math.ceil(m.opened / 1000) * 1000); }} />
             ))}
           </div>

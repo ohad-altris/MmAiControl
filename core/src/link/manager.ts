@@ -5,7 +5,7 @@
  * never a seat port, and it never forwards a port in FORBIDDEN_REMOTE_PORTS. It starts nothing on a
  * box, and it stops only the ssh processes it started itself.
  */
-import { spawn as nodeSpawn } from 'node:child_process';
+import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { connect } from 'node:net';
 import {
   FORBIDDEN_REMOTE_PORTS, LANE_MAX, LANE_MIN, SERVICES, SERVICE_NAMES, SSH_ALIAS, isSite, lanePort, type Site,
@@ -75,6 +75,29 @@ export const sshSpawner: Spawner = (args) => {
   };
 };
 
+/** What ssh would do for an alias by this seat's own settings: the text of `ssh -G`, or null when it could not be asked. Connects to nothing. */
+export type SshSettings = (alias: string) => Promise<string | null>;
+
+export const sshSettings: SshSettings = (alias) =>
+  new Promise((resolve) => {
+    execFile('ssh', ['-G', '--', alias], { timeout: 5000, maxBuffer: 256 * 1024, encoding: 'utf8' }, (err, stdout) => { resolve(err ? null : String(stdout)); });
+  });
+
+/**
+ * A forward or a remote command that this seat's ssh settings add under a box's alias would ride along with the
+ * link: a port bound outside the application's range, or a remote port it must never forward (L2, L6). The link's
+ * own arguments cannot switch them off (that would clear its own forwards too), so they are looked for first.
+ * Returns the names of what was found; a jump host or a proxy is how a box may be reached and is not one of them.
+ */
+export function settingsProblem(text: string): string[] {
+  const found = new Set<string>();
+  for (const line of text.split('\n')) {
+    const m = line.trim().match(/^(localforward|remoteforward|dynamicforward|remotecommand)\s+(\S.*)$/i);
+    if (m && (m[2] as string).trim().toLowerCase() !== 'none') found.add((m[1] as string).toLowerCase());
+  }
+  return [...found].sort();
+}
+
 export const tcpProbe: Probe = (port) =>
   new Promise((resolve) => {
     const sock = connect({ host: '127.0.0.1', port });
@@ -96,6 +119,8 @@ export interface LinkStatus {
 export interface LinkManagerOptions {
   readonly spawn?: Spawner;
   readonly probe?: Probe;
+  /** Asks ssh for its settings of an alias. Default: `ssh -G`. */
+  readonly settings?: SshSettings;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly upTimeoutMs?: number;
   /** Whether a site's database lane is forwarded too. Asked when the link is opened. Default: never. */
@@ -110,6 +135,7 @@ export class LinkManager {
   private readonly closes = new Map<Site, number>();
   private readonly spawn: Spawner;
   private readonly probe: Probe;
+  private readonly settings: SshSettings;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly upTimeoutMs: number;
   private readonly withDatabase: (site: Site) => boolean;
@@ -119,6 +145,8 @@ export class LinkManager {
   constructor(opts: LinkManagerOptions = {}) {
     this.spawn = opts.spawn ?? sshSpawner;
     this.probe = opts.probe ?? tcpProbe;
+    // A manager given a stand-in for ssh (the tests) asks nothing of the real one.
+    this.settings = opts.settings ?? (opts.spawn ? async () => '' : sshSettings);
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.upTimeoutMs = opts.upTimeoutMs ?? 20_000;
     this.withDatabase = opts.withDatabase ?? (() => false);
@@ -179,6 +207,10 @@ export class LinkManager {
       for (const port of lanes) {
         if (await this.probe(port)) return fail(`lane port ${port} is already in use by another program; not touching it`);
       }
+      const told = await this.settings(SSH_ALIAS[site]);
+      if (told === null) return fail('this seat\'s ssh settings could not be asked; no link is opened without that');
+      const extra = settingsProblem(told);
+      if (extra.length) return fail(`this seat's ssh settings add ${extra.join(', ')} for this box; no link is opened with that`);
       if (closed()) return this.status(site);
       set('starting', 'ssh starting');
       const mine = this.spawn(sshArgs(site, db));

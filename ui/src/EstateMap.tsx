@@ -29,6 +29,8 @@ interface Layout {
 const C = { bg: '#05070b', line: 'rgba(255,255,255,.16)', ink: '#e8ecf4', mut: '#8b97ad', dim: '#7a8599', ok: '#00c87a', warn: '#f5a623', bad: '#ff4d5a', accent: '#38bdf8', aur: '#f5a623', ny51: '#ff5d73', ny5: '#a78bfa' } as const;
 const SITE_COLOR: Record<string, string> = { aur: C.aur, ny51: C.ny51, ny5: C.ny5 };
 const SHORT: Record<string, string> = { MM: 'MM', SP_SECTORS: 'SP', CREDIT_FUTURES: 'Credit', ROLL: 'Roll', CRYPTO_CFE: 'Crypto' };
+/** The colour of the card the map lies in (`--panel` of the stylesheet). */
+const PANEL = '#0d121b';
 const FONT = '"IBM Plex Sans", system-ui, sans-serif';
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const slab = (narrow: boolean): { rx: number; ry: number; h: number; gap: number } => ({ rx: narrow ? 20 : 26, ry: narrow ? 9 : 12, h: narrow ? 7 : 9, gap: 3 });
@@ -117,10 +119,10 @@ const lerp = (a: P, b: P, t: number): P => ({ x: a.x + (b.x - a.x) * t, y: a.y +
 
 /** What the relay says, in words: the same for the label on the map, the hover and the side panel. */
 export function relayWords(aur: SiteView | undefined): { state: 'ok' | 'late' | 'bad' | 'old' | 'none'; text: string } {
-  if (!aur || aur.relay === null) return { state: 'none', text: aur && aur.relayStamp.at !== null && !aur.relayStamp.stale ? 'relay: the engine reports none' : 'relay not read' };
+  if (!aur || aur.relay === null) return { state: 'none', text: aur?.relayStamp && aur.relayStamp.at !== null && !aur.relayStamp.stale ? 'relay: the engine reports none' : 'relay not read' };
   const r = aur.relay;
   const words = `relay ${r.srcP99Ms} ms late (p99) · ${r.fed} book${r.fed === 1 ? '' : 's'}${r.clockLocked === false ? ' · clock not locked' : ''}`;
-  if (aur.relayStamp.stale) return { state: 'old', text: `${words} (old reading)` };
+  if (!aur.relayStamp || aur.relayStamp.stale) return { state: 'old', text: `${words} (old reading)` };
   return { state: r.srcP99Ms >= RELAY_BAD_MS ? 'bad' : r.srcP99Ms >= RELAY_LATE_MS || r.clockLocked === false ? 'late' : 'ok', text: words };
 }
 /** The fills of the last minute at a site or a seat, counted: the text that says what the pulses show. */
@@ -131,7 +133,9 @@ export function fillCount(pulses: readonly Pulse[], site: string, group: string 
 
 function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate, hover: Hit | null, selected: Picked | null): Hit[] {
   const hits: Hit[] = [];
-  g.clearRect(0, 0, w, h);
+  // The layer of the states is opaque, in the colour of its card: on an opaque canvas the browser may draw letters as it draws
+  // those of the page (sub-pixel, where the display has it), and nothing behind can show through a half-drawn frame.
+  g.fillStyle = PANEL; g.fillRect(0, 0, w, h);
   const L = layout(w, h, estate);
   const { narrow, control, plat, pa, pn } = L;
   const by = (id: string): SiteView | undefined => estate.sites.find((s) => s.site === id);
@@ -139,17 +143,18 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
   const isSel = (p: Picked): boolean => selected !== null && JSON.stringify(selected) === JSON.stringify(p);
   const isHover = (p: Picked): boolean => hover !== null && JSON.stringify(hover.pick) === JSON.stringify(p);
 
-  const platform = (c: P, title: string, color: string, live: boolean): void => {
+  const platform = (c: P, title: string, color: string, live: boolean, side: 'left' | 'right'): void => {
     g.save();
     diamond(g, c.x, c.y, plat.rx, plat.ry);
     g.fillStyle = 'rgba(255,255,255,.025)'; g.fill();
     g.strokeStyle = color; g.globalAlpha = live ? 0.9 : 0.35; g.lineWidth = live ? 2 : 1; if (!live) g.setLineDash([5, 4]);
     g.stroke(); g.restore();
     if (narrow) text(g, title, c.x, c.y + plat.ry + 16, live ? color : C.dim, `600 12px ${FONT}`);
-    else text(g, title, c.x - plat.rx + 4, c.y + plat.ry * 0.66, live ? color : C.dim, `600 12px ${FONT}`, 'left');
+    // In the outer lower corner of its floor, where no seat, link or figure is drawn.
+    else text(g, title, side === 'left' ? c.x - plat.rx + 4 : c.x + plat.rx - 4, c.y + plat.ry - 6, live ? color : C.dim, `600 12px ${FONT}`, side);
   };
-  platform(pa, 'CHICAGO · AUR', C.aur, aur?.verdict === 'up' || aur?.verdict === 'degraded');
-  platform(pn, 'NEW YORK', C.ny51, ny51?.verdict === 'up' || ny51?.verdict === 'degraded');
+  platform(pa, 'CHICAGO · AUR', C.aur, aur?.verdict === 'up' || aur?.verdict === 'degraded', 'left');
+  platform(pn, 'NEW YORK', C.ny51, ny51?.verdict === 'up' || ny51?.verdict === 'degraded', 'right');
 
   // ---- the relay of New York books to Chicago: a line over both platforms, with its lag written on it
   {
@@ -192,7 +197,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     const [along, aside] = s.site === 'ny5' ? [0.42, 52] : s.site === 'ny51' ? [0.66, -50] : [0.5, -46];
     const on = lerp({ x: control.x, y: control.y - 10 }, to, along);
     const mx = on.x + (narrow ? aside * 0.7 : aside); const my = on.y - 2;
-    const sent = estate.lastMinute[s.site]?.sent ?? 0;
+    const sent = estate.lastMinute?.[s.site]?.sent ?? 0;
     const label = estate.paused ? 'paused' : up ? `${s.link.rttMs === null ? 'link up' : `${s.link.rttMs} ms`}${narrow ? '' : ` · ${sent}/min`}` : failed ? '✕ link down' : never ? 'no route from this PC' : s.link.phase === 'opening' ? 'opening…' : 'not read';
     text(g, label, mx, my + (failed ? 16 : 0), up ? C.mut : failed ? C.bad : C.dim, `500 12px ${MONO}`);
   };
@@ -232,7 +237,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
         `clock ${s.clock ?? 'not read'}${s.clock !== null && s.clockStamp.stale ? ' (old reading)' : ''}`,
         s.health.some((x) => x.stale && x.state !== 'not read') ? 'service readings are old' : down.length ? `not answering: ${down.join(', ')}` : s.health.length ? 'every service answers' : 'services not read',
         s.pnl ? `P&L ${Math.round(s.pnl.total).toLocaleString('en-US')} · ${s.openPositions} open positions${s.pnlStamp.stale ? ' (old reading)' : ''}` : 'P&L not read',
-        s.link.phase === 'up' ? `link ${s.link.rttMs ?? '?'} ms · ${estate.lastMinute[s.site]?.sent ?? 0} reads in the last minute` : `link: ${s.link.detail}`,
+        s.link.phase === 'up' ? `link ${s.link.rttMs ?? '?'} ms · ${estate.lastMinute?.[s.site]?.sent ?? 0} reads in the last minute` : `link: ${s.link.detail}`,
       ] });
     }
   };
@@ -241,41 +246,58 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
   const gate = (s: SiteView | undefined, at: P | undefined): void => {
     if (!s || !at) return;
     const pick: Picked = { kind: 'venue', site: s.site };
-    const read = s.staleFeeds !== null; const stale = (s.staleFeeds ?? 0) > 0;
+    // "Feeds alive" rests on the reading of the resting orders: when that is old or was never made, nothing is said of the feeds.
+    const known = s.staleFeeds !== null && s.staleFeeds !== undefined && s.quoting.stamp.at !== null;
+    const old = known && s.quoting.stamp.stale;
+    const read = known && !old; const stale = read && (s.staleFeeds ?? 0) > 0;
+    const venues = s.venues ?? [];
     const color = !read ? C.dim : stale ? C.warn : C.ok;
     g.save(); g.strokeStyle = color; g.lineWidth = isSel(pick) || isHover(pick) ? 2 : 1; if (!read) g.setLineDash([3, 3]);
     g.beginPath(); g.moveTo(at.x - 11, at.y + 8); g.lineTo(at.x - 11, at.y - 12); g.lineTo(at.x + 11, at.y - 18); g.lineTo(at.x + 11, at.y + 2); g.stroke();
     if (stale) { g.setLineDash([]); g.beginPath(); g.moveTo(at.x - 5, at.y - 8); g.lineTo(at.x + 5, at.y - 2); g.moveTo(at.x + 5, at.y - 8); g.lineTo(at.x - 5, at.y - 2); g.stroke(); }
     g.restore();
-    const names = s.venues.length ? s.venues.slice(0, 2).join(' · ') + (s.venues.length > 2 ? ` +${s.venues.length - 2}` : '') : 'venues';
+    const names = venues.length ? venues.slice(0, 2).join(' · ') + (venues.length > 2 ? ` +${venues.length - 2}` : '') : 'venues';
     text(g, names, at.x, at.y - 28, read ? C.mut : C.dim, `500 12px ${MONO}`);
-    if (!narrow) text(g, !read ? 'feeds not read' : stale ? `▲ ${s.staleFeeds} quoted, feed stale` : 'feeds alive', at.x, at.y + 19, color === C.ok ? C.mut : color, `500 12px ${MONO}`);
+    if (!narrow) text(g, !known ? 'feeds not read' : old ? 'feeds: old reading' : stale ? `▲ ${s.staleFeeds} quoted, feed stale` : 'feeds alive', at.x, at.y + 19, color === C.ok ? C.mut : color, `500 12px ${MONO}`);
     const f = fillCount(estate.pulses, s.site, null);
     hits.push({ x: at.x - 44, y: at.y - 36, w: 88, h: 64, pick, title: `Venues · ${s.site.toUpperCase()}`, lines: [
-      s.venues.length ? `fills came through ${s.venues.join(', ')}` : 'no fill was read, so no venue is named',
-      !read ? 'market-data feeds not read' : stale ? `${s.staleFeeds} instrument${s.staleFeeds === 1 ? '' : 's'} we quote ${s.staleFeeds === 1 ? 'has' : 'have'} stale market data` : 'every instrument we quote has live market data',
+      venues.length ? `fills came through ${venues.join(', ')}` : 'no fill was read, so no venue is named',
+      !known ? 'market-data feeds not read' : old ? 'market-data feeds: the reading is old, so nothing is said of them now' : stale ? `${s.staleFeeds} instrument${s.staleFeeds === 1 ? '' : 's'} we quote ${s.staleFeeds === 1 ? 'has' : 'have'} stale market data` : 'every instrument we quote has live market data',
       ...(s.quietFeeds ? [`${s.quietFeeds} instruments quiet for a minute (closed or illiquid lines included)`] : []),
       fillsSaid(s, `${f.buys} buys and ${f.sells} sells in the last minute`), 'order sessions per venue are not read by this application',
     ] });
   };
 
-  // ---- the quoter cards of a seat: thin columns beside its pod. Height is resting size; the fill says how it quotes.
+  // ---- the quoter cards of a seat: solid bars above its pod, one for each card that quotes or is held. Height is resting size.
+  // A card that is off is counted in words, not drawn: a row of sixteen empty marks three pixels wide reads as broken letters.
+  // Every mark is a filled rectangle on whole pixels: no outline, no dashes, nothing a scaled display can smear.
   const columns = (cards: SeatCard[] | null, cx: number, cy: number): void => {
     if (!cards || cards.length === 0 || narrow) return;
-    const shown = cards.slice(0, CARDS_SHOWN);
+    const rank: Record<SeatCard['state'], number> = { both: 0, one: 1, held: 2, off: 3 };
+    const active = cards.filter((c) => c.state !== 'off').sort((a, b) => rank[a.state] - rank[b.state]);
+    const off = cards.length - active.length;
+    const shown = active.slice(0, CARDS_SHOWN);
     const max = Math.max(1, ...shown.map((c) => c.size));
-    const x0 = cx - ((shown.length - 1) * 5) / 2;
+    const BAR = 4; const PITCH = 7; const base = Math.round(cy) - 32;
+    const x0 = Math.round(cx - ((shown.length - 1) * PITCH + BAR) / 2);
+    let top = base;
     shown.forEach((c, i) => {
-      const x = x0 + i * 5; const base = cy - 31;
-      const hgt = c.size > 0 ? 4 + Math.round(14 * Math.sqrt(c.size / max)) : 4;
-      g.save(); g.lineWidth = 1;
-      if (c.state === 'both') { g.fillStyle = C.ok; g.fillRect(x - 1.5, base - hgt, 3, hgt); }
-      else if (c.state === 'one') { g.strokeStyle = C.ok; g.strokeRect(x - 1.5, base - hgt, 3, hgt); g.fillStyle = C.ok; g.fillRect(x - 1.5, base - hgt / 2, 3, hgt / 2); }
-      else if (c.state === 'held') { g.strokeStyle = C.warn; g.strokeRect(x - 1.5, base - 5, 3, 5); g.beginPath(); g.moveTo(x - 2, base - 8); g.lineTo(x + 2, base - 8); g.stroke(); }
-      else { g.strokeStyle = C.dim; g.setLineDash([1.5, 1.5]); g.strokeRect(x - 1.5, base - 4, 3, 4); }
+      const x = x0 + i * PITCH;
+      const hgt = c.state === 'held' ? 6 : c.size > 0 ? 6 + Math.round(12 * Math.sqrt(c.size / max)) : 6;
+      top = Math.min(top, base - hgt);
+      g.save();
+      if (c.state === 'both') { g.fillStyle = C.ok; g.fillRect(x, base - hgt, BAR, hgt); }
+      else if (c.state === 'one') { const half = Math.round(hgt / 2); g.fillStyle = C.ok; g.globalAlpha = 0.3; g.fillRect(x, base - hgt, BAR, hgt - half); g.globalAlpha = 1; g.fillRect(x, base - half, BAR, half); }
+      else { g.fillStyle = C.warn; g.fillRect(x, base - hgt, BAR, hgt); g.fillStyle = C.bg; g.fillRect(x, base - 4, BAR, 2); }
       g.restore();
     });
-    if (cards.length > CARDS_SHOWN) text(g, `+${cards.length - CARDS_SHOWN}`, x0 + shown.length * 5 + 6, cy - 35, C.dim, `500 12px ${MONO}`);
+    const more = active.length - shown.length;
+    // The words stay over their own seat: when both do not fit (seats stand about 60 px apart), the first is drawn and the hover says the rest.
+    const parts = [more > 0 ? `+${more}` : '', off > 0 ? `${off} off` : ''].filter(Boolean);
+    g.save(); g.font = `500 12px ${MONO}`;
+    const words = parts.length > 1 && g.measureText(parts.join(' · ')).width > 52 ? parts[0] ?? '' : parts.join(' · ');
+    g.restore();
+    if (words) text(g, words, cx, (shown.length ? top : base) - 10, C.dim, `500 12px ${MONO}`);
   };
 
   // ---- a seat: a pod with a presence beacon, a gateway ring, a base for TRADER, and its cards
@@ -301,7 +323,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
     block(g, cx, cy, 11, 5.5, 12, color, seat.windows === null || oldWin ? 'ghost' : present ? 'solid' : 'hollow');
     g.beginPath(); g.arc(cx, cy - 24, 3.2, 0, Math.PI * 2); g.strokeStyle = present ? C.ok : C.dim; g.lineWidth = 1; if (present) { g.fillStyle = C.ok; g.fill(); } g.stroke(); g.restore();
     if (blackout) text(g, '‖', cx + 17, cy - 14, C.warn, `600 13px ${MONO}`);
-    columns(seat.cards, cx, cy);
+    columns(seat.cards ?? null, cx, cy);
     text(g, SHORT[seat.group] ?? seat.label, cx, cy + 23, C.ink, `500 12px ${FONT}`);
     const f = fillCount(estate.pulses, seat.site, seat.group);
     if (f.buys + f.sells > 0) text(g, `${f.buys ? `▲${f.buys}` : ''}${f.buys && f.sells ? ' ' : ''}${f.sells ? `▼${f.sells}` : ''}`, cx, cy + 35, C.mut, `500 12px ${MONO}`);
@@ -312,7 +334,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
       seat.gateway === null || seat.gateway.open === null ? 'gateway not read' : `gateway ${seat.gateway.open ? 'open' : 'closed'}${oldGw ? ' (old reading)' : ''}`,
       traderOn === null ? 'TRADER not read' : `TRADER ${traderOn ? 'on' : 'off'}${blackout ? ' · a blackout window is on' : ''}`,
       seat.pnl ? `P&L ${Math.round(seat.pnl.total).toLocaleString('en-US')} · ${seat.openPositions} open positions${sitePnlOld(seat.site) ? ' (old reading)' : ''}` : sitePnlRead(seat.site) ? `no positions${sitePnlOld(seat.site) ? ' (old reading)' : ''}` : 'P&L not read',
-      seat.cards === null ? 'resting orders not read' : `cards: ${count('both')} both sides, ${count('one')} one side${seat.cardsRead ? `, ${count('held')} held, ${count('off')} off` : ''}${seat.cardsLeftOut ? ` (+${seat.cardsLeftOut} not listed)` : ''}`,
+      seat.cards == null ? 'resting orders not read' : `cards: ${count('both')} both sides, ${count('one')} one side${seat.cardsRead ? `, ${count('held')} held, ${count('off')} off` : ''}${seat.cardsLeftOut ? ` (+${seat.cardsLeftOut} not listed)` : ''}`,
       fillsSaid(estate.sites.find((x) => x.site === seat.site), `${f.buys} buys and ${f.sells} sells in the last minute · ${seat.fills} fills in the last day`),
     ] });
   };
@@ -327,7 +349,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, estate: Estate,
   block(g, control.x, control.y, 16, 8, 10, C.accent, 'solid');
   if (isSel(cp) || isHover(cp)) { g.save(); diamond(g, control.x, control.y, 26, 13); g.strokeStyle = C.accent; g.stroke(); g.restore(); }
   text(g, estate.paused ? 'Control · PAUSED' : 'Control · this PC', control.x, control.y + 22, estate.paused ? C.warn : C.mut, `500 12px ${FONT}`);
-  const sent = Object.values(estate.lastMinute).reduce((a, x) => a + x.sent, 0);
+  const sent = Object.values(estate.lastMinute ?? {}).reduce((a, x) => a + x.sent, 0);
   hits.push({ x: control.x - 34, y: control.y - 24, w: 68, h: 56, pick: cp, title: 'Control center (this PC)', lines: [estate.paused ? `collection paused${estate.pausedBy ? ` by ${estate.pausedBy}` : ''}` : `${sent} reads in the last minute`, `source: ${estate.source}`] });
 
   // The words beside the pointer are those of this drawing, not of the one the pointer came in on.
@@ -365,9 +387,9 @@ function drawMotion(g: CanvasRenderingContext2D, w: number, h: number, estate: E
     for (const s of estate.sites) {
       const end = L.linkEnd[s.site];
       if (!end || s.link.phase !== 'up') continue;
-      const sent = estate.lastMinute[s.site]?.sent ?? 0;
+      const sent = estate.lastMinute?.[s.site]?.sent ?? 0;
       // Reads that all failed are not traffic: dots go out and come back only for answers.
-      const lm = estate.lastMinute[s.site];
+      const lm = estate.lastMinute?.[s.site];
       if (sent === 0 || (lm !== undefined && lm.failed >= lm.sent)) continue;
       const count = Math.max(1, Math.min(14, Math.round((sent / 60) * k)));
       const period = Math.max(900, Math.min(5000, 900 + (s.link.rttMs ?? 0) * 25));
@@ -427,7 +449,7 @@ function drawMarks(g: CanvasRenderingContext2D, hits: readonly Hit[], marks: rea
     else if (m.severity === 'high') { g.moveTo(cx, cy - r); g.lineTo(cx + r, cy + r - 1); g.lineTo(cx - r, cy + r - 1); g.closePath(); }
     else g.arc(cx, cy, r - 1, 0, Math.PI * 2);
     g.fill(); g.stroke();
-    g.fillStyle = m.severity === 'low' ? MARK_COLOR.low : '#0b0f17'; g.font = '700 12px ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = m.severity === 'low' ? MARK_COLOR.low : '#0b0f17'; g.font = `600 12px ${MONO}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(m.count > 9 ? '9+' : m.count > 1 ? String(m.count) : '!', cx, cy + (m.severity === 'high' ? 2 : 0.5));
     g.restore();
   }
@@ -459,10 +481,28 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
     return () => { ro.disconnect(); };
   }, []);
 
-  const scaled = (c: HTMLCanvasElement | null): CanvasRenderingContext2D | null => {
-    const g = c?.getContext('2d');
+  // The states are drawn again when the page's own fonts have loaded (a first drawing may have been made in the stand-in
+  // font, and it would stay until the next reading changed) and when the display's scale changes (a zoom, another monitor,
+  // a Remote Desktop session at another scale): a canvas kept at the old scale is stretched and soft.
+  const [sharp, setSharp] = useState(0);
+  useEffect(() => {
+    const again = (): void => { setSharp((n) => n + 1); };
+    const fonts = document.fonts as FontFaceSet | undefined;
+    void fonts?.ready.then(again);
+    fonts?.addEventListener('loadingdone', again);
+    let mq: MediaQueryList | null = null;
+    const watch = (): void => { mq?.removeEventListener('change', onScale); mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`); mq.addEventListener('change', onScale); };
+    const onScale = (): void => { again(); watch(); };
+    watch();
+    return () => { fonts?.removeEventListener('loadingdone', again); mq?.removeEventListener('change', onScale); };
+  }, []);
+
+  const scaled = (c: HTMLCanvasElement | null, opaque = false): CanvasRenderingContext2D | null => {
+    const g = c?.getContext('2d', opaque ? { alpha: false } : undefined);
     if (!c || !g) return null;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    // The states are drawn once a reading and may be as fine as the screen (up to 3); what moves is drawn 30 times a second
+    // in software under Remote Desktop and stays at 2 at most, the size its cost was measured at.
+    const dpr = Math.min(opaque ? 3 : 2, window.devicePixelRatio || 1);
     const cw = Math.round(size.w * dpr); const ch = Math.round(size.h * dpr);
     if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -470,11 +510,11 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
   };
 
   useEffect(() => {
-    const g = scaled(canvas.current);
+    const g = scaled(canvas.current, true);
     if (g) { snap(g); hits.current = draw(g, size.w, size.h, estate, hover, selected); drawMarks(g, hits.current, marks); }
     // Drawn when what it shows changes, and at no other time. `scaled` reads the size, which is a dependency already.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [estate, size, hover, selected, marksKey]);
+  }, [estate, size, hover, selected, marksKey, sharp]);
 
   // A fill travels once, from the first time this page sees it. Those already there when the page opens do not travel: they are counted beside the seat.
   const opened = useRef(false);
@@ -523,9 +563,9 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
     if (wrap.current) io.observe(wrap.current);
     start();
     return () => { stopped = true; stop(); document.removeEventListener('visibilitychange', vis); io.disconnect(); };
-    // `scaled` reads the size, which is a dependency already.
+    // `scaled` reads the size, which is a dependency already; `sharp` changes when the display scale does, and the layer is sized again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moving, rate, size]);
+  }, [moving, rate, size, sharp]);
 
   const at = (e: React.MouseEvent): Hit | null => {
     const r = canvas.current?.getBoundingClientRect();
@@ -552,7 +592,7 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
       <div className="legend" aria-hidden="true">
         <span><i className="lg-solid" /> service answers</span><span><i className="lg-hollow" /> does not answer</span><span><i className="lg-ghost" /> not read</span>
         <span><i className="lg-ring" /> gateway open</span><span><i className="lg-ring broken" /> closed</span><span><i className="lg-dot" /> seat has windows logged in</span>
-        <span><i className="lg-col" /> card quotes both sides</span><span><i className="lg-col half" /> one side</span><span><i className="lg-col held" /> held</span>
+        <span><i className="lg-col" /> card quotes both sides</span><span><i className="lg-col half" /> one side</span><span><i className="lg-col held" /> held</span><span>“n off”: cards that do not quote</span>
         <span>▲ buy ▼ sell: fills of the last minute</span>
         <span>◆ ▲ ● ○ in a corner: an open incident (critical, high, medium, low)</span>
         <span className="sp" />

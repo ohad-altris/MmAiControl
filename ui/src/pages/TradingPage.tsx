@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, type Estate, type PositionRow } from '../api';
-import { useNow, usePoll } from '../hooks';
+import { useNow, usePoll, useReplay } from '../hooks';
 import { BooksView, HuntersView, RollsView, VolBotView } from './TradingMore';
 import { HeatView, RibbonView, SkylineView } from './TradingVisual';
 import { Money, NoSource, SITE_NAME, Spark, Tabs, V, Verdict, age, n0, price, time } from '../live';
@@ -18,6 +18,8 @@ function net(p: PositionRow): string {
   if (p.netRevconStock) parts.push(`${n0(p.netRevconStock)} revcon stock`);
   return parts.join(' · ') || 'flat';
 }
+
+const short = (text: string): string => (text.length > 120 ? `${text.slice(0, 120)}…` : text);
 
 function PositionsView({ site, book }: { site: string; book: string }): JSX.Element {
   const now = useNow(1000);
@@ -41,8 +43,8 @@ function PositionsView({ site, book }: { site: string; book: string }): JSX.Elem
       {d?.error && d.stamp.stale ? <p className="banner2 warn">The last read failed: {d.error}.</p> : null}
       <section className="card">
         <div className="hd"><h2>{SITE_NAME[site]} · {BOOK_LABEL[book] ?? book}</h2><span className="sp" />
-          {d ? <span className="row" style={{ gap: 16 }}><span>realised <Money v={d.totals.realised} /></span><span>open <Money v={d.totals.unrealised} /></span><span>total <b><Money v={d.totals.total} /></b></span>
-            {d.unhedged > 0 ? <a className="pill warn" href={`#/sites/${site}`}>{d.unhedged} unhedged lots</a> : null}</span> : null}</div>
+          {d ? <span className="row" style={{ gap: 16 }}><V stamp={d.stamp} now={now}>{d.stamp.at !== null ? <span className="row" style={{ gap: 16, display: 'inline-flex' }}><span>realised <Money v={d.totals.realised} /></span><span>open <Money v={d.totals.unrealised} /></span><span>total <b><Money v={d.totals.total} /></b></span></span> : null}</V>
+            {d.unhedged === null ? <span className="pill off">unhedged lots not read</span> : d.unhedged > 0 ? <a className="pill warn" href={`#/sites/${site}`}>{d.unhedged} unhedged lots{d.unhedgedStamp?.stale ? ' (old reading)' : ''}</a> : null}</span> : null}</div>
         <div className="scroll"><table className="tbl" data-table="positions">
           <thead><tr><th>Instrument</th><th title="The seat that owns the instrument in the site's catalogue">Owner seat</th><th>Net</th><th className="num">Avg entry</th><th className="num">Realised</th><th className="num">Open</th><th className="num">Total</th><th /></tr></thead>
           <tbody>
@@ -104,6 +106,10 @@ function FillsView({ site, seat }: { site: string; seat: string }): JSX.Element 
   const r = usePoll(() => api.fills(q), 3000, true, JSON.stringify(q));
   const d = r.data;
   const go = (s: string, g: string): void => { location.hash = `#/trading/fills/${s}/${g}`; };
+  // A past moment is shown from the fills kept here; whether a site's read stood at that moment is not kept (H2), so nothing is said of it.
+  const past = useReplay() !== null;
+  // "No fill matches" is said only of fills that were read: of the sites asked for, at least one must have answered.
+  const anyRead = past || (d?.sites ?? []).some((s) => (site === 'all' || s.site === site) && s.stamp.at !== null);
   return (
     <>
       <div className="row" style={{ marginBottom: 12 }}>
@@ -111,7 +117,11 @@ function FillsView({ site, seat }: { site: string; seat: string }): JSX.Element 
         <label className="row" style={{ gap: 8 }}>Seat<select value={seat} onChange={(e) => { go(site, e.target.value); }}><option value="all">All</option>{Object.entries(BOOK_LABEL).filter(([k]) => k !== 'physical').map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className="row" style={{ gap: 8 }}>Strategy<select value={strategy} onChange={(e) => { setStrategy(e.target.value); }}><option value="">All</option>{[...new Set([...(d?.strategies ?? []), ...(strategy ? [strategy] : [])])].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
         <span className="sp" />
-        {(d?.sites ?? []).filter((s) => s.total !== null).map((s) => <span key={s.site} className="note"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span> <V stamp={s.stamp} now={now}>{n0(s.total)} in session {s.sessionDate ?? ''}</V></span>)}
+        {past ? <span className="note">The fills kept here up to this moment; whether each site's read stood then is not kept.</span> : (d?.sites ?? []).map((s) => (
+          <span key={s.site} className="note" data-fills-site={s.site} style={{ minWidth: 0, overflowWrap: 'anywhere' }}><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span>{' '}
+            {s.total === null ? <><span className="pill off">not read</span>{s.error ? ` ${short(s.error)}` : ''}</>
+              : <><V stamp={s.stamp} now={now}>{n0(s.total)} in session {s.sessionDate ?? ''}</V>{s.error ? ` · last read failed: ${short(s.error)}` : ''}</>}</span>
+        ))}
       </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <section className="card">
@@ -125,7 +135,7 @@ function FillsView({ site, seat }: { site: string; seat: string }): JSX.Element 
                 <td className="num mono">{n0(f.qty)}</td><td className="num mono">{price(f.price)}</td><td>{f.strategy ?? '—'}</td><td className="note">{f.venue ?? ''}</td>
               </tr>
             ))}
-            {d && d.rows.length === 0 ? <tr><td colSpan={9} className="note">No fill matches.</td></tr> : null}
+            {d && d.rows.length === 0 ? <tr><td colSpan={9} className="note">{past ? 'No fill kept here matches up to this moment.' : anyRead ? 'No fill matches.' : 'Not read: the fills were not read from the box, and none that matches is kept here.'}</td></tr> : null}
           </tbody>
         </table></div>
         {d?.more ? <div className="bd note">Showing the newest 300 that match. Narrow the filters to see older ones.</div> : null}

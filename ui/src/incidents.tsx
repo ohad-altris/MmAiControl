@@ -21,11 +21,35 @@ export function watchNote(s: { blind: string | null; lastTick: number | null } |
   return null;
 }
 
+/** What of the last round was not judged: the conditions whose reading was not made or is old, and the sites this PC never reached. */
+interface Judged { notJudged?: number; judged?: number; notReached?: string[] }
+
+/** The sites never reached since the Core started, in words: "NY5 not read". Empty when there is none, or the Core does not say. */
+export function notReachedWords(s: Judged | null): string {
+  const sites = (s?.notReached ?? []).filter((x) => typeof x === 'string' && /^[a-z0-9]{1,12}$/i.test(x));
+  return sites.length === 0 ? '' : `${sites.map((x) => x.toUpperCase()).join(', ')} not read`;
+}
+
+/** "3 of 41 conditions not judged", or "3 not judged" when the Core does not say how many were. Empty when all were. */
+export function notJudgedWords(s: Judged | null): string {
+  const n = s?.notJudged ?? 0;
+  if (n <= 0) return '';
+  return typeof s?.judged === 'number' ? `${n} of ${s.judged + n} conditions not judged` : `${n} not judged`;
+}
+
+/** The short line of the top bar when nothing is open: never more than was judged. */
+export function noneOpenShort(s: Judged | null): string {
+  return ['no open incident', notJudgedWords(s), notReachedWords(s)].filter(Boolean).join(' · ');
+}
+
 /** What is said when no incident is open: never more than was judged. */
-export function noneOpen(s: { notJudged?: number } | null, note: string | null): string {
+export function noneOpen(s: Judged | null, note: string | null): string {
   if (note !== null) return `No incident is open, but ${note}, so this says nothing about the estate now.`;
   const n = s?.notJudged ?? 0;
-  return n > 0 ? `No incident is open. ${n} condition${n === 1 ? ' was' : 's were'} not judged in the last round, because the reading they rest on was not made or is old (Settings shows which).` : 'No incident is open.';
+  const sites = notReachedWords(s);
+  const never = sites ? ` ${sites}: this PC has not reached ${(s?.notReached ?? []).length === 1 ? 'that box' : 'those boxes'} since the application started, so nothing is judged there.` : '';
+  const of = typeof s?.judged === 'number' ? ` of ${s.judged + n}` : '';
+  return `${n > 0 ? `No incident is open. ${n}${of} condition${of || n !== 1 ? 's' : ''} ${n === 1 ? 'was' : 'were'} not judged in the last round, because the reading they rest on was not made or is old (Settings shows which).` : 'No incident is open.'}${never}`;
 }
 
 const KEPT_MS = 7 * 86_400_000 - 60_000;

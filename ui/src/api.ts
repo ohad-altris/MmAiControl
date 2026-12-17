@@ -101,7 +101,11 @@ export interface Incident {
 }
 interface WatchState { now: number; watching: boolean; lastTick: number | null; blind: string | null; source: string;
   /** Findings of the last round that could not be told: the reading they rest on was not made or is old. */
-  notJudged: number }
+  notJudged: number;
+  /** Findings that were judged in the last round. Not sent by a Core before 2026-12-16. */
+  judged?: number;
+  /** Sites this PC never reached since the Core started: their findings are "not read" and are not counted in `notJudged`. */
+  notReached?: string[] }
 export interface Incidents extends WatchState { rows: Incident[]; more: boolean; replay?: { at: number; covered: boolean } }
 export interface IncidentItem extends Incident { now: number; noteList: { id: number; ts: number; by: string; text: string }[]; when: string | null; notSeen: string; canDiagnose: boolean; replay?: { at: number } }
 export interface IncidentSummary extends WatchState { open: number; unacked: number; bySeverity: Record<Severity, number>; worst: Severity | null; top: Incident[] }
@@ -147,7 +151,7 @@ export interface SeatView {
   guardian: { present: boolean | null; sessions: { state: string | null; killOnly: boolean; fresh: boolean | null; presence: string | null; heartbeatAgeMs: number | null; quoteStopFired: boolean }[] } | null; guardianStamp: Stamp;
   hedgeAuto: boolean | null; book: (Pnl & { open: number }) | null; bookStamp: Stamp; bookError: string | null; reasons: string[];
   /** One entry per instrument the seat rests orders on and, with the login, per card that rests nothing. Null when the orders were not read just now. */
-  cards: SeatCard[] | null; cardsRead: boolean; cardsLeftOut: number;
+  cards?: SeatCard[] | null; cardsRead: boolean; cardsLeftOut: number;
 }
 /** The state of this application's read-only login at a site. Never a password or a token. */
 export interface LoginView { user: string; state: 'no password' | 'not tried' | 'logged in' | 'refused' | 'waiting' | 'failed'; detail: string; since: number | null; until: number | null; meridian: boolean; database: 'no password' | 'not tried' | 'reading' | 'refused' | 'failing'; problem: string | null }
@@ -222,12 +226,14 @@ export interface SiteView {
   windows: number | null; windowsStamp: Stamp; deadman: { enabled: boolean | null; armed: boolean | null; disableAll?: boolean | null } | null; deadmanStamp: Stamp; unhedged: number | null; seats: SeatView[];
   collectors: { total: number; ok: number; slow: number; failing: number; backedOff: number; stopped: number; waiting: number; notAsked: number }; login: LoginView;
   /** How late the relay of New York books runs into this site's engine, in milliseconds. Null where the engine reports none. */
-  relay: { srcP99Ms: number; transportP99Ms: number | null; clockLocked: boolean | null; fed: number } | null; relayStamp: Stamp; venues: string[];
+  relay: { srcP99Ms: number; transportP99Ms: number | null; clockLocked: boolean | null; fed: number } | null;
+  /** Not in what was written down by an earlier version: a page must not fail on a moment shown again. */
+  relayStamp?: Stamp; venues?: string[];
 }
 export interface Master { sha: string; asOf: number }
 export interface Estate {
   source: 'off' | 'replay' | 'live'; paused: boolean; pausedBy: string | null; pausedAt: number | null; startedAt: number | null; now: number; fault: string | null; pauseSaved: boolean; sites: SiteView[];
-  lastMinute: Record<SiteId, { sent: number; failed: number; refused: number }>; master: Master | null;
+  lastMinute?: Partial<Record<SiteId, { sent: number; failed: number; refused: number }>>; master: Master | null;
   pulses: Pulse[]; display: Display; replay?: ReplayNote;
 }
 export interface Point { ts: number; value: number }
@@ -235,6 +241,8 @@ export interface TaskView { id: string; tier: string; what: string; state: strin
 export interface SiteDetail extends SiteView {
   /** Not in what was written down before 2026-12-15. */
   unhedgedStamp?: Stamp; sentinelStamp?: Stamp;
+  /** Not in what was written down before 2026-12-16. */
+  dealerwebStamp?: Stamp; ecoStamp?: Stamp; pinsStamp?: Stamp; hostStamp?: Stamp; sessionStamp?: Stamp;
   now: number; master: Master | null; replay?: ReplayNote;
   services: (Health & { checks: Record<string, string>; build: { sha: string | null; dirty: boolean | null; builtAt: string | null } | null; latency: Point[] })[];
   processes: string[];
@@ -253,7 +261,9 @@ export interface PositionRow {
   instrumentId: number; symbol: string; type: string | null; seat: string | null; netFutures: number; netEtf: number; netRevcon: number; netRevconStock: number;
   avgEntry: number | null; realised: number; unrealised: number; basis: number; total: number; markStale: boolean; feedStale: boolean | null;
 }
-export interface Positions { site: SiteId; book: string; now: number; stamp: Stamp; error: string | null; rows: PositionRow[]; totals: Pnl; books: string[]; unhedged: number; unhedgedStamp: Stamp }
+export interface Positions { site: SiteId; book: string; now: number; stamp: Stamp; error: string | null; rows: PositionRow[]; totals: Pnl; books: string[];
+  /** Null: the unhedged lots were not read. */
+  unhedged: number | null; unhedgedStamp?: Stamp }
 export interface PnlView { now: number; sites: { site: SiteId; verdict: string; pnl: Pnl | null; stamp: Stamp; error: string | null; bySeat: { group: string; label: string; positions: number; realised: number; unrealised: number; total: number }[]; series: Point[] }[] }
 export interface FillRow { site: SiteId; id: string; instrumentId: number; symbol: string; side: string; qty: number; price: number | null; ts: number; strategy: string | null; venue: string | null; seat: string | null }
 export interface Fills { now: number; rows: FillRow[]; more: boolean; strategies: string[]; sites: { site: SiteId; sessionDate: string | null; total: number | null; stamp: Stamp; error: string | null }[] }
@@ -377,7 +387,7 @@ export const api = {
   chats: () => call<Chats>('/api/chats'),
   chatNew: (o: { mode: ChatMode; repo?: string; title?: string; model?: string; account?: string; permission?: string }) => call<ChatSummary>('/api/chats', o),
   chatPoll: (id: string, after: number, signal: AbortSignal) => call<ChatView>(`/api/chat?id=${encodeURIComponent(id)}&after=${after}`, undefined, signal),
-  chatSearch: (q: string, mode: ChatMode) => call<{ hits: ChatHit[] }>(`/api/chats/search?mode=${mode}&q=${encodeURIComponent(q.trim().split(/\s+/).map((w) => w.replace(/[^\w.-]/g, '')).filter(Boolean).slice(0, 6).join(':').slice(0, 40))}`),
+  chatSearch: (q: string, mode: ChatMode) => call<{ hits: ChatHit[] }>(`/api/chats/search?mode=${mode}&q=${encodeURIComponent(q)}`),
   deskMemory: () => call<{ items: { name: string; at: number; text: string }[] }>('/api/desk/memory'),
   deskMemoryForget: (name: string) => call<{ ok: boolean }>('/api/desk/memory/forget', { name }),
   chatSend: (id: string, text: string) => call<ChatSummary>('/api/chat/send', { id, text }),

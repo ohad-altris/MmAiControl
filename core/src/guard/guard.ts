@@ -129,6 +129,8 @@ export function decide(req: GetRequest, st: DecideState): Decision {
       const qr = rule.query && Object.hasOwn(rule.query, k) ? rule.query[k] : undefined;
       if (!qr) return refuse('bad-query', `query key ${JSON.stringify(k).slice(0, 40)} is not allowed on this route`);
       if (typeof v !== 'string' || !qr.re.test(v)) return refuse('bad-query', `query value of ${k} is not valid`);
+      // A time that must be recent: its form alone would let a caller ask a box for weeks of its tables.
+      if (qr.recentMs !== undefined && !(Number(v) >= st.now - qr.recentMs && Number(v) <= st.now + 60_000)) return refuse('bad-query', `query value of ${k} is not a recent time`);
       pairs.push([k, v]);
     }
   }
@@ -143,7 +145,8 @@ export function decide(req: GetRequest, st: DecideState): Decision {
   if (rule.needsToken && !st.hasToken(site, service)) return refuse('needs-login', 'route needs the read-only login, and this site has no token now');
   if (rule.minIntervalMs) {
     const last = st.lastSent.get(`${site} ${service} ${path}`);
-    if (last !== undefined && st.now - last < rule.minIntervalMs) return refuse('too-soon', `allowed once every ${rule.minIntervalMs} ms`);
+    // A clock set back makes the last time lie in the future: that is not "too soon" for as long as the clock was moved.
+    if (last !== undefined && st.now >= last && st.now - last < rule.minIntervalMs) return refuse('too-soon', `allowed once every ${rule.minIntervalMs} ms`);
   }
 
   const qs = new URLSearchParams(pairs).toString();
@@ -224,6 +227,9 @@ export class Guard {
     return l.token;
   }
 
+  /** Whether a password of the read-only login is set for a site. That one exists, never what it is. */
+  hasPassword(site: Site): boolean { try { return this.creds.password(site, 'login') !== null; } catch { return false; } }
+
   loginView(site: Site): LoginView {
     const l = this.loginOf(site);
     const live = l.token !== null && this.now() < l.until - TOKEN_MARGIN_MS;
@@ -251,13 +257,17 @@ export class Guard {
     if (password === null) {
       // The password was taken away (or never set): the token goes with it.
       this.dropToken(site);
-      l.state = 'no password'; l.detail = this.creds.problem() ?? 'no password is set for this site'; l.refusedFor = null; l.failures = 0;
+      l.state = 'no password'; l.detail = this.creds.problem() ?? 'no password is set for this site'; l.failures = 0;
+      // What Sentinel refused stays remembered: a file that was unreadable for a moment must not send the same password again (R6).
       return this.loginView(site);
     }
     if (l.state === 'no password') { l.state = 'not tried'; l.detail = ''; }
     const live = l.token !== null && t < l.until - TOKEN_MARGIN_MS;
     if (live && t < l.until - l.lead) return this.loginView(site);
-    if (l.refusedFor !== null && l.refusedFor === fingerprint(password)) return this.loginView(site);
+    // The same password Sentinel refused, back after the file could not be read or was written again: still refused, and said so.
+    if (l.refusedFor !== null && l.refusedFor === fingerprint(password)) { l.state = 'refused'; if (!l.detail) l.detail = 'Sentinel refused this password; it is not tried again until the password is changed'; return this.loginView(site); }
+    // A clock set back: the times kept from before move back with it, so a wait lasts as long as it had left and no longer (R6).
+    if (l.lastCallAt > t) { const back = l.lastCallAt - t; l.lastCallAt = t; l.nextAt -= back; }
     if (t < l.nextAt || t - l.lastCallAt < LOGIN_GAP_MS) return this.loginView(site);
 
     l.busy = true; l.lastCallAt = t;
@@ -275,12 +285,14 @@ export class Guard {
         raw = await this.opts.transport.login(`http://127.0.0.1:${lanePort(site, 'sentinel')}${path}`, renew ? { bearer: l.token as string } : { username: CONTROL_USER, password }, { timeoutMs: this.timeoutMs, maxBytes: 64 * 1024 });
       } catch (e) {
         this.stats.failed++;
-        this.opts.log.write({ ...base, decision: 'sent', error: e instanceof TransportError ? e.kind : 'error' });
         retry('Sentinel did not answer the login');
+        this.opts.log.write({ ...base, decision: 'sent', error: e instanceof TransportError ? e.kind : 'error' });
         return this.loginView(site);
       }
       this.stats.sent++;
       // The answer holds the token: only its status and size are ever written anywhere.
+      // A refusal is remembered before the log is written: a log that cannot be written must not let the refused password go out again.
+      if (raw.status === 401 && !renew) l.refusedFor = fingerprint(password);
       this.opts.log.write({ ...base, decision: 'sent', status: raw.status, ms: raw.ms, bytes: raw.body.length, dropped: 0 });
       // A pause that came while the call was out: no token of its answer is kept. A refusal is remembered all the
       // same, or the refused password would go out again after the pause.

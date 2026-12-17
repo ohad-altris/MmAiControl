@@ -6,7 +6,7 @@ import { ALLOW, NEVER, type AllowRule } from '../src/guard/routes.js';
 import type { RawResponse, Transport } from '../src/guard/transport.js';
 import { LANE_MAX, LANE_MIN, SERVICE_NAMES, SITES, lanePort, type Service, type Site } from '../src/sites.js';
 
-const st = (over: Partial<DecideState> = {}): DecideState => ({ paused: false, hasToken: () => false, lastSent: new Map(), now: 1_000_000, ...over });
+const st = (over: Partial<DecideState> = {}): DecideState => ({ paused: false, hasToken: () => false, lastSent: new Map(), now: 1_765_800_600_000, ...over });
 const req = (service: Service, path: string, query?: Record<string, string>, site: Site = 'aur'): GetRequest =>
   query ? { site, service, path, query } : { site, service, path };
 const codeOf = (r: GetRequest, s = st()): RefusalCode | 'ok' => { const d = decide(r, s); return d.ok ? 'ok' : d.code; };
@@ -124,7 +124,7 @@ test('parameters and query are validated before anything is sent', () => {
   assert.equal(codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: { book: ['a', 'b'] as unknown as string } }), 'bad-query');
   assert.equal(codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/positions', query: [] as unknown as Record<string, string> }), 'bad-query');
   // The cursor is Meridian's own sequence number: a whole number, not a time.
-  assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '1061' })), 'ok');
+  assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '1061', book: 'physical' })), 'ok');
   assert.equal(codeOf(req('meridian', '/api/v1/fills/today', { since: '2026-12-14T07:19:00Z' })), 'bad-query');
 });
 
@@ -170,9 +170,9 @@ test('routes that need the read-only login are refused until a token exists', ()
 
 test('the once-a-minute route is held to its rate', () => {
   const path = '/api/v1/credit-line';
-  const last = new Map([[`aur meridian ${path}`, 1_000_000 - 30_000]]);
+  const last = new Map([[`aur meridian ${path}`, 1_765_800_600_000 - 30_000]]);
   assert.equal(codeOf(req('meridian', path), st({ hasToken: () => true, lastSent: last })), 'too-soon');
-  assert.equal(codeOf(req('meridian', path), st({ hasToken: () => true, lastSent: last, now: 1_000_000 + 31_000 })), 'ok');
+  assert.equal(codeOf(req('meridian', path), st({ hasToken: () => true, lastSent: last, now: 1_765_800_600_000 + 31_000 })), 'ok');
   assert.equal(codeOf(req('meridian', path, undefined, 'ny51'), st({ hasToken: () => true, lastSent: last })), 'ok');
 });
 
@@ -279,4 +279,13 @@ test('Guard.get: the body of an error answer is kept only for a health route tha
   const crude = await new Guard({ transport: new SpyTransport({ status: 503, body: '{"health":{"state":"DOWN","last_error":"CLF7 at 71.25 rejected"}}' }), log }).get(req('pulse', '/health.dealerweb'));
   assert.ok(!crude.text.includes('71.25'), crude.text);
   assert.ok(!JSON.stringify(log.entries).includes('module is off'));
+});
+
+test('audit 2026-12-16: the time of the audit messages must be recent, not only well formed', () => {
+  const now = 1_797_000_000_000;
+  const at = (since: number): string => codeOf({ site: 'aur', service: 'meridian', path: '/api/v1/audit/messages', query: { since: String(since), limit: '500' } }, { paused: false, hasToken: () => true, lastSent: new Map(), now });
+  assert.equal(at(now - 600_000), 'ok');
+  assert.equal(at(now - 24 * 3_600_000), 'ok');
+  assert.equal(at(now - 40 * 24 * 3_600_000), 'bad-query', 'forty days of the audit table were asked for');
+  assert.equal(at(now + 3_600_000), 'bad-query');
 });

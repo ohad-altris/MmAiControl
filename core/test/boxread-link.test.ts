@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MemoryAccessLog } from '../src/guard/access-log.js';
 import { BOX_TEMPLATES, BoxReader, BoxRefusal, trimBoxOutput, type BoxResult, type BoxRunner, type BoxTemplate } from '../src/guard/boxread.js';
-import { LinkManager, forwardsFor, sshArgs, type LinkChild } from '../src/link/manager.js';
+import { LinkManager, forwardsFor, settingsProblem, sshArgs, type LinkChild } from '../src/link/manager.js';
 import { FORBIDDEN_REMOTE_PORTS, LANE_MAX, LANE_MIN, SITES, allLanePorts, type Site } from '../src/sites.js';
 
 class FakeRunner implements BoxRunner {
@@ -182,4 +182,36 @@ test('audit 4: the database lane is opened only for a site whose database a pers
   const plain = new LinkManager({ spawn: (args) => { made.push([...args]); listening = true; return fakeChild(); }, probe: async () => listening, sleep: async () => undefined });
   await plain.up('ny5');
   assert.equal(made[3]?.some((a) => a.endsWith(':5432')), false);
+});
+
+test('audit 2026-12-16: a pause ends a box read that is out, and nothing of its answer is kept', async () => {
+  let give: (r: BoxResult) => void = () => { /* set below */ }; let stopped = 0;
+  const runner: BoxRunner = { run: () => new Promise((res) => { give = res; }), stop: () => { stopped += 1; } };
+  const log = new MemoryAccessLog();
+  const box = new BoxReader(runner, log);
+  const read = box.read('aur', 'hostUptime');
+  await new Promise((r) => setImmediate(r));
+  box.pause();
+  assert.equal(stopped, 1, 'the runner was not told to end its reads');
+  // Resumed before the answer comes back: the read was still out during a pause.
+  box.resume();
+  give({ code: 0, stdout: 'up 12 days\n', ms: 9 });
+  await assert.rejects(read, BoxRefusal);
+  const last = log.entries.at(-1);
+  assert.ok(last && last.decision === 'sent' && last.bytes === 0, 'the read that reached the box is not logged as sent, or something of it was kept');
+});
+
+test('audit 2026-12-16: a forward in this seat\'s ssh settings for a box stops its link; a jump host does not', async () => {
+  assert.deepEqual(settingsProblem('hostname box\nproxyjump relay\npermitremoteopen any\nremotecommand none\n'), []);
+  assert.deepEqual(settingsProblem('hostname box\nlocalforward 9200 [127.0.0.1]:9200\nRemoteForward 2222 [x]:22\ndynamicforward 1080\nremotecommand tmux\n'), ['dynamicforward', 'localforward', 'remotecommand', 'remoteforward']);
+  const started: string[][] = [];
+  const spawn = (args: readonly string[]): LinkChild => { started.push([...args]); return { pid: 1, kill: () => undefined, onExit: () => undefined }; };
+  const bad = new LinkManager({ spawn, probe: async () => false, settings: async () => 'localforward 9200 [127.0.0.1]:9200\n', upTimeoutMs: 200 });
+  const st = await bad.up('aur');
+  assert.equal(st.state, 'failed'); assert.match(st.detail, /ssh settings add localforward/);
+  assert.deepEqual(started, [], 'ssh was started with a forward that is not the application\'s');
+  // Settings that could not be asked: no link either.
+  const blind = new LinkManager({ spawn, probe: async () => false, settings: async () => null, upTimeoutMs: 200 });
+  assert.equal((await blind.up('aur')).state, 'failed');
+  assert.deepEqual(started, []);
 });

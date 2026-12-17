@@ -121,6 +121,16 @@ export function unhedgedFact(lots: readonly UnhedgedLot[], readAt: number): { co
   return { count: recent.length, readAt, backlog: lots.length - recent.length, oldestAt: recent.reduce<number | null>((a, u) => (u.openedAt === null ? a : a === null ? u.openedAt : Math.min(a, u.openedAt)), null) };
 }
 
+/**
+ * The Guardian sessions that stand for a seat. A session that names no seat is the site's own (Meridian: "site-wide") and
+ * watches every seat, but only where no session of the site names a seat: where they do, Meridian judges a seat by its own
+ * session alone, and a session without a name must not make a seat look watched (or fired) that its own watchdog left.
+ */
+export function seatSessions<T extends { readonly seat: SeatGroup | null }>(sessions: readonly T[], g: SeatGroup): T[] {
+  const named = sessions.some((x) => x.seat !== null);
+  return sessions.filter((x) => x.seat === g || (x.seat === null && !named));
+}
+
 export class LiveEstate {
   private readonly now: () => number;
   private store: Store;
@@ -349,6 +359,7 @@ export class LiveEstate {
     const json = <T>(id: string, tier: Tier, service: Service, path: string, p: Piece<T>, read: (j: unknown) => T, extra: Partial<HttpTask> & { after?: (v: T) => void } = {}): HttpTask => ({
       kind: 'get', id, tier, service, path, ...extra,
       done: (r, failure) => {
+        p.task = id;
         // A 503 that carries its answer (a health route the Guard keeps the body of) is read like a 200.
         if (!r || (!r.ok && !(extra.statusIsAnswer === true && r.status === 503 && r.json !== undefined))) { this.fail(p, failure ?? 'no answer'); return; }
         this.set(p, () => read(r.json));
@@ -390,8 +401,9 @@ export class LiveEstate {
       tok('roll-hunter', 'health', 'meridian', '/roll-hunter/state', tr.rollHunter, readRollHunter),
       tok('regulation', 'health', 'meridian', '/regulation/state', tr.regulation, readRegulation),
       // Only what is new: the newest message seen, less a few seconds, and never further back than a day.
-      tok('messages', 'health', 'meridian', '/audit/messages', tr.messages, (j) => { const ev = readMessages(j); for (const e of ev) if (e.ts > tr.messageCursor) tr.messageCursor = e.ts; return keep(ev); }, {
-        atLeastMs: 20_000, query: () => ({ since: String(Math.max(tr.messageCursor - 5000, this.now() - DAY_MS)), limit: '500' }),
+      tok('messages', 'health', 'meridian', '/audit/messages', tr.messages, (j) => { const ev = readMessages(j); const t = this.now(); for (const e of ev) if (e.ts > tr.messageCursor) tr.messageCursor = Math.min(e.ts, t); return keep(ev); }, {
+        // Never a moment ahead of this PC's clock either: a message stamped by a clock that runs ahead must not stop the read (the Guard refuses a time that is not recent).
+        atLeastMs: 20_000, query: () => { const t = this.now(); return { since: String(Math.min(t, Math.max(tr.messageCursor - 5000, t - DAY_MS))), limit: '500' }; },
       }),
       // ---- slow: reference data, checks, and the reads that go to a database on the box
       tok('catalogue', 'slow', 'sentinel', '/instruments', tr.catalogue, readCatalogue),
@@ -579,6 +591,12 @@ export class LiveEstate {
   }
 
   /** A stamp for a read that is made every `everyMs` at the least, whatever its tier's rate. */
+  /** The stamp of the fills: a Meridian that has no cursor is asked at the slow rate, and a read that is not asked is not a read that is late. */
+  private fillsStamp(site: Site): Stamp {
+    const m = this.model[site];
+    return this.stampEvery(m.fills, 'normal', m.fillsWhole ? (this.collector?.getRates().slow ?? RATE_BOUNDS.slow.dflt) : 0);
+  }
+
   private stampEvery(p: { at: number | null }, tier: Tier, everyMs: number): Stamp {
     const rate = Math.max(everyMs, this.collector?.getRates()[tier] ?? RATE_BOUNDS[tier].dflt);
     const age = p.at === null ? null : this.now() - p.at;
@@ -597,6 +615,9 @@ export class LiveEstate {
   private part<T>(p: Piece<T>, tier: Tier, everyMs = 0): { value: T | null; stamp: Stamp; error: string | null } {
     return { value: p.value, stamp: everyMs ? this.stampEvery(p, tier, everyMs) : this.stamp(p, tier), error: p.error };
   }
+
+  /** Whether a password of the read-only login is set for a site: that one exists, never what it is. A site whose Sentinel was never asked has a login "not tried", which says nothing about it. */
+  private hasLoginPassword(site: Site): boolean { return this.guard?.hasPassword(site) ?? false; }
 
   private loginOf(site: Site): Record<string, unknown> {
     const v = this.guard?.loginView(site);
@@ -622,10 +643,16 @@ export class LiveEstate {
     return m.working.value?.feedAlive === false ? { at: s.at, stale: true } : s;
   }
 
+  /** The desk's resting orders as read just now; null when they were not, or when Meridian says its own view of the engine is dead. */
+  private workingNow(site: Site): unknown {
+    const w = this.fresh(this.model[site].working, 'fast');
+    return w === null || w.feedAlive === false ? null : w;
+  }
+
   /** How many instruments our orders rest on have market data Meridian calls stale; null while the orders or the feed states were not read. */
   private staleQuotedCount(site: Site): number | null {
     const m = this.model[site]; const working = m.working.value; const instruments = m.instruments.value;
-    if (!working || !instruments) return null;
+    if (!working || !instruments || working.feedAlive === false) return null;
     return working.rows.filter((r) => r.orders > 0 && instruments.get(r.instrumentId)?.stale === true).length;
   }
 
@@ -674,7 +701,7 @@ export class LiveEstate {
             // Windows that carry no seat label could be this seat's: then "none logged in" is not known.
             windows: conduit === null || (!labelled && unlabelled) ? null : windows,
             gatewayOpen: gwNow === null ? null : siteNow === false ? false : gwNow.siteDisabled ? siteNow : gwNow.open === false ? false : siteNow === null ? null : gwNow.open,
-            resting: this.fresh(m.working, 'fast') === null ? null : quoted.length,
+            resting: this.workingNow(site) === null ? null : quoted.length,
           };
         })()),
       };
@@ -687,7 +714,7 @@ export class LiveEstate {
    * Sizes are the desk's own resting quantities. Null when the resting orders were not read just now.
    */
   private cardsOf(site: Site, g: SeatGroup, quoted: readonly { instrumentId: number; bidQty: number | null; askQty: number | null }[]): { cards: { name: string; state: 'both' | 'one' | 'held' | 'off'; size: number }[] | null; cardsRead: boolean; cardsLeftOut: number } {
-    if (this.fresh(this.model[site].working, 'fast') === null) return { cards: null, cardsRead: false, cardsLeftOut: 0 };
+    if (this.workingNow(site) === null) return { cards: null, cardsRead: false, cardsLeftOut: 0 };
     const out: { name: string; state: 'both' | 'one' | 'held' | 'off'; size: number }[] = quoted.map((r) => ({
       name: this.symbol(site, r.instrumentId), state: r.bidQty !== null && r.askQty !== null ? 'both' as const : 'one' as const, size: Math.max(0, r.bidQty ?? 0) + Math.max(0, r.askQty ?? 0),
     })).sort((a, b) => b.size - a.size);
@@ -707,7 +734,7 @@ export class LiveEstate {
     const t = this.trading[site];
     const trader = this.fresh(t.trader, 'health'); const blackout = this.fresh(t.blackout, 'health'); const guardian = this.fresh(t.guardian, 'health');
     const tg = trader?.groups[g] ?? null; const bs = blackout?.seats.find((x) => x.group === g) ?? null;
-    const sessions = (guardian?.sessions ?? []).filter((x) => x.seat === g);
+    const sessions = seatSessions(guardian?.sessions ?? [], g);
     const watch = sessions.filter((x) => !x.killOnly);
     // Whether the watchdog sees the seat is its heartbeat and its presence check. Whether it is armed is another matter
     // (a watchdog that fired and was not re-armed still sees an operator who came back), and is said separately.
@@ -746,7 +773,7 @@ export class LiveEstate {
     const engine = this.fresh(m.engine, 'metrics');
     return {
       site, verdict: this.verdict(site), link: this.linkOf(site), login: this.loginOf(site),
-      host: m.host.value?.host ?? null, uptime: m.host.value?.uptime ?? null,
+      host: m.host.value?.host ?? null, uptime: m.host.value?.uptime ?? null, hostStamp: this.stamp(m.host, 'box'), sessionStamp: this.stamp(m.session, 'box'),
       engine: m.engineProcs.value ? (m.engineProcs.value.running ? 'running' : 'not running') : 'unknown', engineStamp: this.stamp(m.engineProcs, 'box'),
       session: m.session.value, clock: m.clock.value?.summary ?? null, clockLocked: m.clock.value?.locked ?? null, clockStamp: this.stamp(m.clock, 'box'),
       gateway: m.gateway.value === null ? null : m.gateway.value ? 'open' : 'closed', gatewayStamp: this.stamp(m.gateway, 'fast'),
@@ -754,7 +781,7 @@ export class LiveEstate {
       health: HEALTH_SERVICES.map((s) => ({ service: s, label: SERVICES[s].label, state: m.health[s] ? String(m.health[s]?.state) : 'not read', ms: m.health[s]?.ms ?? null, at: m.health[s]?.at ?? null, stale: this.stamp({ at: m.health[s]?.at ?? null }, 'health').stale })),
       pnl: m.pnl.value, pnlStamp: this.stamp(m.pnl, 'normal'),
       openPositions: (m.positions.value ?? []).filter(hasNet).length, positionsStamp: this.stamp(m.positions, 'normal'),
-      fillsToday: m.fills.value?.total ?? null, fillsStamp: this.stamp(m.fills, 'normal'),
+      fillsToday: m.fills.value?.total ?? null, fillsStamp: this.fillsStamp(site),
       outstanding: m.outstanding.value, outstandingStamp: this.stamp(m.outstanding, 'fast'),
       quoting: this.quoting(site),
       flags: engine ? { trader: engine.traderEnabled, quoter: engine.quoterEnabled, submitReady: engine.submitReady, coverHaltInstruments: engine.coverHaltInstruments } : null,
@@ -835,13 +862,14 @@ export class LiveEstate {
     return {
       ...this.siteSummary(site), now: t, master: this.master(),
       services: HEALTH_SERVICES.map((s) => ({
-        service: s, label: SERVICES[s].label, state: m.health[s] ? String(m.health[s]?.state) : 'not read', ms: m.health[s]?.ms ?? null, at: m.health[s]?.at ?? null, checks: m.health[s]?.checks ?? {},
+        service: s, label: SERVICES[s].label, state: m.health[s] ? String(m.health[s]?.state) : 'not read', ms: m.health[s]?.ms ?? null, at: m.health[s]?.at ?? null, stale: this.stamp({ at: m.health[s]?.at ?? null }, 'health').stale, checks: m.health[s]?.checks ?? {},
         build: m.builds[s]?.value ?? null, latency: this.store.metricSeries(site, `health.${s}.ms`, t - 3_600_000, 120),
       })),
       processes: m.engineProcs.value?.processes ?? [],
       engineState: m.engine.value, engineStateStamp: this.stamp(m.engine, 'metrics'),
       sentinelState: m.sentinel.value, sentinelStamp: this.stamp(m.sentinel, 'slow'), conduit: m.conduit.value, conduitStamp: this.stamp(m.conduit, 'metrics'), deadmanState: m.deadman.value, deadmanStamp: this.stamp(m.deadman, 'health'),
       dealerweb: m.dealerweb.value ?? (m.dealerweb.error ? { enabled: null, state: m.dealerweb.error, mdLoggedOn: null, siLoggedOn: null, lastError: null } : null), eco: m.eco.value,
+      dealerwebStamp: this.stamp(m.dealerweb, 'slow'), ecoStamp: this.stamp(m.eco, 'slow'), pinsStamp: this.stamp(m.pins, 'slow'),
       pins: m.pins.value, unhedgedStamp: this.stamp(m.unhedged, 'slow'), unhedgedLots: (m.unhedged.value ?? []).slice(0, 200).map((u) => ({ ...u, symbol: u.instrumentId === null ? null : this.symbol(site, u.instrumentId) })),
       linkSeries: this.store.linkSeries(site, t - 6 * 3_600_000, 240),
       tasks: this.collector?.tasks(site) ?? [],
@@ -863,7 +891,7 @@ export class LiveEstate {
       site, book, now: this.now(), stamp: this.stamp(m.positions, 'normal'), error: m.positions.error, rows,
       totals: pnlOf(rows), staleMarks: rows.filter((p) => p.markStale).length,
       books: ['physical', ...SEAT_GROUPS.filter((g) => (m.positions.value ?? []).some((p) => p.seat === g))],
-      unhedged: (m.unhedged.value ?? []).length, unhedgedStamp: this.stamp(m.unhedged, 'slow'),
+      unhedged: m.unhedged.value === null ? null : m.unhedged.value.length, unhedgedStamp: this.stamp(m.unhedged, 'slow'),
     };
   }
 
@@ -894,7 +922,7 @@ export class LiveEstate {
     const strategies = this.store.fillStrategies((asOf ?? this.now()) - 7 * 86_400_000, q.site, asOf);
     return {
       now: this.now(), rows: rows.slice(0, limit).map((f) => ({ ...f, symbol: this.symbol(f.site, f.instrumentId) })), more: rows.length > limit, strategies,
-      sites: SITES.map((s) => ({ site: s, sessionDate: this.model[s].fills.value?.sessionDate ?? null, total: this.model[s].fills.value?.total ?? null, stamp: this.stamp(this.model[s].fills, 'normal'), error: this.model[s].fills.error })),
+      sites: SITES.map((s) => ({ site: s, sessionDate: this.model[s].fills.value?.sessionDate ?? null, total: this.model[s].fills.value?.total ?? null, stamp: this.fillsStamp(s), error: this.model[s].fills.error })),
     };
   }
 
@@ -1370,18 +1398,25 @@ export class LiveEstate {
       const m = this.model[site]; const tr = this.trading[site];
       const tasks = this.collector?.tasks(site) ?? [];
       const count = (state: string): number => tasks.filter((x) => x.state === state).length;
+      const stackDown = this.collector?.runtime().find((x) => x.site === site)?.stackUp === false;
       // "On time" for a rule: read within three of its tier's rates, as on the pages. A read the collector slowed down
       // (a slow or failing box) arrives once a minute at most: while it arrives on that schedule it is still the reading of
       // now, or a rule could never hold for its time exactly when a box is in trouble. A reading that stopped arriving is old.
       const slowed = (tier: Tier): number => Math.max(0, ...tasks.filter((x) => x.tier === tier && x.state === 'backed off').map((x) => x.intervalMs));
       const onTime = (p: { at: number | null }, tier: Tier): boolean => {
         if (!this.stamp(p, tier).stale) return true;
-        const every = slowed(tier); const age = p.at === null ? null : t - p.at;
+        // A site whose stack is down is asked for its health every thirty seconds, whatever the rate set: that is its schedule.
+        // By the reading's own read where that is known: another read of the tier being slowed says nothing about this one.
+        const own = (p as { task?: string }).task; const mine = own === undefined ? undefined : tasks.find((x) => x.id === own);
+        const late = mine === undefined ? slowed(tier) : mine.state === 'backed off' ? mine.intervalMs : 0;
+        const every = Math.max(late, tier === 'health' && stackDown ? 30_000 : 0); const age = p.at === null ? null : t - p.at;
         return every > 0 && age !== null && age >= -FUTURE_MS && age <= every + 10_000;
       };
       const val = <T>(p: Piece<T>, tier: Tier): T | null => (onTime(p, tier) ? p.value : null);
       const engine = val(m.engine, 'metrics');
-      const working = val(m.working, 'fast'); const instruments = val(m.instruments, 'normal');
+      // A list Meridian calls dead (`feed_alive` false) is its last one: an old reading, whatever the time of the answer (W3).
+      const workingRead = val(m.working, 'fast'); const working = workingRead?.feedAlive === false ? null : workingRead;
+      const instruments = val(m.instruments, 'normal');
       const unhedged = val(m.unhedged, 'slow');
       const seatOf = this.seatOf(site);
       const messagesFresh = !this.stampEvery(tr.messages, 'health', 20_000).stale || onTime(tr.messages, 'health');
@@ -1403,12 +1438,12 @@ export class LiveEstate {
           : working.rows.filter((r) => r.orders > 0).flatMap((r) => { const i = instruments.get(r.instrumentId); return i?.stale ? [{ name: this.symbol(site, r.instrumentId), ageS: i.tickAgeMs === null ? null : i.tickAgeMs / 1000 }] : []; }).slice(0, 60),
         unhedged: unhedged === null || m.unhedged.at === null ? null : unhedgedFact(unhedged, m.unhedged.at),
         critical: !messagesFresh ? null : this.store.events({ site, kind: 'message', severity: 'CRITICAL', sinceTs: t - 600_000, limit: 50 }).map((r) => r.event as TimelineEvent).filter((e) => nameOk(e.type)).map((e) => ({ type: e.type, ts: e.ts, seat: e.seat })),
-        login: { state: String(login['state']), hasPassword: login['state'] !== 'no password' },
+        login: { state: String(login['state']), hasPassword: this.hasLoginPassword(site) },
         collectors: { total: tasks.length, failing: count('failing'), backedOff: count('backed off') },
         seats: SEAT_GROUPS.filter((g) => this.aliveSeats(site).has(g)).map((g): SeatFacts => {
           const gw = val(m.groupGateway[g], 'health');
           const tg = trader?.groups[g] ?? null; const bs = blackout?.seats.find((x) => x.group === g) ?? null;
-          const watch = (guardian?.sessions ?? []).filter((x) => x.seat === g && !x.killOnly);
+          const watch = seatSessions(guardian?.sessions ?? [], g).filter((x) => !x.killOnly);
           const ages = watch.map((x) => x.heartbeatAgeMs).filter((x): x is number => x !== null);
           // Enabled cards of the seat on instruments that rest no order of ours, at any seat. More cards than can be named: not told.
           const held = working === null || cards === null ? null : cards.filter((c) => c.enabled && c.instrumentId !== null && !restingIds.has(c.instrumentId) && this.ownerOf(site, c.instrumentId, c.id) === g).map((c) => this.symbol(site, c.instrumentId as number));

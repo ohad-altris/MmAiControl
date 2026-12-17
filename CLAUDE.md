@@ -42,7 +42,7 @@ one of them relaxed is a design decision for the owner, not a code change.
 | # | The application never | Enforced by |
 |---|---|---|
 | L1 | Sends anything but GET to a box. One exception since iteration 4 (owner's design decision): the read-only login's own two calls to Sentinel, `POST /api/auth/login` and `/api/auth/refresh` | `guard/transport.ts` has `get` and `login` and nothing else; `login` takes one of those two paths on a Sentinel lane and no other; `architecture.test.ts` |
-| L2 | Opens Conduit's or Oracle's socket (ports 9090, 9200, 9201) | No lane exists for them (`sites.ts`); no socket client in the code |
+| L2 | Opens Conduit's or Oracle's socket (ports 9090, 9200, 9201) | No lane exists for them (`sites.ts`); no socket client in the code; a link is not opened when ssh's own settings for the alias (`ssh -G`, which connects nowhere) add a forward or a remote command, or cannot be asked (`settingsProblem` in `link/manager.ts`) |
 | L3 | Calls a GET that changes state: Meridian `/orders/outstanding` and `/orders/outstanding/:id`, Pulse `/dte/probe`, Pulse report downloads, Sentinel `/quoters/:id/templates` | `guard/routes.ts`: only the allow-list is sent; the never-list names these |
 | L4 | Sends a malformed or unauthenticated GET to Sentinel (a failed one writes an audit row) | Parameters and required query keys validated before sending; a route that needs the login is refused (`needs-login`) while there is no valid token, never sent without one; a Sentinel route that answered an error is not asked again for 10 minutes |
 | L5 | Stores, shows, logs or forwards a NYMEX crude price | `guard/redact.ts` scrubs every answer before anything else sees it. One crude name in a list takes the list and the object around it; the one exception is a top-level field a route declares to be a list of instrument keys and nothing else (`keyLists` in `guard/routes.ts`, after its handler was read): there the crude keys alone are taken out. Only Sentinel `/seat-groups` (`shared`) declares one |
@@ -91,11 +91,11 @@ person presses "Pause all collection". These bind every change to them:
 | C1 | Reaches a box except by `Guard.get`, the four named box reads and the two named database reads | `collector.ts` is handed a Guard, a BoxReader and a DbReader and nothing else; `architecture.test.ts` |
 | C2 | Asks for anything outside the plan in `collect/live.ts` (`plan()`) | `collect.test.ts` pins the list of reads; a new read is a new line there, after the route was checked for side effects |
 | C3 | Asks more often than a tier's lower bound (`RATE_BOUNDS`), whatever a person sets | `cleanRates`; the engine's metrics port serves one caller at a time, so `metrics` is never under 10 s |
-| C4 | Keeps hammering a box that is slow or down | Three slow or failed answers halve a read's rate, down to once a minute; a site where nothing answers gets health only, every 30 s; a failed link is retried after 5 s, then up to 5 min |
+| C4 | Keeps hammering a box that is slow or down | Three slow or failed answers halve a read's rate, down to once a minute; a site where nothing answers gets health only, every 30 s; a failed link is retried after 5 s, then up to 5 min, and a link that fell again within a minute of coming up keeps its growing waits. A hold (ten minutes after an error of Sentinel, a refused plan) is kept apart from the rate: a changed rate or a clock set back does not release it (`holdUntil`) |
 | C5 | Reads while paused, or starts reading again by itself | Pause stops the schedule, makes the Guard and the box reader refuse, and closes every link in the same call; it is kept in the database, so a restart of the Core stays paused |
 | C9 | Makes a read it cannot log | A failed write to the database pauses collection in the name of the Core; a database file that cannot be opened is put aside and collection starts paused |
 | C6 | Keeps or shows a market price (bid, ask, mid, mark, last) | `collect/model.ts` copies named fields only. The desk has not ruled whether showing them is a display use (READONLYROLE-1204, section 8). The desk's own fill and order prices are kept. Nor a figure a reference price can be worked out of: the realised P&L of the legs of an OTC deal, the total of a credit group that holds one symbol. A name from a box (a kind, a severity, a symbol) that is not a name is dropped, so a number cannot pass as one (`collect/trading.ts`) |
-| C7 | Asks for the whole desk without naming it | Meridian answers an unlabeled caller for the MM book only: positions, P&L and fills are asked with `book=physical` |
+| C7 | Asks for the whole desk without naming it | Meridian answers an unlabeled caller for the MM book only: positions, P&L and fills are asked with `book=physical`, and the Guard refuses the three routes without a book (`required` in `guard/routes.ts`) |
 | C8 | Lets its history grow without bound | `store/db.ts`: a time per table and a size cap (1 GiB unless `--db-cap-mb`); the boxes remain the record |
 
 The database is `var/app/control.db`. It can be deleted when the Core is stopped; only history and the
@@ -162,7 +162,7 @@ Development page shows what this PC knows about the code without leaving the PC.
 | D2 | Reach GitHub or anything outside this PC and the lanes: pull requests, their checks, the migrations a box has applied and the gate reports are not read, and the page says so with the reason | `development()` in `local/server.ts` (`notRead`) |
 
 The rules (id, severity, hold): `service-down` high 30 s, `build-drift` medium 60 s, `build-behind` low 60 s
-(off until a person wants it: a box takes master only at a launch), `quoter-dark` high 30 s, `feed-stale` high
+(off until a person wants it: a box takes master only at a launch), `quoter-dark` high 2 min (it opened eleven times on single cards in one healthy day at 30 s), `feed-stale` high
 30 s (limit 60 s without a tick), `relay` high 30 s (limit 250 ms), `presence` critical 20 s, `guardian-fired`
 high at once, `cover-halt` critical 10 s, `naked-lot` high at once (limit: read open 60 s after it was opened; only lots opened in the day before the reading: Meridian lists a lot open until someone closes it, and the older ones are a backlog counted on the Sites page, `unhedgedFact`), `tps-hold` medium 30 s,
 `clock` high 60 s, `critical-message` critical at once (ten minutes), `link-down` high 30 s, `collectors`
@@ -258,7 +258,7 @@ the same menu the chats use as tools. These bind every change to it:
 
 | # | Ask and Knowledge never | Enforced by |
 |---|---|---|
-| A1 | Give the AI a tool, an MCP server, a slash command, a repository to stand in, or a session that is kept | `SessionHost.ask` in `local/sessions.ts`: fixed arguments (`--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, `--safe-mode`, the deny rules), an empty folder, a prompt file that is a plain private file with one name; `architecture.test.ts` pins the two lines |
+| A1 | Give the AI a tool, an MCP server, a slash command, a repository to stand in, or a session that is kept | `SessionHost.ask` in `local/sessions.ts`: fixed arguments (`--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--no-session-persistence`, `--safe-mode`, the deny rules), an empty folder, a prompt file that is a plain private file with one name; neither a question nor an account check starts when the Ask folder, or a folder above it up to the accounts' root, holds a `CLAUDE.md`, a `.claude` or an `.mcp.json` (`askFolderProblem` in `local/accounts.ts`); `architecture.test.ts` pins the two lines |
 | A2 | Make a reading that is not on the menu (`TOOLS` in `ask/engine.ts`), whoever asks for it | `parseRequest` and `gather`; a request from the AI outside the menu is refused and logged with the question |
 | A3 | Reach a box for a question | The engine sees only the views of `collect/live.ts` and the index; `architecture.test.ts` lists the calls it may make |
 | A4 | Execute, send or schedule anything an answer says (hard limit L9) | A prepared action is text on the page; the engine can start one thing, the run it is handed, in one place |
@@ -327,7 +327,8 @@ Remote Desktop, which is how the owner views the application.
   diagnosis, the Development page) is in `docs/ITERATION_6_RESULTS.md`; iteration 7 (the quote ribbon, the audit of every page for layout,
   wiring and accessibility, the desktop launcher, and what of the plan was left out and why) is in `docs/ITERATION_7_RESULTS.md`. The AI enhancement of
   2026-12-16 (thinking shown, the briefing and the form of an answer, 25 readings with past moments, the references, the desk
-  commands, memory, what an answer rests on) is in `docs/AI_ENHANCEMENT_RESULTS_2026-12-16.md`; its plan is `docs/AI_ENHANCEMENT_PLAN_2026-12-16.md`.
+  commands, memory, what an answer rests on) is in `docs/AI_ENHANCEMENT_RESULTS_2026-12-16.md`; its plan is `docs/AI_ENHANCEMENT_PLAN_2026-12-16.md`. The full audit of 2026-12-16 (every area read, the
+  running application's own records, what was fixed and what was left) is in `docs/FULL_AUDIT_2026-12-16.md`.
 
 ## Layout
 
@@ -455,6 +456,7 @@ to start when a lane port is already in use on this PC.
   whose 503 has the shape of its 200 (`errorBody` in `guard/routes.ts`), scrubbed like any answer; a lot with instrument 0 keeps no
   price; a clock status file its probe stopped writing (five minutes) says nothing about the clock. The end-to-end run writes its own
   copy of the invented sample dated for the run (`SAMPLE_NOW`, `SAMPLE_OUT` of `tools/fixtures/make-sample.mjs`).
+- What the full audit of 2026-12-16 settled (`docs/FULL_AUDIT_2026-12-16.md`): a resting-orders list Meridian calls dead is not a reading for the Watcher or the map (`workingNow`); the count "not judged" is of the sites that are read, and a box never reached is named beside it (`notReached`); a refusal by the Guard is neither a failure nor a good answer of a read; a Guardian session that names no seat counts for every seat of its site, but only where no session of the site names one (`seatSessions`), and a session labelled with a seat that is not ours is left out; an account whose login ended gets no question, no diagnosis and no chat; a class of the stylesheet that sets a size is never shared between a page element and a mark of a chart (`div.bar`); a time sent to a box is recent (`recentMs` in `guard/routes.ts`), and its caller never sends one ahead of this PC's clock; "not asked" is a read the Guard would not send, and a refused database plan is a failing read; the generic ticker of a data vendor is taken for crude in capitals only; a page in replay says of a list that it is what is kept up to that moment, never "not read"; the Core has a last resort (`cli/serve.ts`): a promise nobody caught is said and the Core goes on, an exception nobody caught ends it the ordinary way.
 - A page or a card never turns "not read" into a statement: a value that was not read, or is old, is said to be so. A reason
   given for something (a seat that is not quoting) is built only on readings that are fresh now.
 - Interface code lives in `core/src/local/` and `ui/`. It gets estate data only from the views of `collect/live.ts`.

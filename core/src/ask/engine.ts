@@ -266,12 +266,17 @@ function collectionLine(o: Record<string, unknown>): string {
   return `collection: running (${how})${o['fault'] ? `; fault: ${str(o['fault'])}` : ''}`;
 }
 
+/** What a view of a moment nobody was looking at says (the words the kept views of the live estate refuse it with). */
+const NOT_LOOKING = 'the application was not looking at that moment';
+
 /** One reading from the menu. Throws AskError for a request that is not on it. */
 export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, more: More = {}): Draft[] {
   const site = req.site;
   const at = req.at;
   /** A view as it is now, or as it was written down at the moment asked for. The shape is the same; the history refuses a moment nobody was looking at. */
   const then = (name: string, q: Record<string, unknown>): Record<string, unknown> => live.replay(name, q, at);
+  /** A list of a past moment comes with whether the application was looking then: one it was not looking at is refused like a kept view, never answered as "none". */
+  const looked = (v: Record<string, unknown>): Record<string, unknown> => { if (at !== undefined && obj(v['replay'])['covered'] !== true) throw new AskError(400, NOT_LOOKING); return v; };
   if (SITE_TOOLS.includes(req.tool) && (site === undefined || !SITES.includes(site))) throw new AskError(400, `${req.tool} needs a site`);
   switch (req.tool) {
     case 'estate': {
@@ -378,7 +383,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, mor
     case 'fills': {
       // The filters by seat and strategy run in the database; an instrument is picked out of the latest 500 that pass them.
       const q = { site, ...(req.seat !== undefined ? { seat: req.seat } : {}), ...(req.strategy !== undefined ? { strategy: req.strategy } : {}), limit: req.instrument !== undefined ? 500 : 120 };
-      const v = at === undefined ? live.fills(q) : then('fills', q);
+      const v = at === undefined ? live.fills(q) : looked(then('fills', q));
       const want = req.instrument?.toUpperCase();
       const all = arr(v['rows']);
       const rows = want === undefined ? all : all.filter((r) => typeof r['symbol'] === 'string' && r['symbol'].toUpperCase() === want);
@@ -424,7 +429,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, mor
       // The desk's own resting quantity on each side of one instrument, and its own fills of it: quantities and times, never a price.
       const id = live.instrumentOf(site, req.instrument);
       if (id === null) throw new AskError(400, 'activity needs an instrument: its symbol as the positions reading writes it');
-      const v = live.ribbon(site, id, at, req.minutes ?? 30);
+      const v = looked(live.ribbon(site, id, at, req.minutes ?? 30));
       const hm = (ms: unknown): string => utc(ms).slice(11, 16);
       const lines = [`${str(v['symbol'])} at ${String(site)}, from ${utc(v['from'])} to ${utc(v['to'])}: the desk's own resting quantity on each side and its own fills. No price is part of this reading.`];
       if (v['withheld'] === true) lines.push('  this instrument is withheld: nothing of it is read');
@@ -439,22 +444,24 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, mor
         lines.push(`  fills of the desk in the window: ${fills.length}${v['fillsLeftOut'] ? `, ${num(v['fillsLeftOut'])} more NOT listed` : ''}${v['fillsCut'] === true ? '; the search stopped before the start of the window' : ''}`);
         for (const x of fills.slice(-60)) lines.push(`  ${utc(x['ts'])} ${str(x['side'])} ${num(x['qty'])}; seat ${str(x['seat'])}; strategy ${str(x['strategy'])}`);
       }
-      const rp = obj(v['replay']);
-      return [{ title: `Activity of ${str(v['symbol'])} at ${String(site)}`, stamp: { at: typeof v['to'] === 'number' ? v['to'] : null, stale: at !== undefined && rp['covered'] === false }, lines, page: 'trading' }];
+      return [{ title: `Activity of ${str(v['symbol'])} at ${String(site)}`, stamp: { at: typeof v['to'] === 'number' ? v['to'] : null, stale: false }, lines, page: 'trading' }];
     }
     case 'changes': {
       // What a site's readings said at two moments, and the lines that differ. Made from the history of the views.
       if (req.from === undefined) throw new AskError(400, 'changes needs from: the earlier moment');
-      const side = (t: number | undefined): Map<string, string> => {
-        const m = new Map<string, string>();
+      // The side of "now" is the model of now: its readings have their own times, and an old one makes the card old.
+      const nowStamps: Stamp[] = [];
+      const side = (t: number | undefined): Map<string, { same: string; shown: string }> => {
+        const m = new Map<string, { same: string; shown: string }>();
         for (const tool of ['site', 'seats', 'positions', 'reference', 'hunters'] as const) {
           for (const d of gather({ tool, ...(SITE_TOOLS.includes(tool) ? { site: site as Site } : {}), ...(t === undefined ? {} : { at: t }) }, live, knowledge)) {
+            if (t === undefined) nowStamps.push(d.stamp);
             for (const raw of d.lines) {
-              // How old a reading was is not a change of the estate.
+              // How old a reading was is not a change of the estate: the marks are left out of what is compared, and stay in what is shown.
               const l = raw.replace(/ \((?:OLD, read [^)]*|not read)\)/g, '').trimEnd();
               if (tool === 'seats' && !new RegExp(`\\b(?:at|site) ${String(site)}\\b`).test(l) && !/^\s/.test(l)) continue;
               const key = `${tool}|${(/^(\s*[^:;]{1,70})[:;]/.exec(l)?.[1] ?? l.slice(0, 70)).trim()}`;
-              if (!m.has(key)) m.set(key, l.trim());
+              if (!m.has(key)) m.set(key, { same: l.trim(), shown: raw.trim() });
             }
           }
         }
@@ -463,11 +470,12 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, mor
       const a = side(req.from); const b = side(req.to);
       const lines = [`${String(site)}: what the readings said at ${utc(req.from)} and ${req.to === undefined ? 'now' : `at ${utc(req.to)}`}. Only lines that differ are listed; figures that move all the time (P&L, counts of fills) differ on any two moments.`];
       let n = 0;
-      for (const [k, was] of a) { const now = b.get(k); if (now === was) continue; n += 1; if (n > 60) continue; lines.push(now === undefined ? `  gone: ${was}` : `  was: ${was}`); if (now !== undefined) lines.push(`  now: ${now}`); }
-      for (const [k, now] of b) { if (a.has(k)) continue; n += 1; if (n <= 60) lines.push(`  new: ${now}`); }
+      for (const [k, was] of a) { const now = b.get(k); if (now?.same === was.same) continue; n += 1; if (n > 60) continue; lines.push(now === undefined ? `  gone: ${was.shown}` : `  was: ${was.shown}`); if (now !== undefined) lines.push(`  now: ${now.shown}`); }
+      for (const [k, now] of b) { if (a.has(k)) continue; n += 1; if (n <= 60) lines.push(`  new: ${now.shown}`); }
       if (n === 0) lines.push('  no line differs');
       if (n > 60) lines.push(`  … ${n - 60} more differences are NOT listed`);
-      return [{ title: `Changes at ${String(site)}`, stamp: { at: req.to ?? Date.now(), stale: false }, lines, page: 'sites' }];
+      // Two moments of the history are dated by the later one. Against now, the card is as old as the oldest reading of now it rests on.
+      return [{ title: `Changes at ${String(site)}`, stamp: req.to !== undefined ? { at: req.to, stale: false } : worst(nowStamps), lines, page: 'sites' }];
     }
     case 'incident': {
       const v = live.incident(req.id);
@@ -618,7 +626,7 @@ export function gather(req: Request, live: LiveEstate, knowledge: Knowledge, mor
       return [{ title: `Reference at ${String(site)}: configurations, carry, blackout`, stamp: worst(stamps), lines, page: 'reference' }];
     }
     case 'timeline': {
-      const v = at === undefined ? live.timeline({ hours: 24, limit: MAX_TIMELINE_ROWS }) : then('timeline', { hours: 24, limit: MAX_TIMELINE_ROWS });
+      const v = at === undefined ? live.timeline({ hours: 24, limit: MAX_TIMELINE_ROWS }) : looked(then('timeline', { hours: 24, limit: MAX_TIMELINE_ROWS }));
       const rows = arr(v['rows']);
       const lines = [`events of the last 24 hours from every site, newest first: operator messages, executed hunts, configuration versions. ${rows.length} listed${v['more'] === true ? '; there are MORE that this card does not show' : ''}`];
       const stamps: Stamp[] = [];
@@ -843,8 +851,9 @@ export function reading(raw: unknown, live: LiveEstate, knowledge: Knowledge, mo
   const out: string[] = [past ? `a reading of the past: the estate as this application wrote it down at ${utc(req.at)}. It is not the state now.` : collectionLine(live.overview())];
   if (drafts.length === 0) out.push(files ? 'No passage of the records holds these words.' : 'Nothing was found.');
   for (const d of drafts) {
-    // What does not come from the estate (the accounts, a list made now) is not made old by a pause.
-    const own = req.tool === 'collection' || req.tool === 'accounts' || req.tool === 'changes';
+    // What does not come from the estate (the accounts, a list made now) is not made old by a pause. Changes between two
+    // moments of the history are such a list; changes against now rest on the readings of now, and a pause makes those old.
+    const own = req.tool === 'collection' || req.tool === 'accounts' || (req.tool === 'changes' && req.to !== undefined);
     const stale = !files && (d.stamp.stale || d.stamp.at === null || (paused && !own && !past));
     out.push('', `== ${d.title} == ${files ? `from a file on this PC${d.doc ? `; document ${d.doc.id} line ${d.doc.from}` : ''}` : `read ${utc(past ? req.at : d.stamp.at)}; ${past ? 'PAST MOMENT' : stale ? 'OLD READING' : 'fresh'}`}`);
     out.push(...d.lines);

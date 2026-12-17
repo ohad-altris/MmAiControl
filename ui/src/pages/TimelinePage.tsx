@@ -50,6 +50,8 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
   const d = r.data;
   const rows = [...(d?.rows ?? []), ...older.filter((o) => !(d?.rows ?? []).some((x) => x.site === o.site && x.kind === o.kind && x.id === o.id))];
   const more = moreOlder ?? d?.more ?? false;
+  // "No event matches" is said only of what was read: of the sites asked for, at least one of the three reads must have answered.
+  const anyRead = replay !== null || (d?.sites ?? []).some((s) => (site === '' || s.site === site) && (s.messages.stamp.at !== null || s.hunts.stamp.at !== null || s.configs.stamp.at !== null));
   const loadOlder = (): void => {
     const last = rows[rows.length - 1];
     if (!last || busy) return;
@@ -66,8 +68,9 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
         {(d?.sites ?? []).map((s) => (
           <span key={s.site} className="row" style={{ gap: 8 }} data-timeline-site={s.site}><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><Verdict v={s.verdict} />
             <span className="note">login</span>{loginPill(s.login)}
-            {s.login.state === 'logged in' ? <V stamp={s.messages.stamp} now={now}><span className="note">messages read</span></V> : null}
-            <span className="note" title="Executed hunts and configuration versions are read from the box's database by two fixed statements">database: {s.login.database}</span></span>
+            {s.login.state === 'logged in' ? <V stamp={s.messages.stamp} now={now}><span className="note">messages read</span></V> : <span className="note">messages not read</span>}
+            <span className="note" title="Executed hunts and configuration versions are read from the box's database by two fixed statements">database: {s.login.database}</span>
+            {([['messages', s.messages], ['hunts', s.hunts], ['configuration', s.configs]] as const).map(([what, p]) => (p.error ? <span key={what} className="note" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{what} {p.stamp.at === null ? 'not read' : 'last read failed'}: {p.error.length > 120 ? `${p.error.slice(0, 120)}…` : p.error}</span> : null))}</span>
         ))}
       </div>
       <div className="row" style={{ marginBottom: 12 }}>
@@ -93,7 +96,7 @@ export function TimelinePage({ estate }: { estate: Estate | null }): JSX.Element
                 <td>{e.text ?? ''}</td><td className="note">{e.by ?? e.source ?? ''}</td>
               </tr>
             ))}
-            {d && rows.length === 0 ? <tr><td colSpan={7} className="note">No event matches in this span.</td></tr> : null}
+            {d && rows.length === 0 ? <tr><td colSpan={7} className="note">{replay !== null ? 'No event kept here matches in this span, up to this moment.' : anyRead ? 'No event matches in this span.' : 'Not read: no event was read from the boxes, and none that matches is kept here for this span.'}</td></tr> : null}
           </tbody>
         </table></div>
         {more ? <div className="bd row"><button onClick={loadOlder} disabled={busy}>{busy ? 'Reading…' : 'Show older'}</button>{olderError ? <span className="err" role="alert">{olderError}</span> : null}</div> : null}

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, type Estate, type Incident, type SeatView, type SiteView } from '../api';
 import { EstateMap, fillCount, relayWords, type MapMark, type Picked } from '../EstateMap';
 import { IncidentState, SEVERITIES, Sev, noneOpen, pickOf, watchNote } from '../incidents';
-import { Money, NoSource, OnOff, SITE_NAME, V, Verdict, age, n0 } from '../live';
+import { Money, NoSource, OnOff, SITE_NAME, V, VO, Verdict, age, n0 } from '../live';
 import { useNow, usePoll, useRealNow, useReplay } from '../hooks';
 
 function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string | null }): JSX.Element {
@@ -26,7 +26,7 @@ function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string
               <dt title="Meridian's count for the trading session, which rolls at 17:00 New York time">Fills this session</dt><dd><V stamp={s.fillsStamp} now={now}>{n0(s.fillsToday)}</V></dd>
               <dt>Quoting</dt><dd><V stamp={s.quoting.stamp} now={now}>{s.quoting.both} both sides · {s.quoting.one} one side</V> · <V stamp={s.outstandingStamp} now={now}>{n0(s.outstanding)} orders</V></dd>
               <dt>Windows</dt><dd><V stamp={s.windowsStamp} now={now}>{s.windows === null ? '—' : `${s.windows} logged in`}</V> <V stamp={s.deadmanStamp} now={now}>{s.deadman === null ? <span className="pill off">dead-man not read</span> : s.deadman.enabled === true && s.deadman.armed === true ? <span className="pill ok"><span aria-hidden="true">● </span>dead-man armed</span> : s.deadman.enabled === false ? <span className="pill bad">✕ dead-man DISABLED</span> : s.deadman.armed === false ? <span className="pill bad">✕ dead-man NOT armed</span> : <span className="pill off">dead-man unknown</span>}</V></dd>
-              <dt>Services</dt><dd className="row" style={{ gap: 8 }}>{s.health.map((h) => <span key={h.service} className={`pill ${h.state === '200' ? 'ok' : h.state === 'not read' ? 'off' : 'bad'}`}>{h.state === '200' ? '' : '✕ '}{h.label}{h.state === '200' ? '' : ` ${h.state}`}</span>)}</dd>
+              <dt>Services</dt><dd className="row" style={{ gap: 8 }}>{s.health.map((h) => <span key={h.service} className={`pill ${h.stale ? 'off' : h.state === '200' ? 'ok' : h.state === 'not read' ? 'off' : 'bad'}`} title={h.stale ? `read ${age(h.at, now)}` : undefined}>{h.state === '200' ? '' : '✕ '}{h.label}{h.state === '200' ? '' : ` ${h.state}`}{h.stale ? ' (old)' : ''}</span>)}</dd>
               <dt>Link</dt><dd>{s.link.phase === 'up' ? `up${s.link.rttMs === null ? '' : ` · ${s.link.rttMs} ms`}` : s.link.detail}</dd>
               <dt>Reads</dt><dd>{s.collectors.ok} of {s.collectors.total - (s.collectors.notAsked ?? 0)} on time{s.collectors.notAsked ? <span className="note"> · {s.collectors.notAsked} need the login</span> : null}{' '}{s.collectors.backedOff + s.collectors.failing + s.collectors.slow > 0 ? <span className="pill warn">{s.collectors.backedOff + s.collectors.failing + s.collectors.slow} slow or failing</span> : null}{s.collectors.stopped > 0 ? <span className="pill bad">{s.collectors.stopped} stopped</span> : null}</dd>
             </dl>
@@ -51,7 +51,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
       <>
         <div className="hd"><h2>Relay · New York books to Chicago</h2></div>
         <div className="bd"><dl className="kv">
-          <dt>State</dt><dd>{aur ? <V stamp={aur.relayStamp} now={now}>{rw.state === 'none' ? rw.text : rw.state === 'bad' ? <span className="pill bad">✕ very late</span> : rw.state === 'late' ? <span className="pill warn">▲ late</span> : <span className="pill ok">● on time</span>}</V> : 'not read'}</dd>
+          <dt>State</dt><dd>{aur?.relayStamp ? <V stamp={aur.relayStamp} now={now}>{rw.state === 'none' ? rw.text : rw.state === 'bad' ? <span className="pill bad">✕ very late</span> : rw.state === 'late' ? <span className="pill warn">▲ late</span> : <span className="pill ok">● on time</span>}</V> : 'not read'}</dd>
           <dt>Source lag</dt><dd>{aur?.relay ? `${aur.relay.srcP99Ms} ms (p99 of the last second)` : '—'}</dd>
           <dt>On the wire</dt><dd>{aur?.relay?.transportP99Ms === null || !aur?.relay ? '—' : `${aur.relay.transportP99Ms} ms (p99)`}</dd>
           <dt>Books</dt><dd>{aur?.relay ? `${aur.relay.fed} relay-fed` : '—'}</dd>
@@ -68,8 +68,8 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
       <>
         <div className="hd"><span className={`pill ${s.site}`}>{s.site.toUpperCase()}</span><h2>Venues</h2></div>
         <div className="bd"><dl className="kv">
-          <dt>Fills through</dt><dd>{s.venues.length ? s.venues.join(', ') : 'no fill read'}</dd>
-          <dt>Feeds</dt><dd>{s.staleFeeds === null ? <span className="pill off">not read</span> : s.staleFeeds > 0 ? <span className="pill warn">▲ {s.staleFeeds} quoted with a stale feed</span> : <span className="pill ok">● every quoted instrument ticks</span>}{s.quietFeeds ? <span className="note"> · {s.quietFeeds} instruments quiet for a minute (closed or illiquid lines included)</span> : null}</dd>
+          <dt>Fills through</dt><dd>{s.venues?.length ? s.venues.join(', ') : 'no fill read'}</dd>
+          <dt>Feeds</dt><dd>{s.staleFeeds === null || s.staleFeeds === undefined ? <span className="pill off">not read</span> : <V stamp={s.quoting.stamp} now={now}>{s.staleFeeds > 0 ? <span className="pill warn">▲ {s.staleFeeds} quoted with a stale feed</span> : <span className="pill ok">● every quoted instrument ticks</span>}</V>}{s.quietFeeds ? <span className="note"> · {s.quietFeeds} instruments quiet for a minute (closed or illiquid lines included)</span> : null}</dd>
           <dt>Last minute</dt><dd>{f.buys} buys · {f.sells} sells</dd>
           <dt>Order sessions</dt><dd className="note">not read by this application</dd>
         </dl><p className="note"><a href="#/trading/fills">Open the fills</a></p><AskAbout what={`the venues and market-data feeds at ${s.site.toUpperCase()}`} read={`the site reading of ${s.site} and the fills at ${s.site}`} /></div>
@@ -83,7 +83,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
         <div className="bd"><dl className="kv">
           <dt>Source</dt><dd>{estate.source}</dd>
           <dt>Collection</dt><dd>{estate.paused ? `paused${estate.pausedBy ? ` by ${estate.pausedBy}` : ''}` : estate.source === 'off' ? 'off' : 'running'}</dd>
-          {estate.sites.map((s) => <Fragment key={s.site}><dt>{s.site.toUpperCase()}</dt><dd>{estate.lastMinute[s.site].sent} reads in the last minute · {estate.lastMinute[s.site].failed} failed · {estate.lastMinute[s.site].refused} refused</dd></Fragment>)}
+          {estate.sites.map((s) => { const m = estate.lastMinute?.[s.site]; return <Fragment key={s.site}><dt>{s.site.toUpperCase()}</dt><dd>{m ? `${m.sent} reads in the last minute · ${m.failed} failed · ${m.refused} refused` : <span className="pill off">not counted</span>}</dd></Fragment>; })}
         </dl><p className="note"><a href="#/access">Open the access log</a></p></div>
       </>
     );
@@ -99,11 +99,11 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
         <div className="bd"><dl className="kv">
           <dt>Windows</dt><dd><V stamp={seat.windowsStamp} now={now}>{seat.windows === null ? '—' : `${seat.windows} logged in`}</V></dd>
           <dt>Gateway</dt><dd><V stamp={seat.gatewayStamp} now={now}><OnOff on={seat.gateway?.open} yes="open" no="closed" /></V></dd>
-          <dt>P&amp;L of owned instruments</dt><dd><Money v={seat.pnl?.total} /></dd>
-          <dt>Positions</dt><dd>{seat.openPositions} open</dd>
-          <dt>Quoting</dt><dd>{seat.quoting.both} both sides · {seat.quoting.one} one side</dd>
-          <dt>Fills</dt><dd>{seat.fills} in the last day{seat.lastFillAt ? ` · last ${age(seat.lastFillAt, now)}` : ''}</dd>
-          <dt>Cards</dt><dd>{seat.cards === null ? <span className="pill off">not read</span> : `${seat.cards.filter((c) => c.state === 'both').length} both sides · ${seat.cards.filter((c) => c.state === 'one').length} one side${seat.cardsRead ? ` · ${seat.cards.filter((c) => c.state === 'held').length} held · ${seat.cards.filter((c) => c.state === 'off').length} off` : ''}`}</dd>
+          <dt>P&amp;L of owned instruments</dt><dd><V stamp={seat.positionsStamp} now={now}><Money v={seat.pnl?.total} /></V></dd>
+          <dt>Positions</dt><dd><V stamp={seat.positionsStamp} now={now}>{seat.openPositions} open</V></dd>
+          <dt>Quoting</dt><dd><V stamp={seat.quotingStamp ?? seat.positionsStamp} now={now}>{seat.quoting.both} both sides · {seat.quoting.one} one side</V></dd>
+          <dt>Fills</dt><dd><VO stamp={site.fillsStamp} now={now}>{seat.fills} in the last day{seat.lastFillAt ? ` · last ${age(seat.lastFillAt, now)}` : ''}</VO></dd>
+          <dt>Cards</dt><dd>{seat.cards == null ? <span className="pill off">not read</span> : `${seat.cards.filter((c) => c.state === 'both').length} both sides · ${seat.cards.filter((c) => c.state === 'one').length} one side${seat.cardsRead ? ` · ${seat.cards.filter((c) => c.state === 'held').length} held · ${seat.cards.filter((c) => c.state === 'off').length} off` : ''}`}</dd>
         </dl><p className="note"><a href="#/seats">Open the seats page</a></p><AskAbout what={`the ${seat.label} seat at ${site.site.toUpperCase()}`} read={`the seats reading, the books at ${site.site} and the open incidents`} /></div>
       </>
     );
@@ -112,7 +112,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
     <>
       <div className="hd"><span className={`pill ${site.site}`}>{site.site.toUpperCase()}</span><h2>{site.host ?? SITE_NAME[site.site]}</h2><span className="sp" /><Verdict v={site.verdict} /></div>
       <div className="bd"><dl className="kv">
-        <dt>Engine</dt><dd>{site.engine}</dd><dt>Gateway</dt><dd>{site.gateway ?? '—'}</dd><dt>Build</dt><dd>{site.build ?? '—'}</dd><dt>Clock</dt><dd>{site.clock ?? '—'}</dd>
+        <dt>Engine</dt><dd><V stamp={site.engineStamp} now={now}>{site.engine}</V></dd><dt>Gateway</dt><dd><V stamp={site.gatewayStamp} now={now}>{site.gateway ?? '—'}</V></dd><dt>Build</dt><dd>{site.build ?? '—'}</dd><dt>Clock</dt><dd><V stamp={site.clockStamp} now={now}>{site.clock ?? 'no status file'}</V></dd>
         <dt>Session</dt><dd>{site.session ?? '—'}</dd><dt>Uptime</dt><dd>{site.uptime ?? '—'}</dd>
       </dl><p className="note"><a href={`#/sites/${site.site}`}>Open this site's page</a></p><AskAbout what={`the box at ${site.site.toUpperCase()}`} read={`the site reading of ${site.site}, the builds and the problems of this PC's reads`} /></div>
     </>

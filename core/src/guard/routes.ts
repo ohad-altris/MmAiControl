@@ -13,6 +13,8 @@ import type { Service } from '../sites.js';
 export interface QueryRule {
   readonly re: RegExp;
   readonly required?: boolean;
+  /** The value is a time in milliseconds and must lie within this long before now (a minute of the future is allowed). */
+  readonly recentMs?: number;
 }
 
 export interface AllowRule {
@@ -49,7 +51,7 @@ export interface NeverRule {
 }
 
 const ID = /^\d{1,9}$/;
-const GROUP = /^[A-Z][A-Z0-9_]{0,31}$/;
+const GROUP = /^(?:MM|SP_SECTORS|CREDIT_FUTURES|ROLL|CRYPTO_CFE)$/;
 /** The cursor of /fills/today: Meridian's own sequence number, a plain whole number. */
 const SINCE = /^\d{1,15}$/;
 /**
@@ -57,7 +59,7 @@ const SINCE = /^\d{1,15}$/;
  * names no book is given the MM seat's book, not the desk, so the collectors always name one.
  */
 /** A time as Sentinel reads it: whole seconds, UTC. */
-const RFC3339_Z = /^20\d\d-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d:[0-5]\dZ$/;
+const RFC3339_Z = /^20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ$/;
 const BOOK_NAME = /^(?:physical|MM|SP_SECTORS|CREDIT_FUTURES|ROLL|CRYPTO_CFE)$/;
 
 export const NEVER: readonly NeverRule[] = [
@@ -97,15 +99,15 @@ export const ALLOW: readonly AllowRule[] = [
   { service: 'sentinelMetrics', path: '/metrics', body: 'text', gives: 'Sentinel metrics' },
 
   // ---- Meridian, open routes (design 6.1)
-  m('/positions', 'positions for the desk or one seat', { query: { book: { re: BOOK_NAME } } }),
+  m('/positions', 'positions for the desk or one seat', { query: { book: { re: BOOK_NAME, required: true } } }),
   m('/positions/summary', 'position totals'),
   m('/positions/allocations', 'roll-book slices'),
   // The id is an instrument id, and the answer holds lot prices: a non-display instrument is never asked for.
   m('/positions/:instrument_id/lots', 'open lots of one position', { params: { instrument_id: ID }, instrumentParam: 'instrument_id' }),
   // Served from memory. `strategy_split` is not allowed: it adds two database scans.
-  m('/pnl/summary', 'P&L for the desk or one seat', { query: { book: { re: BOOK_NAME } } }),
+  m('/pnl/summary', 'P&L for the desk or one seat', { query: { book: { re: BOOK_NAME, required: true } } }),
   // With `since` it answers only what is new after that cursor (one cheap count first).
-  m('/fills/today', 'today\'s fills, incremental', { query: { since: { re: SINCE }, book: { re: BOOK_NAME } } }),
+  m('/fills/today', 'today\'s fills, incremental', { query: { since: { re: SINCE }, book: { re: BOOK_NAME, required: true } } }),
   m('/fills', 'fills'),
   m('/fills/sessions', 'fill sessions'),
   m('/market/quotes', 'top of book and physical position per instrument'),
@@ -171,6 +173,6 @@ export const ALLOW: readonly AllowRule[] = [
   // One session's bookings of one book. The plain form (no session) is not allowed.
   mt('/deals/otc', 'OTC deals of the current session', { query: { session: { re: /^current$/, required: true }, book: { re: BOOK_NAME, required: true } } }),
   // Without a recent `since` Meridian reads 30 days of its audit table: both keys are required.
-  mt('/audit/messages', 'operator messages since a time', { query: { since: { re: /^1\d{12}$/, required: true }, limit: { re: /^(?:[1-9]\d{0,2}|1000)$/, required: true } } }),
+  mt('/audit/messages', 'operator messages since a time', { query: { since: { re: /^1\d{12}$/, required: true, recentMs: 25 * 3_600_000 }, limit: { re: /^(?:[1-9]\d{0,2}|1000)$/, required: true } } }),
   mt('/hunter/hedge-auto/state', 'hedge-auto state'),
 ];

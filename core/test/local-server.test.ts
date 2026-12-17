@@ -250,6 +250,15 @@ test('only files of the built interface are served', async (ctx) => {
     assert.ok(/^HTTP\/1\.1 (200|400|404)/.test(got), `${path}: ${got.slice(0, 30)}`);
     if (/^HTTP\/1\.1 200/.test(got)) assert.ok(got.includes('test page'), `${path} served something other than the page`);
   }
+  // A link is not a file of the interface, wherever it points: out of the folder, or at a file inside it.
+  symlinkSync(join(dir, 'secret.txt'), join(ui, 'assets', 'linked.txt'));
+  symlinkSync(join(ui, 'assets', 'app-1.js'), join(ui, 'assets', 'inside.js'));
+  for (const name of ['linked.txt', 'inside.js']) {
+    const got = await call(`/assets/${name}`, { token: null });
+    assert.equal(got.status, 404, name);
+    assert.ok(!got.text.includes('outside the interface folder') && !got.text.includes('console.log'), `${name} was served through a link`);
+  }
+  assert.equal((await call('/assets/app-1.js', { token: null })).text, 'console.log(1)');
 });
 
 test('the terminal channel does not open without the right origin, a login and a running session', async (ctx) => {

@@ -305,7 +305,7 @@ export function readSentinel(text: string): SentinelState {
 // ------------------------------------------------------------------ the model itself
 
 /** One piece of the model: the value, when it was read, and why the last read failed if it did. */
-export interface Piece<T> { value: T | null; at: number | null; error: string | null; errorAt: number | null }
+export interface Piece<T> { value: T | null; at: number | null; error: string | null; errorAt: number | null; /** The id of the read that fills it, noted when that read answers. */ task?: string }
 const piece = <T>(): Piece<T> => ({ value: null, at: null, error: null, errorAt: null });
 
 export interface HealthState { state: number | 'no answer' | 'timeout' | 'error'; ms: number | null; at: number; checks: Record<string, string> }

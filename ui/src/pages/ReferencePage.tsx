@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { api, type Checks, type Estate } from '../api';
 import { useNow, usePoll } from '../hooks';
-import { LoginNote, NoSource, OnOff, PartHead, SITE_NAME, Tabs, n0, seatName, when } from '../live';
+import { LoginNote, NoSource, OnOff, PartHead, SITE_NAME, Tabs, n0, seatName, tri, when } from '../live';
 
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const VIEWS = [['quoters', 'Quoters'], ['carry', 'Carry'], ['blackout', 'TRADER and blackout'], ['instruments', 'Instruments']] as const;
@@ -37,7 +37,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
       </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <LoginNote login={d?.login} site={site} needs="Everything on this page" />
-      {!d ? <p className="note">Loading…</p> : view === 'quoters' ? (
+      {!d ? (r.error ? null : <p className="note">Loading…</p>) : view === 'quoters' ? (
         <section className="card" data-view="quoters">
           <PartHead title={`${SITE_NAME[site]} · quoter configurations`} stamp={d.quoters.stamp} error={d.quoters.error} now={now}>
             {d.quoters.stamp.at !== null ? <span className="row" style={{ gap: 8, marginLeft: 12 }}><span className="pill ok">{d.quoters.enabled} enabled</span>{d.quoters.pending > 0 ? <span className="pill warn">{d.quoters.pending} not acknowledged by the engine</span> : null}</span> : null}</PartHead>
@@ -51,7 +51,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
                   <td>v{c.versionId ?? '—'}{' '}{' '}{c.latestVersionId !== null && c.latestVersionId !== c.versionId ? <span className="pill warn gap">v{c.latestVersionId} saved</span> : null}{c.pushStatus !== null && c.pushStatus !== 'ACKNOWLEDGED' ? <span className="pill warn">{c.pushStatus}</span> : null}</td>
                   <td className="num mono">{c.bidDistance ?? '—'} / {c.askDistance ?? '—'}</td><td className="num mono">{n0(c.bidQty ?? c.qty)} / {n0(c.askQty ?? c.qty)}</td>
                   <td className="note">{c.guards ? c.guards.enabled === false ? 'off' : `single ${n0(c.guards.maxSingle)} · out ${n0(c.guards.maxOutstanding)} · long ${n0(c.guards.maxLong)} · short ${n0(c.guards.maxShort)}` : '—'}</td>
-                  <td className="note">{c.hunter ? `${c.hunter.armed ? 'armed' : 'off'} · ${c.hunter.buySteps ?? '—'}/${c.hunter.sellSteps ?? '—'} · stack ${n0(c.hunter.stack)}` : '—'}</td>
+                  <td className="note">{c.hunter ? `${tri(c.hunter.armed, 'armed', 'off')} · ${c.hunter.buySteps ?? '—'}/${c.hunter.sellSteps ?? '—'} · stack ${n0(c.hunter.stack)}` : '—'}</td>
                   <td>{c.autoCenter ? <span className="pill off">auto-centre</span> : null}{c.volbot ? <span className="pill off">VolBot</span> : null}{c.roll || c.rollHunter ? <span className="pill off">roll</span> : null}{c.regulation ? <span className="pill off">obligation</span> : null}</td></tr>
               ))}
               {cards.length === 0 ? none(d.quoters.stamp.at !== null, 9, 'No quoter matches.') : null}
@@ -61,7 +61,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
       ) : view === 'carry' ? (
         <>
           <section className="card" data-view="carry">
-            <PartHead title={`${SITE_NAME[site]} · carry reference`} stamp={d.carry.stamp} error={d.carry.error} now={now}>{d.carryChecks.value ? <span className="note"> · checks of {d.carryChecks.value.sessionDay ?? '—'}, block {d.carryChecks.value.blockEnforced ? 'enforced' : 'not enforced'}</span> : null}</PartHead>
+            <PartHead title={`${SITE_NAME[site]} · carry reference`} stamp={d.carry.stamp} error={d.carry.error} now={now}>{d.carryChecks.value ? <span className="note"> · checks of {d.carryChecks.value.sessionDay ?? '—'}, block {tri(d.carryChecks.value.blockEnforced, 'enforced', 'not enforced')}</span> : null}</PartHead>
             <div className="scroll"><table className="tbl" data-table="carry"><thead><tr><th>Index</th><th>ETF</th><th>Date</th><th>NAV date</th><th>Base date</th><th className="num">Days to expiry</th><th>Updated (Israel)</th><th>Check</th><th>Recorded today</th></tr></thead>
               <tbody>
                 {(d.carry.value ?? []).map((x) => { const daily = (d.carryDaily.value?.rows ?? []).filter((y) => y.instrumentId === x.instrumentId); return (
@@ -75,7 +75,7 @@ export function ReferencePage({ estate, parts }: { estate: Estate | null; parts:
           <div className="grid2" style={{ marginTop: 16 }}>
             <section className="card">
               <PartHead title="MA-INT" stamp={d.maInt.stamp} error={d.maInt.error} now={now} />
-              <div className="bd">{ma ? <dl className="kv"><dt>Saved</dt><dd>{n0(ma.saved)} instruments · window {n0(ma.windowMin)} min over {n0(ma.days)} days</dd><dt>Job</dt><dd>{ma.job ? `${ma.job.enabled ? 'on' : 'off'} · fires ${ma.job.fireAt ?? '—'} · last fired ${ma.job.lastFired ?? '—'}` : '—'}</dd><dt>Schema</dt><dd>{ma.schemaOk === false ? <span className="pill bad">✕ not in order</span> : ma.schemaOk === true ? 'in order' : 'not read'}</dd></dl> : <p className="note" style={{ margin: 0 }}>Not read.</p>}</div>
+              <div className="bd">{ma ? <dl className="kv"><dt>Saved</dt><dd>{n0(ma.saved)} instruments · window {n0(ma.windowMin)} min over {n0(ma.days)} days</dd><dt>Job</dt><dd>{ma.job ? `${tri(ma.job.enabled)} · fires ${ma.job.fireAt ?? '—'} · last fired ${ma.job.lastFired ?? '—'}` : '—'}</dd><dt>Schema</dt><dd>{ma.schemaOk === false ? <span className="pill bad">✕ not in order</span> : ma.schemaOk === true ? 'in order' : 'not read'}</dd></dl> : <p className="note" style={{ margin: 0 }}>Not read.</p>}</div>
             </section>
             <section className="card">
               <PartHead title="Stock guards" stamp={d.stockGuards.stamp} error={d.stockGuards.error} now={now} />

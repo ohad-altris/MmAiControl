@@ -5,7 +5,7 @@
  * chosen by name; every command only reads. There is no parameter that reaches the command line.
  * A seat PC is never a target: only the three boxes are.
  */
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { NON_DISPLAY_IDS, SSH_ALIAS, isSite, type Site } from '../sites.js';
 import type { AccessLog } from './access-log.js';
 import { scrubText } from './redact.js';
@@ -34,6 +34,8 @@ export interface BoxResult {
 /** Runs one fixed command string on one ssh alias. Implemented live by ssh, in tests by a fake. */
 export interface BoxRunner {
   run(alias: string, command: string): Promise<BoxResult>;
+  /** Ends the reads that are out, if the runner can. */
+  stop?(): void;
 }
 
 export class BoxRefusal extends Error {
@@ -71,19 +73,27 @@ export function boxSshArgs(alias: string, command: string): string[] {
 }
 
 export class SshBoxRunner implements BoxRunner {
+  /** The reads that are out now: this seat's own ssh processes, and nothing else. */
+  private readonly out = new Set<ChildProcess>();
+
+  /** Ends every read that is out (a pause closes every link in the same call, C5). */
+  stop(): void { for (const c of this.out) { try { c.kill('SIGKILL'); } catch { /* gone */ } } this.out.clear(); }
+
   run(alias: string, command: string): Promise<BoxResult> {
     const args = boxSshArgs(alias, command);
     const t0 = performance.now();
     return new Promise((resolve) => {
-      execFile(
+      const child = execFile(
         'ssh',
         args,
         { timeout: 20_000, maxBuffer: MAX_OUT, encoding: 'utf8' },
         (err, stdout) => {
           const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as unknown as { code: number }).code) : 255) : 0;
+          this.out.delete(child);
           resolve({ code, stdout: String(stdout ?? ''), ms: Math.round(performance.now() - t0) });
         },
       );
+      this.out.add(child);
     });
   }
 }
@@ -105,7 +115,9 @@ export class BoxReader {
   private paused = false;
   constructor(private readonly runner: BoxRunner, private readonly log: AccessLog, private readonly now: () => number = Date.now) {}
 
-  pause(): void { this.paused = true; }
+  /** Counts the pauses, so that a read that was out during one is known even when collection was resumed before it came back. */
+  private pauses = 0;
+  pause(): void { this.paused = true; this.pauses += 1; this.runner.stop?.(); }
   resume(): void { this.paused = false; }
 
   async read(site: Site, template: BoxTemplate): Promise<BoxResult> {
@@ -117,7 +129,13 @@ export class BoxReader {
     if (this.paused) refuse('paused');
     if (!isSite(site)) refuse('bad-site');
     if (!isBoxTemplate(template)) refuse('not-a-template');
+    const before = this.pauses;
     const r = await this.runner.run(SSH_ALIAS[site], BOX_TEMPLATES[template].command);
+    // A pause came while the read was out: it did reach the box and is logged as sent, but nothing of it is kept.
+    if (this.pauses !== before) {
+      this.log.write({ ...base, decision: 'sent', status: r.code, ms: r.ms, bytes: 0, dropped: 0, error: 'paused' });
+      throw new BoxRefusal('paused');
+    }
     let out = trimBoxOutput(BOX_TEMPLATES[template].command, r.stdout);
     const sc = scrubText(out, new Set(NON_DISPLAY_IDS[site]));
     out = sc.value;

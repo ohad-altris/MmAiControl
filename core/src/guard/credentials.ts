@@ -41,6 +41,13 @@ function load(file: string): { table: Table; problem: string | null } {
   if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return { table: {}, problem: 'the passwords file belongs to another user' };
   if ((st.mode & 0o077) !== 0) return { table: {}, problem: 'the passwords file can be read by others; it must be mode 600' };
   if (st.size > MAX_BYTES) return { table: {}, problem: 'the passwords file is too large' };
+  // Its folder is private too (R2): a folder others may write into lets them put another file in this one's place.
+  try {
+    const dir = lstatSync(dirname(file));
+    if (!dir.isDirectory()) return { table: {}, problem: 'the folder of the passwords file is not a plain folder' };
+    if (typeof process.getuid === 'function' && dir.uid !== process.getuid()) return { table: {}, problem: 'the folder of the passwords file belongs to another user' };
+    if ((dir.mode & 0o022) !== 0) return { table: {}, problem: 'the folder of the passwords file can be written by others; it must be mode 700' };
+  } catch { return { table: {}, problem: 'the folder of the passwords file cannot be checked' }; }
   let raw: unknown;
   try { raw = JSON.parse(readFileSync(file, 'utf8')); } catch { return { table: {}, problem: 'the passwords file cannot be read' }; }
   const table: Table = {};

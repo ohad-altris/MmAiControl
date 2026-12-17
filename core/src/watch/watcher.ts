@@ -14,7 +14,7 @@ import { safeLine, scrubChat } from '../ask/engine.js';
 import { ViewError, type LiveEstate } from '../collect/live.js';
 import { isSite } from '../sites.js';
 import type { IncidentFilter, IncidentRow } from '../store/db.js';
-import { NOT_WATCHED, RULES, SEVERITIES, WATCHER, cleanRuleSetting, evaluate, isOn, isRuleId, limitOf, ruleDef, type Finding, type RuleId, type RuleSetting, type RuleSettings, type Severity } from './rules.js';
+import { NOT_WATCHED, RULES, SEVERITIES, WATCHER, cleanRuleSetting, evaluate, isOn, isRuleId, limitOf, ruleDef, type Finding, type RuleId, type RuleSetting, type RuleSettings, type Severity, type WatchFacts } from './rules.js';
 
 /** The Watcher's own settings: what a person set for the rules and for the first diagnosis, and what a person closed by hand while it still held. */
 export type WatchSetting = 'watch.rules' | 'watch.diagnosis' | 'watch.muted';
@@ -104,6 +104,8 @@ export class Watcher {
   private diagnosis: DiagnosisSetting = DIAGNOSIS_DEFAULT;
   private lastTick: number | null = null;
   private lastFindings: Finding[] = [];
+  /** The sites this PC never reached since the Core started: "not read", not news (W5). Their findings are not counted as not judged. */
+  private notReached: string[] = [];
   private autoAsked: number[] = [];
 
   constructor(private readonly o: WatcherOptions) {
@@ -158,12 +160,16 @@ export class Watcher {
     this.timer = null;
   }
 
+  /** The facts of this round, from the live estate: the one thing the Watcher asks of it. */
+  private facts(): WatchFacts { return this.o.live.watchFacts(this.o.accounts?.() ?? null); }
+
   /** One round: judge every rule, open, refresh and close incidents, follow the diagnoses that are awaited. */
   tick(): void {
     if (this.stopped) return;
     const t = this.now();
-    const findings = evaluate(this.o.live.watchFacts(this.o.accounts?.() ?? null), this.rules);
-    this.lastTick = t; this.lastFindings = findings;
+    const facts = this.facts();
+    const findings = evaluate(facts, this.rules);
+    this.lastTick = t; this.lastFindings = findings; this.notReached = facts.sites.filter((x) => !x.reached).map((x) => x.site);
     const seen = new Set<string>();
     // One finding that cannot be handled (a row that cannot be written) is not the end of the round for the others.
     for (const f of findings) { seen.add(key(f)); try { this.judge(f, t); } catch { /* tried again next round */ } }
@@ -382,7 +388,11 @@ export class Watcher {
 
   /** Whether the estate is being judged now, when it last was, and how many findings of the last round could not be told. */
   private state(): Record<string, unknown> {
-    return { notJudged: this.o.live.source === 'off' || this.o.live.paused ? 0 : this.lastFindings.filter((f) => f.state === 'unknown').length, watching: this.timer !== null || this.lastTick !== null, lastTick: this.lastTick, blind: this.o.live.source === 'off' ? 'nothing is read' : this.o.live.paused ? 'collection is paused' : null, source: this.o.live.source };
+    // What could not be told of the sites that are read. A box that was never reached (ny5 from this PC) would add its
+    // eleven findings to the count for ever, and a real one going blind beside it would not be seen: it is named apart.
+    const off = [this.o.live.source === 'off', this.o.live.paused].some(Boolean);
+    const counted = this.lastFindings.filter((f) => f.site === null || !this.notReached.includes(f.site));
+    return { notJudged: off ? 0 : counted.filter((f) => f.state === 'unknown').length, judged: off ? 0 : counted.filter((f) => f.state !== 'unknown').length, notReached: off ? [] : this.notReached, watching: this.timer !== null || this.lastTick !== null, lastTick: this.lastTick, blind: this.o.live.source === 'off' ? 'nothing is read' : this.o.live.paused ? 'collection is paused' : null, source: this.o.live.source };
   }
 
   /** For the top bar and the map: what is open now, worst first. */

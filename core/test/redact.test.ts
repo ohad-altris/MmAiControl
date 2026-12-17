@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ScrubError, lineIsNonDisplay, scrubBody, scrubJson, scrubText } from '../src/guard/redact.js';
+import { ScrubError, lineIsNonDisplay, namesCrude, scrubBody, scrubJson, scrubText } from '../src/guard/redact.js';
 
 const ids = new Set([276, 277]);
 const j = (v: unknown): unknown => scrubJson(v, ids).value;
@@ -143,4 +143,20 @@ test('a declared list of instrument keys loses its crude keys and the answer aro
   assert.deepEqual((scrubJson({ shared: ['CL', 'QM', 'ES'] }, ids, ['shared']).value as { shared: string[] }).shared, ['ES']);
   // No other route declares such a list: a new one is declared after its handler was read.
   assert.deepEqual(ALLOW.filter((r) => r.keyLists !== undefined).map((r) => r.path), ['/api/v1/seat-groups']);
+});
+
+test('post-audit 2026-12-16: the generic ticker is taken in capitals only: a word of a program in the same shape takes nothing', () => {
+  assert.deepEqual(j({ build: { lib: 'libbz2 1.0', pack: 'core.tar.bz2', n: 2 }, rows: [{ file: 'a.bz2', size: 12 }] }), { build: { lib: 'libbz2 1.0', pack: 'core.tar.bz2', n: 2 }, rows: [{ file: 'a.bz2', size: 12 }] });
+  for (const s of ['core.tar.bz2 12', 'cl1 of 3', 'qm2']) assert.ok(!namesCrude(s), s);
+  for (const s of ['CL1 71.2', 'CL1 Comdty', 'CL COMDTY', 'BZ2 Comdty', 'clz6 71.2', 'CLZ6']) assert.ok(namesCrude(s), s);
+});
+
+test('audit 2026-12-16: crude by its generic ticker, its root under a key that names a symbol, the root as a key or beside a number', () => {
+  assert.deepEqual(j({ rows: [{ t: 'CL1 Comdty', px: 71.2 }, { t: 'ES1 Index', px: 2 }] }), { rows: [{ t: 'ES1 Index', px: 2 }] });
+  assert.deepEqual(j({ rows: [{ bloomberg_underlier: 'CL', ref: 71.2 }, { bloomberg_underlier: 'ES', ref: 2 }] }), { rows: [{ bloomberg_underlier: 'ES', ref: 2 }] });
+  assert.deepEqual(j({ rows: [{ bloomberg_future_ticker: 'CL Comdty', ref: 71.2 }] }), { rows: [] });
+  assert.deepEqual(j({ last: { CL: 71.2, ES: 2 } }), { last: { ES: 2 } });
+  assert.deepEqual(j({ rows: [['CL', 71.2], ['ES', 2]] }), { rows: [['ES', 2]] });
+  // Two letters alone, with no number beside them and under no symbol's key, are not taken for crude.
+  assert.deepEqual(j({ states: ['OP', 'CL'], side: 'CL' }), { states: ['OP', 'CL'], side: 'CL' });
 });

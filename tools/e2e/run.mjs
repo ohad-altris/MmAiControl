@@ -330,7 +330,8 @@ try {
     if (took > 10000) throw new Error(`the broken link took ${took} ms to show`);
     // On the map the broken link is a red broken line with a cross and the words "link down": red pixels where the link runs.
     const red = await redOf();
-    if (red - redBefore < 40) throw new Error(`the broken link is not drawn in the colour of a fault (${redBefore} red pixels before, ${red} with it)`);
+    // The letters are drawn sub-pixel on the opaque layer, so few of their pixels are the pure colour: the line and its cross are what is counted.
+    if (red - redBefore < 20) throw new Error(`the broken link is not drawn in the colour of a fault (${redBefore} red pixels before, ${red} with it)`);
     // Nothing travels on a link that is down.
     const label = await page.locator('canvas[role="img"]').getAttribute('aria-label');
     if (!/AUR up, link up/.test(label ?? '')) throw new Error(`the other link is no longer described as up: ${label}`);

@@ -41,7 +41,10 @@ test('the Guard: P&L and today\'s fills take a book and a cursor, and nothing el
     assert.ok(ok('/api/v1/pnl/summary', { book }), book);
     assert.ok(ok('/api/v1/fills/today', { since: '0', book }), book);
   }
-  assert.ok(ok('/api/v1/fills/today', { since: '123456' }));
+  // A caller that names no book is given the MM book by Meridian, not the desk: the Guard refuses it (C7).
+  assert.ok(!ok('/api/v1/fills/today', { since: '123456' }));
+  assert.ok(!ok('/api/v1/pnl/summary', {}));
+  assert.ok(!ok('/api/v1/positions', {}));
   for (const book of ['', 'mm', 'EVERYTHING', 'MM,ROLL', 'MM&x=1', 'physical ', '*', '../MM']) {
     assert.ok(!ok('/api/v1/pnl/summary', { book }), `pnl book "${book}"`);
     assert.ok(!ok('/api/v1/fills/today', { book }), `fills book "${book}"`);
@@ -259,7 +262,7 @@ test('the schedule: a read whose condition does not hold is not sent, and goes a
 });
 
 test('the schedule: a site never has more than a few requests in flight', async () => {
-  const paths = ['/api/v1/gateway', '/api/v1/positions', '/api/v1/pnl/summary', '/api/v1/market/quotes', '/api/v1/unhedged-lots', '/api/v1/risk/last-prices', '/api/v1/fills/today'];
+  const paths = ['/api/v1/gateway', '/api/v1/positions/summary', '/api/v1/fills/sessions', '/api/v1/market/quotes', '/api/v1/unhedged-lots', '/api/v1/risk/last-prices', '/api/v1/fills'];
   const r = rig(() => paths.map((p, i) => http(`t${i}`, 'fast', p)));
   r.c.setStack('aur', true);
   r.t.answer = () => new Promise(() => { /* never */ });
@@ -811,7 +814,7 @@ test('audit: back-off never makes a read more frequent than its own rate', async
 });
 
 test('audit: health keeps its own allowance when a service hangs', async () => {
-  const paths = ['/api/v1/gateway', '/api/v1/positions', '/api/v1/pnl/summary', '/api/v1/market/quotes', '/api/v1/unhedged-lots'];
+  const paths = ['/api/v1/gateway', '/api/v1/positions/summary', '/api/v1/fills/sessions', '/api/v1/market/quotes', '/api/v1/unhedged-lots'];
   const r = rig(() => [...paths.map((p, i) => http(`t${i}`, 'fast', p)), http('h', 'health', '/health', { service: 'pulse', whenDown: true })]);
   r.c.setStack('aur', true);
   r.t.answer = (url) => (url.includes(':46182/') ? {} : new Promise(() => { /* Meridian hangs */ }));
@@ -1047,7 +1050,7 @@ test('audit: pause reaches the Guard and the box reader, and after stop nothing 
 test('audit: the fills cursor: an odd one is not taken, and a box without a cursor is asked rarely', async () => {
   for (const cursor of [Number.MAX_SAFE_INTEGER, MAX_CURSOR, -1, 1.5, '12', null]) assert.equal(readFills({ cursor, fills: [] }).cursor, null, String(cursor));
   assert.equal(readFills({ cursor: MAX_CURSOR - 1, fills: [] }).cursor, MAX_CURSOR - 1);
-  assert.ok(decide({ site: 'aur', service: 'meridian', path: '/api/v1/fills/today', query: { since: String(MAX_CURSOR - 1) } }, st()).ok, 'the largest cursor the reader takes is one the Guard sends');
+  assert.ok(decide({ site: 'aur', service: 'meridian', path: '/api/v1/fills/today', query: { since: String(MAX_CURSOR - 1), book: 'physical' } }, st()).ok, 'the largest cursor the reader takes is one the Guard sends');
   const fill = (i: number): Record<string, unknown> => ({ fill_id: `w${i}`, instrument_id: 5, qty: 1, side: 'BUY', price: 10, timestamp: new Date(Date.parse('2026-12-14T17:00:00Z') + i * 1000).toISOString(), seat_group: 'MM', ingest_seq: i });
   // One answer with an impossible cursor: the read goes on, from the cursor it had.
   const a = await sample(20);
@@ -1207,6 +1210,8 @@ test('audit 4: a database read whose plan was refused is asked again, rarely; it
   assert.ok(asked >= 2 && asked <= 4, `the plan was asked for ${asked} times in half an hour`);
   assert.ok(got.every((x) => x === 'refused: plan-reads-a-whole-table'));
   assert.notEqual(c.tasks('aur').find((x) => x.id === 'db:configVersions')?.state, 'stopped');
+  // A refused plan is a read that fails, and is counted as one: it is not "not asked" (that is a read the Guard would not send).
+  assert.ok(['failing', 'backed off'].includes(c.tasks('aur').find((x) => x.id === 'db:configVersions')?.state ?? ''), c.tasks('aur').find((x) => x.id === 'db:configVersions')?.state);
   assert.ok(PLAN_HOLD_MS >= 300_000);
   // The table changed (an index, fewer rows): the read comes back by itself.
   plan = 'good';
@@ -1237,4 +1242,39 @@ test('what the live audit of 2026-12-15 found: a lot with instrument 0 keeps no 
   assert.deepEqual(unhedgedFact([lots[0]], readAt), { count: 0, readAt, backlog: 1, oldestAt: null });
   assert.equal(unhedgedFact([{ ...lots[0], openedAt: null }], readAt).count, 1, 'a lot with no time is taken as new');
   assert.equal(unhedgedFact([{ ...lots[1], openedAt: readAt - LOT_RECENT_MS - 1 }], readAt).count, 0);
+});
+
+// ------------------------------------------------------------------ the audit of 2026-12-16
+
+test('audit 2026-12-16: a hold is not a rate: a new rate does not send a held read; a refusal is neither a failure nor a good answer', async () => {
+  // A read held for ten minutes (an error of Sentinel, L4): a person changes the tier's rate a minute later.
+  const r = rig(() => [http('held', 'slow', '/api/v1/gateway', { atLeastMs: () => 600_000 })]);
+  r.c.setStack('aur', true);
+  await r.step(1000); await r.step(1000);
+  const first = r.t.urls.length;
+  assert.equal(first, 1);
+  await r.step(70_000);
+  r.c.setRates({ ...DEFAULT_RATES, slow: 30_000 });
+  for (let i = 0; i < 60; i++) await r.step(5000);
+  assert.equal(r.t.urls.length, first, 'a changed rate sent a read that was held');
+  for (let i = 0; i < 60; i++) await r.step(5000);
+  assert.equal(r.t.urls.length, first + 1, 'the hold never ended');
+  // Two failures, a refusal for want of the login, two failures: that is four strikes in a row, not two and two.
+  const p = rig(() => [http('x', 'fast', '/api/v1/guardian/sessions')]);
+  p.c.setStack('aur', true);
+  for (let i = 0; i < 30; i++) await p.step(2000);
+  const task = p.c.tasks('aur')[0];
+  assert.ok(task);
+  assert.notEqual(task.state, 'ok', 'a read that was refused every time is shown as answered');
+  assert.equal(p.t.urls.length, 0);
+});
+
+test('audit 2026-12-16: a link that comes up and falls again within a minute keeps its growing waits', async () => {
+  const opened: number[] = []; let alive = true;
+  const r = rig(() => [http('h', 'health', '/health', { whenDown: true })], { link: { open: async () => { opened.push(r.clock.now); alive = true; return { up: true, detail: 'up' }; }, alive: () => alive } });
+  // Up, then gone two seconds later, again and again: a box that takes the forward and drops it.
+  for (let i = 0; i < 300; i++) { await r.step(1000); if (r.c.runtime()[0]?.link === 'up' && i % 2 === 0) alive = false; }
+  const gaps = opened.slice(1).map((t, i) => t - (opened[i] as number));
+  assert.ok(opened.length >= 4 && opened.length <= 12, `the link was opened ${opened.length} times in five minutes`);
+  assert.ok(Math.max(...gaps) >= 60_000, `the waits did not grow: ${gaps.join(', ')}`);
 });

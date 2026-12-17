@@ -190,6 +190,8 @@ export class ChatHost {
   private readonly sweep: NodeJS.Timeout;
   /** Processes this host is stopping itself: their end is not reported as a failure. */
   private readonly ending = new WeakSet<Pipe>();
+  /** Set when the Core closes: what was still on its way to a start (a move to another account) starts nothing after it. */
+  private stopped = false;
 
   constructor(private readonly o: ChatOptions) {
     this.file = join(o.dataDir, 'chats.json');
@@ -328,7 +330,8 @@ export class ChatHost {
 
   /** The chats of one kind in which a person or Claude Code wrote the words, newest first, each with the passage. */
   search(q: unknown, mode: unknown): Record<string, unknown> {
-    const words = (typeof q === 'string' ? q : '').toLowerCase().split(/[\s:]+/).filter((w) => w.length >= 2).slice(0, 8);
+    // The words as they were typed, whatever signs they hold ("P&L", "12:30"): each is looked for as it stands, in any case.
+    const words = (typeof q === 'string' ? q : '').toLowerCase().split(/\s+/).filter((w) => w.length >= 2).slice(0, 8);
     if (words.length === 0) return { hits: [] };
     const hits: Record<string, unknown>[] = [];
     for (const c of [...this.chats.values()].sort((a, b) => b.rec.lastActiveAt.localeCompare(a.rec.lastActiveAt))) {
@@ -411,10 +414,11 @@ export class ChatHost {
     if (!permission) throw new SessionError(400, 'unknown permission mode');
     const auto = input.account === undefined || input.account === 'auto';
     if (!auto && !isAccountId(input.account)) throw new SessionError(400, 'unknown account');
-    const account = auto ? this.best(null, model) ?? this.connected()[0] ?? 'a1' : (input.account as AccountId);
+    // With no account that has room, one whose login stands comes before one whose login ended.
+    const account = auto ? this.best(null, model) ?? this.connected().find((a) => this.o.accounts.get(a).login.state !== 'ended') ?? this.connected()[0] ?? 'a1' : (input.account as AccountId);
     const at = new Date(this.now()).toISOString();
     const rec: ChatRecord = {
-      id: randomUUID(), mode, repo: mode === 'dev' ? (input.repo as Repo) : null, title: cleanTitle(input.title) || (mode === 'dev' ? `${String(input.repo)} chat` : 'Desk chat'),
+      id: randomUUID(), mode, repo: mode === 'dev' ? (input.repo as Repo) : null, title: cleanTitle(typeof input.title === 'string' ? this.o.scrub(input.title) : input.title) || (mode === 'dev' ? `${String(input.repo)} chat` : 'Desk chat'),
       account, accounts: [account], auto, model, effort: DEFAULT_EFFORT[mode], permission, by: by.slice(0, 80), createdAt: at, lastActiveAt: at, started: false, costUsd: 0,
     };
     const c = this.fresh(rec, true);
@@ -450,7 +454,10 @@ export class ChatHost {
 
   private launch(c: Live): void {
     const r = c.rec;
+    if (this.stopped) throw new SessionError(409, 'The application is closing: no chat is started.');
     if (!this.o.accounts.connected(r.account)) throw new SessionError(409, `${this.o.accounts.label(r.account)} is not connected. Connect it on the Accounts page.`);
+    // A login file is not a login: when Claude Code itself says the login ended, a chat there would only be told to log in.
+    if (this.o.accounts.get(r.account).login.state === 'ended') throw new SessionError(409, `The login of ${this.o.accounts.label(r.account)} has ended. Log in again on the Accounts page.`);
     if (this.running() + this.o.others() >= this.o.cap) throw new SessionError(409, `${this.o.cap} sessions are already running; stop one first`);
     const cwd = r.mode === 'dev' ? this.o.repos[r.repo as Repo] : this.o.accounts.deskDir();
     // The rules every chat runs under are the ones the Core started with, and a trading chat stands in a folder that configures nothing.
@@ -462,6 +469,9 @@ export class ChatHost {
     if (r.mode === 'trading') {
       const found = DESK_CONFIG.filter((f) => existsSync(join(cwd, f)));
       if (found.length) throw new SessionError(409, `The desk folder holds ${found.join(', ')}, which would configure every trading chat. A person must remove it first.`);
+      // The folders above it, up to the accounts folder and no further: what the home folder holds is the user's own.
+      const above = this.o.accounts.briefedAbove(cwd);
+      if (above.length) throw new SessionError(409, `A folder above the desk folder holds ${above.join(', ')}, which would instruct every trading chat. A person must remove it first.`);
     }
     const token = randomBytes(32).toString('hex');
     const mcpFile = join(this.dir, `mcp-${r.id}.json`);
@@ -542,6 +552,7 @@ export class ChatHost {
   }
 
   async stopAll(): Promise<void> {
+    this.stopped = true;
     clearInterval(this.sweep);
     await Promise.all([...this.chats.values()].map((c) => this.end(c)));
   }
@@ -560,8 +571,11 @@ export class ChatHost {
     // The account is looked at between turns only: a turn that is running is never moved.
     if (c.rec.auto && c.state !== 'working' && !this.o.accounts.fit(c.rec.account, c.rec.model)) {
       const next = this.best(c.rec.account, c.rec.model);
-      if (next) { await this.end(c); if (this.chats.get(c.rec.id) !== c) throw new SessionError(404, 'no such chat'); this.move(c, next, this.o.accounts.connected(c.rec.account) ? `${this.o.accounts.label(c.rec.account)} is at its limit.` : `${this.o.accounts.label(c.rec.account)} is not connected.`); }
+      if (next) { await this.end(c); if (this.chats.get(c.rec.id) !== c) throw new SessionError(404, 'no such chat'); this.move(c, next, !this.o.accounts.connected(c.rec.account) ? `${this.o.accounts.label(c.rec.account)} is not connected.` : this.o.accounts.get(c.rec.account).login.state === 'ended' ? `The login of ${this.o.accounts.label(c.rec.account)} has ended.` : `${this.o.accounts.label(c.rec.account)} is at its limit.`); }
     }
+    // A process this host is ending (an idle close, a change of effort or account, a stop) takes no message: it would be
+    // lost with it. Its end is waited for, and the chat starts again below.
+    if (c.proc && this.ending.has(c.proc)) { await this.end(c); if (this.chats.get(c.rec.id) !== c) throw new SessionError(404, 'no such chat'); }
     if (!c.proc) this.launch(c);
     // What goes to Claude Code is what the chat keeps: a line with a crude price is not forwarded either.
     const safe = this.o.scrub(text);
@@ -589,11 +603,12 @@ export class ChatHost {
     let response: Record<string, unknown>;
     if (input.allow === true) {
       const answers: Record<string, string> = {};
-      for (const [k, v] of Object.entries(obj(input.answers)).slice(0, 8)) if (typeof v === 'string') answers[k.slice(0, 600)] = v.slice(0, 2000);
+      for (const [k, v] of Object.entries(obj(input.answers)).slice(0, 8)) if (typeof v === 'string') answers[k.slice(0, 600)] = this.o.scrub(v.slice(0, 2000));
+      // What a person writes here goes to Claude Code like a message: a line with a crude price is not forwarded.
       const updatedInput = Object.keys(answers).length > 0 ? { ...obj(a.input), answers } : a.input;
       response = { behavior: 'allow', updatedInput, ...(input.always === true && a.suggestions.length > 0 ? { updatedPermissions: a.suggestions } : {}) };
     } else {
-      response = { behavior: 'deny', message: str(input.message, 2000).trim() || 'The operator refused this.' };
+      response = { behavior: 'deny', message: this.o.scrub(str(input.message, 2000)).trim() || 'The operator refused this.' };
     }
     c.proc.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }));
     c.asks.delete(requestId);
@@ -656,6 +671,7 @@ export class ChatHost {
         if (value === 'auto') { c.rec.auto = true; break; }
         if (!isAccountId(value)) throw new SessionError(400, 'unknown account');
         if (!this.o.accounts.connected(value)) throw new SessionError(409, `${this.o.accounts.label(value)} is not connected`);
+        if (this.o.accounts.get(value).login.state === 'ended') throw new SessionError(409, `The login of ${this.o.accounts.label(value)} has ended. Log in again on the Accounts page.`);
         if (c.state === 'working' || c.state === 'asking') throw new SessionError(409, 'stop the turn first');
         c.rec.auto = false;
         if (value !== c.rec.account) { await this.end(c); this.move(c, value, 'Moved by a person.'); }
@@ -677,15 +693,17 @@ export class ChatHost {
 
   // ---------------------------------------------------------------- what Claude Code reports
 
-  private clean(v: unknown, depth = 0): unknown {
+  private clean(v: unknown, depth = 0, hot = false): unknown {
     if (typeof v === 'string') { const s = this.o.scrub(v); return s.length > MAX_INPUT_STRING ? `${s.slice(0, MAX_INPUT_STRING)}\n… (${s.length - MAX_INPUT_STRING} more characters)` : s; }
+    if (hot && typeof v === 'number') return '[withheld: non-display instrument]';
     if (depth > 5) return null;
-    if (Array.isArray(v)) return v.slice(0, 60).map((x) => this.clean(x, depth + 1));
+    if (Array.isArray(v)) return v.slice(0, 60).map((x) => this.clean(x, depth + 1, hot));
     if (v !== null && typeof v === 'object') {
       const entries = Object.entries(v).slice(0, 60);
-      // A figure that stands beside a crude name in the same object is a crude price, whichever field holds it.
-      const hot = entries.some(([k, x]) => this.named(k) || (typeof x === 'string' && x.length < 400 && this.named(x)));
-      return Object.fromEntries(entries.map(([k, x]) => [k.slice(0, 80), hot && typeof x === 'number' ? '[withheld: non-display instrument]' : this.clean(x, depth + 1)]));
+      // A figure that stands beside a crude name in the same object is a crude price, whichever field holds it, and so is
+      // one in a list or an object under it: the name covers everything below.
+      const here = hot || entries.some(([k, x]) => this.named(k) || (typeof x === 'string' && x.length < 400 && this.named(x)));
+      return Object.fromEntries(entries.map(([k, x]) => [k.slice(0, 80), this.clean(x, depth + 1, here)]));
     }
     return v;
   }
@@ -869,8 +887,12 @@ export class ChatHost {
     t.input = this.clean(r['input']); t.partial = '';
     // The rules of this seat, once more: a shell command that names what must never run here is refused
     // without being put to a person, whatever the settings file did with it.
-    const command = /^(Bash|PowerShell)$/.test(name) ? str(obj(r['input'])['command'], 100_000).toLowerCase().replace(/\s+/g, ' ') : '';
-    const found = command ? this.o.forbidden.find((parts) => { let at = 0; for (const w of parts) { const i = command.indexOf(w.toLowerCase(), at); if (i < 0) return false; at = i + w.length; } return parts.length > 0; }) : undefined;
+    // Whatever the tool is called, a `command` in its input is a command. It is tested as a shell would read it: a line
+    // continued with a backslash is one line, and quotes and backslashes inside a word are not part of the word. This is
+    // a copy for the test only; the person is shown the command as it was written.
+    const bare = (text: string): string => text.toLowerCase().replace(/\\\r?\n/g, '').replace(/["'\\]/g, '').replace(/\s+/g, ' ');
+    const command = bare(str(obj(r['input'])['command'], 100_000));
+    const found = command ? this.o.forbidden.find((parts) => { let at = 0; let any = false; for (const w of parts.map(bare)) { if (!w) continue; const i = command.indexOf(w, at); if (i < 0) return false; at = i + w.length; any = true; } return any; }) : undefined;
     const hit = found?.join(' … ').trim();
     if (hit) {
       refuse(`The rules of this seat forbid running "${hit}" from this PC. Do not try another way; tell the person.`);

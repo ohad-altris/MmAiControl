@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ApiError, api, effective, type Accounts, type ChatHit, type ChatMode } from '../api';
+import { ApiError, api, type Accounts, type ChatHit, type ChatMode } from '../api';
 import { Markdown } from '../Markdown';
 import { ChatWindow } from '../Chat';
-import { ago } from '../format';
+import { ago, pct } from '../format';
 import { useRealNow, usePoll } from '../hooks';
 
 /** What the trading chats remember between chats: Claude Code's own memory files for the desk folder, shown as text. A person can remove one. */
@@ -43,12 +43,15 @@ export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; account
   const [title, setTitle] = useState('');
   const [find, setFind] = useState('');
   const [hits, setHits] = useState<ChatHit[] | null>(null);
+  const [findError, setFindError] = useState<string | null>(null);
   // Words typed into the search look through every chat of this kind, in the Core, a moment after the typing stops.
   useEffect(() => {
     const q = find.trim();
+    setFindError(null);
     if (q.length < 2) { setHits(null); return; }
     let live = true;
-    const t = setTimeout(() => { api.chatSearch(q, mode).then((x) => { if (live) setHits(x.hits); }, () => { if (live) setHits([]); }); }, 250);
+    // A search that failed is not a search that found nothing: the list of chats stays and the error is said.
+    const t = setTimeout(() => { api.chatSearch(q, mode).then((x) => { if (live) { setHits(x.hits); setFindError(null); } }, (e: unknown) => { if (live) { setHits(null); setFindError(`The search did not work: ${e instanceof ApiError ? e.message : 'the Core did not answer'}`); } }); }, 250);
     return () => { live = false; clearTimeout(t); };
   }, [find, mode]);
   const chats = useMemo(() => (data?.chats ?? []).filter((c) => c.mode === mode), [data, mode]);
@@ -73,7 +76,7 @@ export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; account
               <select aria-label="Model for the new chat" value={model || data?.defaultModel || 'fable'} onChange={(e) => { setModel(e.target.value); }}>{(data?.models ?? ['fable']).map((m) => <option key={m} value={m}>{m}</option>)}</select>
               <select aria-label="Account for the new chat" value={account} onChange={(e) => { setAccount(e.target.value); }}>
                 <option value="auto">Automatic account</option>
-                {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · {Math.round(effective(a.usage.sevenDay))} %</option>)}
+                {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · {pct(a.usage.sevenDay)}</option>)}
               </select>
             </div>
             <input aria-label="Title" placeholder="Title (optional)" maxLength={80} value={title} onChange={(e) => { setTitle(e.target.value); }} />
@@ -84,6 +87,7 @@ export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; account
           <input aria-label="Search the chats" placeholder="Search in these chats…" maxLength={60} value={find} onChange={(e) => { setFind(e.target.value); }} />
           {mode === 'trading' && <a className="note" href="#/ask/memory" style={{ color: 'var(--accent)' }}>What the desk chats remember</a>}
         </div>
+        {findError && <div className="err" role="alert" style={{ padding: 12 }}>{findError}</div>}
         {hits !== null && (hits.length === 0 ? <div className="empty">No chat holds these words.</div> : hits.map((h) => (
           <button key={`h${h.id}`} className="sess hit" onClick={() => { pick(h.id); }}>
             <span className="t">{h.title}</span>

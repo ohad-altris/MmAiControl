@@ -140,6 +140,21 @@ test('a token of any role but read-only is not kept, and that password is not se
   }
 });
 
+test('post-audit 2026-12-16: a refused password that was away for a moment is still refused, says so, and is not sent again', async () => {
+  let password: string | null = PASSWORD;
+  const creds: Credentials = { password: (site, kind) => (site === 'aur' && kind === 'login' ? password : null), problem: () => null };
+  const r = rig(creds);
+  r.t.loginAnswer = () => ({ status: 401, body: '{"error":"invalid credentials"}' });
+  assert.equal((await r.g.ensureLogin('aur')).state, 'refused');
+  password = null; r.clock.now += 300_000;
+  assert.equal((await r.g.ensureLogin('aur')).state, 'no password');
+  password = PASSWORD; r.clock.now += 300_000;
+  const v = await r.g.ensureLogin('aur');
+  assert.equal(v.state, 'refused', 'the page would say "not tried" for ever, with no reason');
+  assert.match(v.detail, /refused/);
+  assert.equal(r.t.logins.length, 1);
+});
+
 test('a refused password is never sent a second time; a changed one is tried once', async () => {
   let password = PASSWORD;
   const creds: Credentials = { password: (site, kind) => (site === 'aur' && kind === 'login' ? password : null), problem: () => null };

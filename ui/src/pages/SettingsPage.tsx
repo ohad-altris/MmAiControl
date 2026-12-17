@@ -96,7 +96,7 @@ function WatcherCard(): JSX.Element {
       <div className="bd">
         <p className="note" style={{ marginTop: 0 }}>A rule is a fixed condition over what the Core read, not a judgement of the AI. It opens an incident when the condition has held for its time on fresh readings, and closes it after {d.clearS} clear seconds. An old reading, or a pause, opens and closes nothing about the estate; the two rules about this PC (collection that stopped itself, the Claude accounts) are judged all the same. Switching a rule off closes its open incidents.</p>
         <h2>First diagnosis by the AI</h2>
-        <div className="row" style={{ gap: 14, flexWrap: 'wrap', marginTop: 6 }} data-watch="diagnosis">
+        <div className="row" style={{ gap: 16, flexWrap: 'wrap', marginTop: 6 }} data-watch="diagnosis">
           <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={dia.auto} disabled={busy || !dia.available} onChange={(e) => { act(api.setWatchDiagnosis({ auto: e.target.checked, severities: dia.severities })); }} />Ask by itself when an incident opens</label>
           {SEVERITIES.map((s) => <label key={s} className="row" style={{ gap: 8 }}><input type="checkbox" checked={dia.severities.includes(s)} disabled={busy || !dia.auto} onChange={(e) => { act(api.setWatchDiagnosis({ auto: dia.auto, severities: sev(s, e.target.checked) })); }} />{s}</label>)}
         </div>
@@ -146,7 +146,7 @@ export function SettingsPage(): JSX.Element {
             </div>
             <div className="bd note" style={{ paddingTop: 0 }}>A read that answers slower than a second or fails three times in a row halves its own rate, down to once a minute, and comes back by itself. A site where no service answers is asked for health only, every 30 seconds.</div>
           </section>
-          <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
+          <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
             <section className="card">
               <div className="hd"><h2>Never shown</h2></div>
               <div className="bd"><dl className="kv">
@@ -186,7 +186,7 @@ export function SettingsPage(): JSX.Element {
             </section>
           </div>
         </div>
-      ) : <p className="note">Loading…</p>}
+      ) : r.error ? null : <p className="note">Loading…</p>}
       <WatcherCard />
     </>
   );

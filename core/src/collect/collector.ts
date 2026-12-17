@@ -79,6 +79,8 @@ export const MAX_IN_FLIGHT_PER_SITE = 4;
 export const CLOCK_BACK_MS = 5000;
 const MAX_FLOOR_MS = 600_000;
 const LINK_RETRY_MS = [5000, 15_000, 30_000, 60_000, 120_000, 300_000] as const;
+/** A link counts as recovered when it stayed up this long; one that falls sooner keeps its growing waits. */
+const LINK_STEADY_MS = 60_000;
 
 interface TaskBase {
   /** Unique within a site. */
@@ -134,8 +136,12 @@ interface Slot {
   lastResult: string | null;
   runs: number;
   failures: number;
+  /** A hold that neither a new rate nor a clock set back may shorten: ten minutes after an error of Sentinel, after a refused plan, a read's own floor. 0: none. */
+  holdUntil: number;
   /** Whether the last call counted against the read. */
   lastBad: boolean;
+  /** Whether the last call was one the Guard would not send (paused, too soon, no login): not asked, neither good nor bad. */
+  lastRefused: boolean;
   /** When the last call began. */
   startedAt: number | null;
 }
@@ -158,6 +164,8 @@ interface SiteSlot {
   linkDetail: string;
   linkRetryAt: number | null;
   linkFailures: number;
+  /** When the link last came up; a link that fell again within a minute keeps its count of failures. */
+  linkUpAt: number | null;
   /** Counts the link attempts, so the answer of an attempt that a pause overtook is ignored. */
   linkAttempt: number;
   linkOpening: boolean;
@@ -197,11 +205,11 @@ export class Collector {
     this.rates = o.rates ?? DEFAULT_RATES;
     const t = this.now();
     this.sites = o.sites.map((site) => ({
-      site, link: o.openLink ? 'off' : 'up', linkDetail: o.openLink ? 'not opened yet' : 'no link needed', linkRetryAt: null, linkFailures: 0, linkAttempt: 0, linkOpening: false, stackUp: null, inFlight: 0, inFlightKeep: 0,
+      site, link: o.openLink ? 'off' : 'up', linkDetail: o.openLink ? 'not opened yet' : 'no link needed', linkRetryAt: null, linkFailures: 0, linkUpAt: null, linkAttempt: 0, linkOpening: false, stackUp: null, inFlight: 0, inFlightKeep: 0,
       // Spread the first calls of a tier over its interval, so they do not all leave in the same instant.
       slots: o.tasks(site).map((task, i, all) => ({
         task, interval: this.rates[task.tier], nextAt: t + Math.floor((i / Math.max(1, all.length)) * Math.min(this.rates[task.tier], 2000)),
-        running: false, strikes: 0, good: 0, stopped: null, lastAt: null, lastMs: null, lastResult: null, runs: 0, failures: 0, lastBad: false, startedAt: null,
+        running: false, strikes: 0, good: 0, stopped: null, lastAt: null, lastMs: null, lastResult: null, runs: 0, failures: 0, lastBad: false, lastRefused: false, startedAt: null, holdUntil: 0,
       })),
     }));
     const ids = new Set<string>();
@@ -231,7 +239,7 @@ export class Collector {
       // Whatever a link attempt still in flight answers, it is no longer the link: the caller closed it.
       s.linkAttempt += 1; s.linkOpening = false;
       if (paused) { s.link = 'off'; s.linkDetail = 'collection is paused'; s.linkRetryAt = null; this.o.onLink?.(s.site, 'off', s.linkDetail); }
-      else { s.linkFailures = 0; s.linkRetryAt = null; if (s.link !== 'up') s.link = 'off'; }
+      else { s.linkFailures = 0; s.linkUpAt = null; s.linkRetryAt = null; if (s.link !== 'up') s.link = 'off'; }
     }
   }
 
@@ -244,7 +252,8 @@ export class Collector {
       const tier = sl.task.tier;
       if (rates[tier] === old[tier]) continue;
       sl.interval = rates[tier]; sl.strikes = 0; sl.good = 0;
-      sl.nextAt = Math.min(sl.nextAt, Math.max(t, (sl.startedAt ?? t - rates[tier]) + rates[tier]));
+      // A hold is not a rate: a person who changes a rate does not send a held read at once (L4, R9).
+      sl.nextAt = Math.max(sl.holdUntil, Math.min(sl.nextAt, Math.max(t, (sl.startedAt ?? t - rates[tier]) + rates[tier])));
     }
   }
 
@@ -267,7 +276,8 @@ export class Collector {
       const base = this.rates[sl.task.tier];
       let off = false;
       try { off = sl.task.enabled !== undefined && !sl.task.enabled(); } catch { off = true; }
-      const state: TaskState = sl.stopped ? 'stopped' : off ? 'not asked' : sl.lastAt === null ? 'waiting' : sl.interval > base ? 'backed off' : sl.lastBad ? (sl.lastResult === 'slow' ? 'slow' : 'failing') : 'ok';
+      // A read the Guard would not send last time (paused, too soon, no login) was not asked: it is not shown as answered.
+      const state: TaskState = sl.stopped ? 'stopped' : off || sl.lastRefused ? 'not asked' : sl.lastAt === null ? 'waiting' : sl.interval > base ? 'backed off' : sl.lastBad ? (sl.lastResult === 'slow' ? 'slow' : 'failing') : 'ok';
       return {
         id: sl.task.id, tier: sl.task.tier, what: sl.task.kind === 'get' ? `${sl.task.service} ${sl.task.path}` : sl.task.kind === 'db' ? `database ${sl.task.name}` : `box ${sl.task.template}`, state,
         intervalMs: sl.interval, baseMs: base, lastAt: sl.lastAt, lastMs: sl.lastMs, lastResult: sl.stopped ?? sl.lastResult, runs: sl.runs, failures: sl.failures,
@@ -284,7 +294,9 @@ export class Collector {
     if (this.lastTick !== null && t < this.lastTick - CLOCK_BACK_MS) {
       for (const s of this.sites) {
         if (s.linkRetryAt !== null) s.linkRetryAt = t;
-        for (const sl of s.slots) { if (sl.nextAt > t + sl.interval) sl.nextAt = t; }
+        // A hold keeps what was left of it: it moves back with the clock, and is not dropped.
+        const back = this.lastTick - t;
+        for (const sl of s.slots) { if (sl.holdUntil > 0) sl.holdUntil = Math.max(0, sl.holdUntil - back); if (sl.nextAt > t + sl.interval) sl.nextAt = Math.max(t, sl.holdUntil); }
       }
     }
     this.lastTick = t;
@@ -311,6 +323,9 @@ export class Collector {
   private linkLost(s: SiteSlot, detail: string): void {
     s.link = 'failed';
     s.linkDetail = detail;
+    // A link that came up and fell again within a minute did not recover: the waits go on growing (C4).
+    if (s.linkUpAt !== null && this.now() - s.linkUpAt >= LINK_STEADY_MS) s.linkFailures = 0;
+    s.linkUpAt = null;
     s.linkFailures += 1;
     s.linkRetryAt = this.now() + (LINK_RETRY_MS[Math.min(s.linkFailures - 1, LINK_RETRY_MS.length - 1)] as number);
     this.o.onLink?.(s.site, 'failed', detail);
@@ -330,7 +345,7 @@ export class Collector {
     open(s.site).then(
       (r) => {
         if (!mine()) return;
-        if (r.up) { s.link = 'up'; s.linkDetail = r.detail; s.linkFailures = 0; this.o.onLink?.(s.site, 'up', r.detail); } else this.linkLost(s, r.detail);
+        if (r.up) { s.link = 'up'; s.linkDetail = r.detail; s.linkUpAt = this.now(); this.o.onLink?.(s.site, 'up', r.detail); } else this.linkLost(s, r.detail);
       },
       (e: unknown) => { if (mine()) this.linkLost(s, e instanceof Error ? e.message.slice(0, 200) : 'the link could not be opened'); },
     );
@@ -342,7 +357,8 @@ export class Collector {
     sl.startedAt = t0;
     const keep = sl.task.whenDown === true;
     if (keep) s.inFlightKeep += 1; else s.inFlight += 1;
-    const finish = (ms: number | null, result: string, bad: boolean, stop: string | null): void => {
+    // `bad` null: nothing reached the box (paused, too soon, no login): neither a failure nor a good answer.
+    const finish = (ms: number | null, result: string, bad: boolean | null, stop: string | null): void => {
       sl.running = false;
       if (keep) s.inFlightKeep -= 1; else s.inFlight -= 1;
       // The rate as it is now: a person may have changed it while this call was out.
@@ -351,13 +367,14 @@ export class Collector {
       sl.lastAt = this.now();
       sl.lastMs = ms;
       sl.lastResult = result;
-      sl.lastBad = bad;
+      if (bad !== null) sl.lastBad = bad;
+      sl.lastRefused = bad === null;
       if (stop) { sl.stopped = stop; return; }
       if (bad) {
         sl.failures += 1; sl.good = 0; sl.strikes += 1;
         // Never quicker than the read's own rate: a read asked every two minutes is not sped up to one.
         if (sl.strikes >= STRIKES) { sl.strikes = 0; sl.interval = Math.max(base, Math.min(MAX_INTERVAL_MS, sl.interval * 2)); }
-      } else {
+      } else if (bad === false) {
         sl.strikes = 0; sl.good += 1;
         if (sl.interval > base && sl.good >= GOOD_TO_RECOVER) { sl.good = 0; sl.interval = Math.max(base, Math.floor(sl.interval / 2)); }
       }
@@ -367,6 +384,7 @@ export class Collector {
       const every = Math.max(sl.interval, Math.min(floor, MAX_FLOOR_MS));
       // If the clock went back during the call, count from now.
       const from = Math.min(t0, this.now());
+      sl.holdUntil = floor > 0 ? from + Math.min(floor, MAX_FLOOR_MS) : 0;
       sl.nextAt = Math.max(this.now(), from + every);
     };
     const failed = (e: unknown): void => {
@@ -378,11 +396,12 @@ export class Collector {
         if (code.startsWith('plan-')) {
           try { (sl.task.done as (r: null, f: string) => void)(null, `refused: ${code}`); } catch { /* a reader must not stop the schedule */ }
           finish(null, `refused: ${code}`, true, null);
-          sl.nextAt = Math.max(sl.nextAt, this.now() + PLAN_HOLD_MS);
+          sl.holdUntil = this.now() + PLAN_HOLD_MS;
+          sl.nextAt = Math.max(sl.nextAt, sl.holdUntil);
           return;
         }
         try { (sl.task.done as (r: null, f: string) => void)(null, `refused: ${code}`); } catch { /* a reader must not stop the schedule */ }
-        finish(null, `refused: ${code}`, false, again ? null : `refused by the Guard: ${code}`);
+        finish(null, `refused: ${code}`, again ? null : false, again ? null : `refused by the Guard: ${code}`);
         return;
       }
       const kind = e instanceof TransportError || e instanceof PgError ? e.kind : 'error';

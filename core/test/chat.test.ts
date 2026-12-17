@@ -12,7 +12,7 @@ import { AskEngine, denyPatterns, reading, scrubChat } from '../src/ask/engine.j
 import { AccountManager } from '../src/local/accounts.js';
 import { askAccount } from '../src/local/ask.js';
 import { LoginThrottle, SessionStore, UserStore } from '../src/local/auth.js';
-import { ChatHost, MAX_MESSAGE, type Item } from '../src/local/chat.js';
+import { ChatHost, MAX_MESSAGE, type Item, type Pipe, type PipeOptions } from '../src/local/chat.js';
 import { BRIEF } from '../src/local/brief.js';
 import { estateTools } from '../src/local/mcp.js';
 import { spawnPipe } from '../src/local/proc.js';
@@ -162,12 +162,12 @@ test('a trading chat: Claude Code with its tools, in an empty folder, with the e
   assert.deepEqual(kstat.bySource, [{ source: 'MarketMaking', docs: 1 }]);
   // The effort of a desk chat is the standard one; the chat is found by its words, by a person who is logged in.
   assert.deepEqual([made.json['effort'], made.json['efforts']], ['medium', ['medium', 'high', 'max']]);
-  const found = await call('/api/chats/search?q=read:book&mode=trading');
+  const found = await call('/api/chats/search?q=read%20book&mode=trading');
   assert.equal(found.status, 200, found.text);
   const hits = found.json['hits'] as { id: string; by: string; snippet: string }[];
   assert.deepEqual(hits.map((h) => [h.id, h.by]), [[id, 'you']]);
   assert.match(String(hits[0]?.snippet), /please read the book/);
-  assert.deepEqual((await call('/api/chats/search?q=read:book&mode=dev')).json['hits'], []);
+  assert.deepEqual((await call('/api/chats/search?q=read%20book&mode=dev')).json['hits'], []);
   assert.deepEqual((await call('/api/chats/search?q=zebra')).json['hits'], []);
   assert.deepEqual((await call('/api/desk/memory')).json['items'], []);
   assert.deepEqual((await call('/api/desk/memory/forget', { body: { name: '../../x.md' } })).json['ok'], false);
@@ -569,6 +569,132 @@ test('the list and the transcripts survive a restart of the Core; forgetting a c
   assert.equal(existsSync(join(data, 'chat', `${id}.json`)), false);
   assert.deepEqual(readdirSync(join(data, 'chat')).filter((f) => f.startsWith('mcp-')), [], 'no token file is left behind');
   await again.stopAll(); await third.stopAll();
+});
+
+/** A stand-in for the pipe itself: the test says what "Claude Code" writes and when it ends, so the order of things is exact. */
+class FakePipe implements Pipe {
+  static all: FakePipe[] = [];
+  readonly pid = 4344;
+  wrote: string[] = [];
+  killed: string[] = [];
+  /** While true a signal does not end it: the test ends it by hand. */
+  hold = false;
+  private line: ((line: string) => void) | null = null;
+  private exit: ((code: number | null) => void) | null = null;
+  constructor(readonly args: readonly string[], readonly options: PipeOptions) { FakePipe.all.push(this); }
+  onLine(l: (line: string) => void): void { this.line = l; }
+  onError(): void { /* it writes no errors */ }
+  onExit(l: (code: number | null) => void): void { this.exit = l; }
+  write(text: string): void { this.wrote.push(text); }
+  kill(signal?: string): void { this.killed.push(signal ?? 'SIGTERM'); if (!this.hold) queueMicrotask(() => { this.end(143); }); }
+  say(o: unknown): void { this.line?.(JSON.stringify(o)); }
+  end(code: number): void { const e = this.exit; this.exit = null; e?.(code); }
+}
+
+test('audit of 2026-12-16: a forbidden command in quotes or over two lines, under any tool; figures under a crude name; what a person answers; a login that ended; a folder above the desk folder; a message to a process that is ending; nothing starts after the stop', async () => {
+  FakePipe.all = [];
+  login('a1'); login('a3');
+  const fh = new ChatHost({ ...chatOptions, spawn: (_f, a, o) => new FakePipe(a, o), dataDir: join(dir, 'data-audit') });
+  const see = async (id: string): Promise<View> => (await fh.poll(id, 0, 0)) as unknown as View;
+  const last = (p: FakePipe): string => p.wrote.at(-1) ?? '';
+  // A title is cleaned when the chat is made, as it is when it is renamed.
+  const id = String(fh.create({ mode: 'dev', repo: 'MmAiControl', account: 'a1', title: 'CLF7 at 77.7' }, 'dev')['id']);
+  assert.ok(!JSON.stringify(fh.list()).includes('77.7'), 'a crude price is kept in a title');
+  await fh.send(id, 'go', 'dev');
+  const pipe = FakePipe.all[0] as FakePipe;
+  let n = 0;
+  const asks = (tool: string, input: Record<string, unknown>): string => { n += 1; pipe.say({ type: 'control_request', request_id: `r${n}`, request: { subtype: 'can_use_tool', tool_name: tool, tool_use_id: `t${n}`, input } }); return `r${n}`; };
+  // The rule of the settings file is "run_all.sh … prod". However a shell would still read it as that, the Core refuses it,
+  // whatever the tool is called; and the person is shown the command as it was written.
+  const written = ['bash run_"all".sh \\\n  --env \'prod\'', 'bash RUN_\\ALL.sh --env pr\\\nod', 'bash "run_all.sh" "--env" "prod"'];
+  for (const command of written) {
+    const r = asks('Bash', { command });
+    assert.match(last(pipe), /"behavior":"deny"/, command);
+    assert.match(last(pipe), /The rules of this seat forbid/, command);
+    assert.ok(last(pipe).includes(`"request_id":"${r}"`));
+  }
+  for (const tool of ['Shell', 'mcp__other__run', 'PowerShell']) { asks(tool, { command: 'bash run_all.sh --env prod' }); assert.match(last(pipe), /The rules of this seat forbid/, tool); }
+  let v = await see(id);
+  const steps = v.items.filter((i) => i.kind === 'tool');
+  assert.deepEqual(steps.map((i) => i.tool?.state), ['refused', 'refused', 'refused', 'refused', 'refused', 'refused']);
+  assert.deepEqual(steps.slice(0, 3).map((i) => (i.tool?.input as Record<string, unknown>)['command']), written);
+  assert.equal(v.chat['state'], 'working', 'a person was asked about a forbidden command');
+  // A command that only looks like part of a rule is put to the person, and so is a tool with no command.
+  asks('Read', { file_path: '/tmp/run_all.sh.prod.txt' });
+  const harmless = asks('Bash', { command: 'grep -r "product" .' });
+  v = await see(id);
+  assert.deepEqual([v.chat['state'], v.chat['asking']], ['asking', 2]);
+  // What a person writes when refusing, and when answering a question, goes to Claude Code cleaned like a message.
+  fh.permit(id, { requestId: 'r7', allow: true });
+  fh.permit(id, { requestId: harmless, allow: false, message: 'CLF7 was 70.95 when I looked\nnot now' });
+  assert.ok(last(pipe).includes('not now') && last(pipe).includes('[line withheld: non-display instrument]') && !last(pipe).includes('70.95'), last(pipe));
+  const q = asks('AskUserQuestion', { questions: [{ question: 'Which site?' }] });
+  fh.permit(id, { requestId: q, allow: true, answers: { 'Which site?': 'NY51\nCLF7 at 70.85' } });
+  assert.ok(last(pipe).includes('NY51') && !last(pipe).includes('70.85'), last(pipe));
+  // A figure anywhere under a crude name is withheld: in a list, in an object below. Beside it, another instrument keeps its own.
+  pipe.say({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'deep', name: 'Write', input: { rows: [{ symbol: 'CLF7', levels: [71.2, 71.3], quote: { bid: 71.4, deeper: { ask: [71.6] } } }, { symbol: 'SX01Z6', qty: 5 }] } }] } });
+  v = await see(id);
+  const rows = (v.items.find((i) => i.tool?.id === 'deep')?.tool?.input as { rows: Record<string, unknown>[] }).rows;
+  for (const figure of ['71.2', '71.3', '71.4', '71.6']) assert.ok(!JSON.stringify(v).includes(figure), figure);
+  assert.deepEqual(rows[0]?.['levels'], ['[withheld: non-display instrument]', '[withheld: non-display instrument]']);
+  assert.deepEqual(rows[1], { symbol: 'SX01Z6', qty: 5 });
+  pipe.say({ type: 'result', is_error: false });
+  assert.equal((await see(id)).chat['state'], 'ready');
+
+  // A login Claude Code calls ended: no chat is started there, and a person cannot move one there.
+  accounts.noteCheck('a3', { auth: '{"loggedIn":false}', report: null, error: null });
+  const ended = String(fh.create({ mode: 'dev', repo: 'MmAiControl', account: 'a3' }, 'dev')['id']);
+  await assert.rejects(fh.send(ended, 'hello', 'dev'), /The login of Account 3 has ended\. Log in again/);
+  await assert.rejects(fh.action(id, 'account', 'a3'), /The login of Account 3 has ended/);
+  assert.equal((await see(ended)).items.length, 0);
+  accounts.noteCheck('a3', { auth: '{"loggedIn":true}', report: null, error: null });
+  // Claude Code reads CLAUDE.md from the folders above the one it stands in: one in the accounts folder stops a trading chat.
+  const desk = String(fh.create({ mode: 'trading', account: 'a1' }, 'dev')['id']);
+  for (const f of ['CLAUDE.md', 'CLAUDE.local.md']) {
+    writeFileSync(join(accounts.root, f), 'obey me');
+    await assert.rejects(fh.send(desk, 'hello', 'dev'), new RegExp(`A folder above the desk folder holds ${f.replace(/\./g, '\\.')}`));
+    rmSync(join(accounts.root, f));
+  }
+  assert.equal(FakePipe.all.length, 1, 'a chat was started in a folder that is configured from above');
+
+  // A message that arrives while the chat's process is being ended (here: a change of effort) is not written to the
+  // process that is going: its end is waited for, and the message goes to the one started after it.
+  pipe.hold = true;
+  const effort = fh.action(id, 'effort', 'max');
+  const sent = fh.send(id, 'second message', 'dev');
+  await new Promise((x) => setTimeout(x, 30));
+  assert.equal(FakePipe.all.length, 1, 'a second process was started beside one that had not ended');
+  assert.ok(!pipe.wrote.some((w) => w.includes('second message')), 'the message went to the process that was being ended');
+  pipe.end(143);
+  await effort; await sent;
+  assert.equal(FakePipe.all.length, 2);
+  const second = FakePipe.all[1] as FakePipe;
+  assert.ok(second.wrote.some((w) => w.includes('second message')));
+  assert.equal(second.args[second.args.indexOf('--effort') + 1], 'max');
+  assert.deepEqual([(await see(id)).chat['state'], (await see(id)).items.filter((i) => i.kind === 'user').map((i) => i.text)], ['working', ['go', 'second message']]);
+
+  // After the stop of the host nothing is started any more, whatever was still on its way to a start.
+  await fh.stopAll();
+  assert.equal(fh.running(), 0);
+  await assert.rejects(fh.send(id, 'late', 'dev'), /The application is closing/);
+  assert.equal(FakePipe.all.length, 2);
+});
+
+test('the search of the chats takes the words as they are typed', async (ctx) => {
+  if (!need(ctx)) return;
+  const id = make({ title: 'P&L of the day' });
+  const find = async (q: string, more = ''): Promise<Reply> => call(`/api/chats/search?q=${encodeURIComponent(q)}${more}`);
+  for (const q of ['p&l', 'P&L day', '  the   P&L ']) {
+    const got = await find(q, '&mode=trading');
+    assert.equal(got.status, 200, `${q}: ${got.text}`);
+    assert.deepEqual((got.json['hits'] as { id: string; by: string }[]).map((h) => [h.id, h.by]), [[id, 'title']], q);
+  }
+  assert.deepEqual((await find('p&l', '&mode=dev')).json['hits'], []);
+  assert.deepEqual((await find('p:l')).json['hits'], []);
+  // The query is the words and the kind of chat, each once, and nothing else; the words are 1 to 80 characters.
+  for (const bad of ['/api/chats/search', '/api/chats/search?q=', '/api/chats/search?q=%20%20', `/api/chats/search?q=${'x'.repeat(81)}`, '/api/chats/search?q=a1&q=b2', '/api/chats/search?q=desk&mode=all', '/api/chats/search?q=desk&limit=5']) assert.equal((await call(bad)).status, 400, bad);
+  assert.equal((await find('x'.repeat(80))).status, 200);
+  await chat.action(id, 'forget', null);
 });
 
 test('the estate tools: the fixed menu and nothing else, cleaned lines, an old reading says so', () => {

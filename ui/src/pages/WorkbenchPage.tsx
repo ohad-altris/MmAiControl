@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, effective, type Account, type Accounts, type SessionRec } from '../api';
-import { ago } from '../format';
+import { ago, pct } from '../format';
 import { useRealNow, usePoll } from '../hooks';
 import { Term } from '../Term';
 import { Gauge } from './AccountsPage';
@@ -31,7 +31,7 @@ function NewSession({ accounts, repos, disabled, onStarted, onError }: { account
     <form onSubmit={submit}>
       <select aria-label="Repository" value={repo} onChange={(e) => { setRepo(e.target.value); }}>{repos.map((r) => <option key={r}>{r}</option>)}</select>
       <select aria-label="Account" value={chosen} onChange={(e) => { setAccount(e.target.value); }}>
-        {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %{a.id === accounts?.recommended ? ' · next' : ''}</option>)}
+        {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {pct(a.usage.sevenDay)}{a.id === accounts?.recommended ? ' · next' : ''}</option>)}
       </select>
       <input aria-label="Title" placeholder="Title (optional)" maxLength={80} value={title} onChange={(e) => { setTitle(e.target.value); }} />
       <label className="note" title="The session also appears in the Claude app of the same account, so it can be followed and driven from a phone. Claude Code connects outwards for it; nothing is opened on this PC."><input type="checkbox" checked={remote} onChange={(e) => { setRemote(e.target.checked); }} /> Remote Control (phone)</label>
@@ -103,7 +103,7 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
               <span className="row" style={{ gap: 8 }}>
                 <select aria-label="Continue on another account" value={target} onChange={(e) => { setTarget(e.target.value); }}>
                   <option value="">Continue on…</option>
-                  {allOthers.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %</option>)}
+                  {allOthers.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {pct(a.usage.sevenDay)}</option>)}
                 </select>
                 <button className="tbtn pri" disabled={busy || !target} onClick={() => { moveTo(target); }}>Continue</button>
               </span>
@@ -116,7 +116,7 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
             <div className="banner" role="status">
               {msg && <span className={atLimit ? '' : 'err'}>{msg}</span>}
               {atLimit && <span>{label(cur.account)} has reached its limit.{others.length === 0 ? ' No other connected account has room.' : ' Continue this session on:'}</span>}
-              {atLimit && others.map((a) => <button key={a.id} className="tbtn pri" disabled={busy} onClick={() => { moveTo(a.id); }}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %</button>)}
+              {atLimit && others.map((a) => <button key={a.id} className="tbtn pri" disabled={busy} onClick={() => { moveTo(a.id); }}>{a.label} · 7-day {pct(a.usage.sevenDay)}</button>)}
             </div>
           ) : <div />}
           {cur.state === 'running' ? <Term key={`${cur.id}:${cur.account}`} id={cur.id} onExit={() => { reload(); reloadAccounts(); }} />

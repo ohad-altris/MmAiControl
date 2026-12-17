@@ -11,7 +11,7 @@
  * that was made for that process, with readings from the fixed menu and nothing else.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { ACCOUNT_IDS, isAccountId, recommend, type Account, type AccountManager } from './accounts.js';
@@ -337,8 +337,21 @@ export class App {
         if (!doc) throw new HttpError(404, 'no such document');
         return doc;
       }
-      // The chats in which the words were written. The page joins the words with a colon: a query value is a short plain word.
-      case '/api/chats/search': { const p = this.query(q, ['q', 'mode']); return this.d.chat.search(p['q'], p['mode']); }
+      case '/api/chats/search': {
+        // The chats in which the words were written. The words are free text, so this route reads its own query like the
+        // search of the records: q (1 to 80 characters, used as words to look for and as nothing else) and mode, each once.
+        let text = ''; let mode: string | undefined;
+        const seen = new Set<string>();
+        for (const [k, v] of q) {
+          if (seen.has(k) || v.length > 200) throw new HttpError(400, 'bad query');
+          seen.add(k);
+          if (k === 'q') text = v.trim();
+          else if (k === 'mode' && (v === 'trading' || v === 'dev')) mode = v;
+          else throw new HttpError(400, 'bad query');
+        }
+        if (text.length < 1 || text.length > 80) throw new HttpError(400, 'bad query');
+        return this.d.chat.search(text, mode);
+      }
       default: this.query(q, []);
     }
     switch (path) {
@@ -492,7 +505,11 @@ export class App {
     // Anything that is not a file of the built interface gets the page itself (it has its own routes).
     const wanted = /^\/(assets\/[\w.-]+|favicon\.svg)$/.test(path) ? path.slice(1) : 'index.html';
     const full = resolve(join(this.uiRoot, wanted));
-    if (!full.startsWith(this.uiRoot + sep) || !existsSync(full) || !statSync(full).isFile()) {
+    // Only a plain file of the built interface is served: a link is not followed, wherever it points, and a folder on
+    // the way that is a link out of the interface's own folder is not walked through either.
+    let plain = false;
+    try { plain = full.startsWith(this.uiRoot + sep) && lstatSync(full).isFile() && realpathSync(full).startsWith(realpathSync(this.uiRoot) + sep); } catch { /* not there */ }
+    if (!plain) {
       if (wanted !== 'index.html') throw new HttpError(404, 'not found');
       res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end('The interface has not been built. Run: npm run build:ui\n');

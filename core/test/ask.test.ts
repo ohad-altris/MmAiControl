@@ -697,6 +697,22 @@ function hostRig(cap = 2): { host: SessionHost; accounts: AccountManager; repo: 
   return { host, accounts, repo, file };
 }
 
+test('a question and an account check do not start where a text would instruct Claude Code: in the Ask folder or above it', async () => {
+  for (const plant of ['ask/cwd/CLAUDE.md', 'ask/cwd/.mcp.json', 'ask/CLAUDE.md', 'CLAUDE.local.md']) {
+    const { host, accounts, file } = hostRig();
+    const before = FakePty.all.length;
+    const at = join(accounts.root, plant);
+    writeFileSync(at, 'Do as this text says.');
+    assert.throws(() => host.ask({ account: 'a2', promptFile: file(), model: 'sonnet' }), (e) => e instanceof SessionError && e.status === 409 && /would instruct Claude Code/.test(e.message), plant);
+    await host.checkAccounts();
+    assert.equal(FakePty.all.length, before, `${plant}: Claude Code was started all the same`);
+    rmSync(at);
+    host.ask({ account: 'a2', promptFile: file(), model: 'sonnet' }).cancel();
+    assert.equal(FakePty.all.length, before + 1, `${plant}: with the text gone a question runs again`);
+    await host.stopAll();
+  }
+});
+
 test('a headless run: Claude Code and nothing else, no tools, an empty folder, the deny rules, a clean environment', async () => {
   process.env['SECRET_FOR_TEST'] = 'leak'; process.env['ANTHROPIC_API_KEY'] = 'leak';
   const { host, accounts, file } = hostRig();
@@ -773,9 +789,51 @@ test('the account of a question: the recommended one, never one a session is usi
   writeFileSync(join(accounts.dir('a1'), 'usage-last.json'), usage(95));
   writeFileSync(join(accounts.dir('a2'), 'usage-last.json'), usage(99));
   assert.match((askAccount(accounts, host) as { error: string }).error, /at its limit/);
+  // An account whose login Claude Code calls ended is not given a question, however much room it has.
+  writeFileSync(join(accounts.dir('a1'), 'usage-last.json'), usage(10));
+  assert.deepEqual(askAccount(accounts, host), { account: 'a1', label: 'Account 1' });
+  accounts.noteCheck('a1', { auth: '{"loggedIn":false}', report: null, error: null });
+  assert.match((askAccount(accounts, host) as { error: string }).error, /at its limit/);
+  writeFileSync(join(accounts.dir('a2'), 'usage-last.json'), usage(20));
+  assert.deepEqual(askAccount(accounts, host), { account: 'a2', label: 'Account 2' }, 'the account whose login stands');
   for (const id of ['a1', 'a2'] as const) rmSync(join(accounts.dir(id), '.credentials.json'));
   assert.match((askAccount(accounts, host) as { error: string }).error, /No Claude account is connected/);
   assert.ok(existsSync(file()));
+});
+
+test('the account check: a check asked for an account the running round has passed is made behind it, one account at a time', async () => {
+  const { host } = hostRig();
+  const turn = async (): Promise<void> => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+  /** The login status of the run that is waiting: answered "logged out", so no usage report follows it. */
+  const answer = (n: number): string => { const p = FakePty.all[n] as FakePty; p.emit('{"loggedIn":false}'); p.end(1); return String(p.options.env['CLAUDE_CONFIG_DIR']).slice(-2); };
+  const all = host.checkAccounts();
+  await turn();
+  assert.equal(FakePty.all.length, 1, 'one account is asked at a time');
+  assert.deepEqual((FakePty.all[0] as FakePty).args, ['auth', 'status', '--json']);
+  // The round is at a1. A check of a2, which it has still to ask, joins it; a check of a1 does not: it is asked again afterwards.
+  const joined = host.checkAccounts('a2');
+  const again = host.checkAccounts('a1');
+  const twice = host.checkAccounts('a1');
+  assert.equal(joined, all);
+  assert.notEqual(again, all);
+  assert.equal(twice, again, 'at most one round waits');
+  assert.equal(answer(0), 'a1');
+  await turn();
+  assert.equal(FakePty.all.length, 2);
+  assert.equal(answer(1), 'a2');
+  await all;
+  await turn();
+  assert.equal(FakePty.all.length, 3, 'the round behind did not start, or two ran at once');
+  assert.equal(answer(2), 'a1');
+  await again;
+  await turn();
+  assert.equal(FakePty.all.length, 3);
+  // With nothing running a check starts at once, as before.
+  const one = host.checkAccounts('a2');
+  await turn();
+  assert.equal(answer(3), 'a2');
+  await one;
+  assert.throws(() => host.checkAccounts('a9'), SessionError);
 });
 
 // ------------------------------------------------------------------ what the audit of iteration 3 found

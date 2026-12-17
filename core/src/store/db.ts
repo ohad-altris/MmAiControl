@@ -529,7 +529,8 @@ export class Store implements AccessLog {
         if (upTo < edge) more = true;
         return upTo;
       };
-      const rawEdge = slice('metric_sample', 'ts', t - RETENTION.metricRawMs, 6 * HOUR);
+      // On a whole minute: a minute averaged in two parts would keep the average of its second part only.
+      const rawEdge = Math.floor(slice('metric_sample', 'ts', t - RETENTION.metricRawMs, 6 * HOUR) / 60_000) * 60_000;
       this.q('INSERT OR REPLACE INTO metric_minute (site, name, ts, value) SELECT site, name, (ts / 60000) * 60000, avg(value) FROM metric_sample WHERE ts < ? GROUP BY site, name, ts / 60000').run(rawEdge);
       run('DELETE FROM metric_sample WHERE ts < ?', rawEdge);
       run('DELETE FROM metric_minute WHERE ts < ?', slice('metric_minute', 'ts', t - RETENTION.metricMinuteMs, 7 * DAY));
@@ -548,7 +549,15 @@ export class Store implements AccessLog {
       // per-minute counts). Fills and the record of refusals and failures go only when nothing else is left.
       for (let round = 0; round < 2 && this.bytes() > this.capBytes; round++) {
         // The history behind the scrubber goes first: it is the largest and the least needed.
-        if (run('DELETE FROM snapshot WHERE ts <= (SELECT ts FROM snapshot ORDER BY ts LIMIT 1 OFFSET (SELECT count(*) / 5 FROM snapshot))') > 0) { this.db.exec('PRAGMA incremental_vacuum;'); continue; }
+        if (run('DELETE FROM snapshot WHERE ts <= (SELECT ts FROM snapshot ORDER BY ts LIMIT 1 OFFSET (SELECT count(*) / 5 FROM snapshot))') > 0) {
+          // The changes left behind by the cut have no whole copy before them and can show nothing: they go too (H7).
+          // One pass for the first whole copy of each view, then one cut by the key per view: not a search per row.
+          const firsts = this.q('SELECT view, min(ts) AS ts FROM snapshot WHERE whole = 1 GROUP BY view').all() as unknown as { view: string; ts: number }[];
+          const cut = this.q('DELETE FROM snapshot WHERE view = ? AND whole = 0 AND ts < ?');
+          for (const f of firsts) deleted += Number(cut.run(f.view, f.ts).changes);
+          run('DELETE FROM snapshot WHERE whole = 0 AND view NOT IN (SELECT view FROM snapshot WHERE whole = 1)');
+          this.db.exec('PRAGMA incremental_vacuum;'); continue;
+        }
         let n = run('DELETE FROM access_log WHERE id IN (SELECT id FROM access_log WHERE problem = 0 ORDER BY id LIMIT (SELECT max(1, count(*) / 10) FROM access_log WHERE problem = 0))');
         for (const [table, col] of [['access_minute', 'minute'], ['metric_sample', 'ts'], ['metric_minute', 'ts'], ['link_sample', 'ts']] as const) {
           n += run(`DELETE FROM ${table} WHERE ${col} <= (SELECT ${col} FROM ${table} ORDER BY ${col} LIMIT 1 OFFSET (SELECT count(*) / 10 FROM ${table}))`);

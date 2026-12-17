@@ -10,6 +10,8 @@ import { Money, SITE_NAME, Tabs, V, age, n0, seatName, time } from '../live';
 
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const BARS_PER_SEAT = 28;
+/** Room for one character of a line under a group of the skyline: 13 px text of the page, 12 px mono. A little more than either needs. */
+const LABEL_CH = 8;
 
 interface Bar { label: string; total: number; title: string }
 interface Group { seat: string; total: number; bars: Bar[] }
@@ -34,12 +36,24 @@ export function SkylineView({ site }: { site: string }): JSX.Element {
   const groups = skyline(d?.rows ?? []);
   // Drawn at the card's own width, one unit for one pixel: the text is then 12 px text and a bar has whole-pixel edges.
   const [box, boxW] = useWidth<HTMLDivElement>();
-  const W = Math.max(640, boxW || 1000); const H = 320; const top = 18; const bottom = 52; const mid = Math.round(top + (H - top - bottom) / 2);
+  const base = Math.max(640, boxW || 1000); const H = 320; const top = 18; const bottom = 52; const mid = Math.round(top + (H - top - bottom) / 2);
   const max = Math.max(1, ...groups.flatMap((g) => g.bars.map((b) => Math.abs(b.total))));
   const count = groups.reduce((a, g) => a + g.bars.length, 0);
-  const gap = 24; const bw = Math.floor(Math.max(4, Math.min(44, (W - 84 - gap * Math.max(0, groups.length - 1)) / Math.max(1, count))));
+  const gap = 24; const bw = Math.floor(Math.max(4, Math.min(44, (base - 84 - gap * Math.max(0, groups.length - 1)) / Math.max(1, count))));
   const half = (H - top - bottom) / 2 - 2;
-  let x = 72;
+  // A group is as wide as its bars and never narrower than the two lines under it, so two names do not run into each other.
+  // When the groups need more than the card has, the drawing grows and its box scrolls: no group is cut at the right edge.
+  let right = 72;
+  const laid = groups.map((g) => {
+    const name = g.seat ? seatName(g.seat) : 'No owner seat';
+    const sum = `${g.total >= 0 ? '+' : '−'}${n0(Math.abs(g.total))}`;
+    const barsW = g.bars.length * bw;
+    const gw = Math.max(barsW, Math.max(name.length, sum.length) * LABEL_CH + 8);
+    const at = { g, name, sum, x0: right + Math.floor((gw - barsW) / 2), cx: Math.round(right + gw / 2) };
+    right += gw + gap;
+    return at;
+  });
+  const W = Math.max(base, right - gap + 12);
   const old = d ? d.stamp.stale : false;
   const said = groups.map((g) => `${g.seat ? seatName(g.seat) : 'no owner seat'} ${Math.round(g.total).toLocaleString('en-US')}`).join('; ');
   return (
@@ -51,29 +65,22 @@ export function SkylineView({ site }: { site: string }): JSX.Element {
       </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <section className="card" data-card="skyline">
-        <div className="hd"><h2>{SITE_NAME[site]} · P&amp;L by instrument</h2><span className="sp" />{d ? <span>total <b><Money key={site} v={d.totals.total} /></b></span> : null}{old && d?.stamp.at !== null ? <span className="pill warn">old reading</span> : null}</div>
+        <div className="hd"><h2>{SITE_NAME[site]} · P&amp;L by instrument</h2><span className="sp" />{d && d.stamp.at !== null ? <span>total <b><Money key={site} v={d.totals.total} /></b></span> : d ? <span className="pill off">not read</span> : null}{old && d?.stamp.at !== null ? <span className="pill warn">old reading</span> : null}</div>
         <div className="bd">
           {!d ? <p className="note" style={{ margin: 0 }}>{r.error ? '' : 'Loading…'}</p> : d.stamp.at === null ? <p className="note" style={{ margin: 0 }}>Not read.</p> : groups.length === 0 ? <p className="note" style={{ margin: 0 }}>No instrument has a profit or a loss in this book.</p> : (
             <div ref={box} style={{ overflowX: 'auto' }}><svg className="skyline" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`P&L by instrument at ${site.toUpperCase()}, grouped by owner seat. A bar above the line is a profit, below it a loss. ${said}. The figures are in the Positions tab.`}>
               <line className="axis" x1="0" x2={W} y1={mid} y2={mid} />
               <text x="4" y={top + 10}>+{n0(max)}</text><text x="4" y={H - bottom - 4}>−{n0(max)}</text>
-              {groups.map((g) => {
-                const x0 = x;
-                const bars = g.bars.map((b) => {
-                  const hgt = Math.max(2, Math.round((Math.abs(b.total) / max) * half));
-                  const el = <rect key={`${g.seat}/${b.label}/${x}`} className={`bar ${b.total >= 0 ? 'pos' : 'neg'}${old ? ' old' : ''}`} x={x + 1} width={Math.max(1, bw - 2)} y={b.total >= 0 ? mid - hgt : mid} height={hgt}><title>{b.title}</title></rect>;
-                  x += bw;
-                  return el;
-                });
-                const cx = (x0 + x) / 2;
-                x += gap;
-                return (
-                  <g key={g.seat || 'none'} data-seat={g.seat || 'none'}>{bars}
-                    <text className="seat" x={Math.round(cx)} y={H - 26} textAnchor="middle">{g.seat ? seatName(g.seat) : 'No owner seat'}</text>
-                    <text x={Math.round(cx)} y={H - 8} textAnchor="middle">{g.total >= 0 ? '+' : '−'}{n0(Math.abs(g.total))}</text>
-                  </g>
-                );
-              })}
+              {laid.map(({ g, name, sum, x0, cx }) => (
+                <g key={g.seat || 'none'} data-seat={g.seat || 'none'}>
+                  {g.bars.map((b, i) => {
+                    const hgt = Math.max(2, Math.round((Math.abs(b.total) / max) * half));
+                    return <rect key={`${b.label}/${i}`} className={`bar ${b.total >= 0 ? 'pos' : 'neg'}${old ? ' old' : ''}`} x={x0 + i * bw + 1} width={Math.max(1, bw - 2)} y={b.total >= 0 ? mid - hgt : mid} height={hgt}><title>{b.title}</title></rect>;
+                  })}
+                  <text className="seat" x={cx} y={H - 26} textAnchor="middle">{name}</text>
+                  <text x={cx} y={H - 8} textAnchor="middle">{sum}</text>
+                </g>
+              ))}
             </svg></div>
           )}
         </div>
@@ -169,8 +176,13 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
   const RW = Math.max(320, (boxW || 932) - 32);
   const listRead = list.data ? list.data.read.some(Boolean) : false;
   const n = d?.cols.length ?? 0;
-  const w = n > 0 ? RW / n : RW;
-  const x = (t: number): number => (d ? Math.max(0, Math.min(RW, ((t - d.from) / Math.max(1, d.to - d.from)) * RW)) : 0);
+  // A look stands on whole pixels: no column lies half over its neighbour. When the looks need more than the card has
+  // (a pixel each), the drawing is wider than the card and its box scrolls.
+  // When the card is wider than a pixel a look, the looks share its whole width: each starts on a whole pixel and is one pixel
+  // wider than its neighbour at most.
+  const SW = n > 0 ? Math.max(RW, n) : RW;
+  const edge = (i: number): number => (n > 0 ? Math.floor((i * SW) / n) : 0);
+  const x = (t: number): number => (d ? Math.round(Math.max(0, Math.min(SW, ((t - d.from) / Math.max(1, d.to - d.from)) * SW))) : 0);
   const readCols = d ? d.cols.filter((c) => c !== null).length : 0;
   const both = d ? d.cols.filter((c) => c !== null && c.sides && (c.bidQty ?? 0) > 0 && (c.askQty ?? 0) > 0).length : 0;
   const one = d ? d.cols.filter((c) => c !== null && c.sides && ((c.bidQty ?? 0) > 0) !== ((c.askQty ?? 0) > 0)).length : 0;
@@ -202,31 +214,34 @@ export function RibbonView({ site, instrument }: { site: string; instrument: str
             : d.withheld ? <p className="note" style={{ margin: 0 }} data-ribbon-withheld>This instrument is withheld: the application removes it from every answer of a box before anything is kept, so nothing about it is known here. That is not “nothing rested”.</p>
             : readCols === 0 ? <p className="note" style={{ margin: 0 }}>The resting orders were not read in this window: there is nothing to draw. The ribbon fills in as the application reads.</p> : (
               <>
-                <svg className="ribbon" width={RW} height={RH} viewBox={`0 0 ${RW} ${RH}`} role="img" data-ribbon={d.instrument}
+                <div style={{ overflowX: 'auto' }}><div style={{ width: SW + 2 }}>
+                <svg className="ribbon" style={{ maxWidth: 'none', boxSizing: 'content-box' }} width={SW} height={RH} viewBox={`0 0 ${SW} ${RH}`} role="img" data-ribbon={d.instrument}
                   aria-label={`${d.symbol} at ${site.toUpperCase()}, ${time(d.from)} to ${time(d.to)}: both sides quoted for ${secs(both)}, one side for ${secs(one)}, nothing resting for ${secs(none)}, ${unsplit > 0 ? `orders resting with the sides not written down for ${secs(unsplit)}, ` : ''}not read for ${secs(n - readCols)}; ${d.fills.length} fill${d.fills.length === 1 ? '' : 's'}`}>
                   <defs><pattern id="ribgap" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="transparent" /><rect width="1.5" height="6" fill="rgba(255,255,255,.25)" /></pattern></defs>
                   {d.cols.map((c, i) => {
-                    const left = i * w;
-                    if (c === null) return <rect key={i} x={left} y={MID - BAND} width={w + 0.5} height={BAND * 2} fill="url(#ribgap)"><title>{`${time(d.columns[i] ?? d.from)}: not read`}</title></rect>;
-                    if (!c.sides) return <rect key={i} x={left} y={MID - 5} width={w + 0.5} height={10} fill="rgba(255,255,255,.22)"><title>{`${time(d.columns[i] ?? d.from)}: orders rested, but which side was not written down then`}</title></rect>;
+                    const left = edge(i); const w = edge(i + 1) - left;
+                    if (c === null) return <rect key={i} x={left} y={MID - BAND} width={w} height={BAND * 2} fill="url(#ribgap)"><title>{`${time(d.columns[i] ?? d.from)}: not read`}</title></rect>;
+                    if (!c.sides) return <rect key={i} x={left} y={MID - 5} width={w} height={10} fill="rgba(255,255,255,.22)"><title>{`${time(d.columns[i] ?? d.from)}: orders rested, but which side was not written down then`}</title></rect>;
                     const b = c.bidQty ?? 0; const a = c.askQty ?? 0;
-                    const hb = b > 0 ? Math.max(3, (b / max) * BAND) : 0; const ha = a > 0 ? Math.max(3, (a / max) * BAND) : 0;
+                    const hb = b > 0 ? Math.max(3, Math.round((b / max) * BAND)) : 0; const ha = a > 0 ? Math.max(3, Math.round((a / max) * BAND)) : 0;
                     return (
                       <g key={i}><title>{`${time(d.columns[i] ?? d.from)}: bid ${n0(b)}, ask ${n0(a)}`}</title>
-                        {hb > 0 ? <rect x={left} y={MID - 1 - hb} width={w + 0.5} height={hb} fill="rgba(52,211,153,.8)" /> : null}
-                        {ha > 0 ? <rect x={left} y={MID + 1} width={w + 0.5} height={ha} fill="rgba(56,189,248,.8)" /> : null}
-                        {hb === 0 && ha === 0 ? <rect x={left} y={MID - 1} width={w + 0.5} height={2} fill="rgba(255,255,255,.10)" /> : null}
+                        {hb > 0 ? <rect x={left} y={MID - 1 - hb} width={w} height={hb} fill="rgba(52,211,153,.8)" /> : null}
+                        {ha > 0 ? <rect x={left} y={MID + 1} width={w} height={ha} fill="rgba(56,189,248,.8)" /> : null}
+                        {hb === 0 && ha === 0 ? <rect x={left} y={MID - 1} width={w} height={2} fill="rgba(255,255,255,.10)" /> : null}
                       </g>
                     );
                   })}
-                  <line x1="0" x2={RW} y1={MID} y2={MID} stroke="rgba(255,255,255,.28)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                  <rect x="0" y={MID - 1} width={SW} height="2" fill="rgba(255,255,255,.28)" />
                   {d.fills.map((f, i) => {
                     const fx = x(f.ts); const buy = f.side === 'BUY';
                     const y = buy ? MID - BAND - 4 : MID + BAND + 4; const k = 7;
                     return <path key={i} d={buy ? `M${fx - k} ${y} L${fx + k} ${y} L${fx} ${y - 12} Z` : `M${fx - k} ${y} L${fx + k} ${y} L${fx} ${y + 12} Z`} fill={buy ? '#34d399' : '#f87171'} stroke="#0b0f17" strokeWidth="1" vectorEffect="non-scaling-stroke"><title>{`${time(f.ts)}: we ${buy ? 'bought' : 'sold'} ${n0(f.qty)}${f.strategy ? ` (${f.strategy})` : ''}`}</title></path>;
                   })}
                 </svg>
-                <div className="row note" style={{ justifyContent: 'space-between', marginTop: 4 }}><span className="mono">{time(d.from)}</span><span>bid above the line, ask below{top > 0 ? `; the tallest bar is ${n0(top)}` : ''}</span><span className="mono">{d.replay ? time(d.to) : 'now'}</span></div>
+                <div className="row note" style={{ justifyContent: 'space-between', marginTop: 4 }}><span className="mono">{time(d.from)}</span><span className="mono">{d.replay ? time(d.to) : 'now'}</span></div>
+                </div></div>
+                <div className="note" style={{ marginTop: 4 }}>Bid above the line, ask below{top > 0 ? `; the tallest bar is ${n0(top)}` : ''}.</div>
                 <dl className="kv" style={{ marginTop: 12 }} data-ribbon-summary>
                   <dt>Both sides</dt><dd>{secs(both)}</dd>
                   <dt>One side only</dt><dd>{secs(one)}</dd>

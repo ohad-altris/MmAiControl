@@ -2,7 +2,7 @@
 // Every table says when it was read. A table that is empty because nothing was read says so.
 import { api, type Books, type Checks, type PositionRow } from '../api';
 import { useNow, usePoll } from '../hooks';
-import { LoginNote, Money, OnOff, PartHead, SITE_NAME, Spark, Tabs, V, age, n0, price, seatName, time, when } from '../live';
+import { LoginNote, Money, OnOff, PartHead, SITE_NAME, Spark, Tabs, V, age, n0, price, seatName, time, tri, when } from '../live';
 
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const pick = (view: string, site: string): JSX.Element => <div className="row" style={{ marginBottom: 12 }}><Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/${view}/${s}`; }} /></div>;
@@ -75,9 +75,10 @@ export function BooksView({ site }: { site: string }): JSX.Element {
               <PartHead title="Credit line" stamp={d.credit.stamp} error={d.credit.error} now={now}>{c ? c.available === false ? <span className="pill off">not available</span> : <span className={`pill ${c.level === 'ok' ? 'ok' : c.level === 'warn' ? 'warn' : 'bad'}`}>{c.level ?? c.state ?? '—'}</span> : null}</PartHead>
               <div className="bd">{c ? c.available === false ? <p className="note" style={{ margin: 0 }}>Not available: {c.reason ?? 'no reason given'}.</p> : (
                 <>
-                  <div className="bar" role="meter" aria-label="Credit line used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(c.utilPct ?? 0)}><i style={{ width: `${Math.min(100, Math.max(1, c.utilPct ?? 0))}%` }} /></div>
+                  {c.utilPct === null || c.utilPct === undefined ? <p className="note" style={{ margin: 0 }}><span className="pill off">not read</span> How much of the credit line is used was not in the answer.</p>
+                    : <div className="bar" role="meter" aria-label="Credit line used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(c.utilPct)} aria-valuetext={`${c.utilPct.toFixed(1)} %`}><i style={{ width: `${Math.min(100, Math.max(1, c.utilPct))}%` }} /></div>}
                   <dl className="kv" style={{ marginTop: 12 }}>
-                    <dt>Used</dt><dd>{c.utilPct === null ? '—' : `${c.utilPct.toFixed(1)}%`} of {n0(c.limitUsd)}</dd>
+                    <dt>Used</dt><dd>{c.utilPct === null || c.utilPct === undefined ? 'not read' : `${c.utilPct.toFixed(1)}%`} of {n0(c.limitUsd)}</dd>
                     <dt>Long</dt><dd>{n0(c.long)}</dd><dt>Short</dt><dd>{n0(c.short)}</dd>
                     <dt>File</dt><dd>{c.fileDate ?? '—'}{' '}{c.fileStale ? <span className="pill warn">stale file</span> : null}{c.remote ? <span className="note"> · relayed from the other site</span> : null}</dd>
                     {c.groups.map((g) => <span key={g.name} style={{ display: 'contents' }}><dt>{g.name}</dt><dd>{g.utilPct === null ? '—' : `${g.utilPct.toFixed(1)}%`} of {n0(g.limitUsd)} · {g.level ?? '—'}</dd></span>)}
@@ -104,7 +105,7 @@ export function BooksView({ site }: { site: string }): JSX.Element {
           </section>
           <p className="note" style={{ marginTop: 12 }}>A seat's own book is the book Meridian keeps for that seat; the Positions tab shows the desk's positions by the seat that owns each instrument, which can differ. Prices here are the desk's own: what it was filled at and what it booked a deal at. No market price is shown or kept.</p>
         </>
-      ) : <p className="note">Loading…</p>}
+      ) : r.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }
@@ -151,7 +152,7 @@ export function HuntersView({ site }: { site: string }): JSX.Element {
                 </tbody></table></div>
             </section>
             <section className="card">
-              <PartHead title="Automatic thresholds" stamp={d.auto.stamp} error={d.auto.error} now={now}>{d.auto.stamp.at !== null ? <span className="note"> · {d.auto.enabled ? 'on' : 'off'} · study of {d.auto.studyDate ?? '—'}</span> : null}</PartHead>
+              <PartHead title="Automatic thresholds" stamp={d.auto.stamp} error={d.auto.error} now={now}>{d.auto.stamp.at !== null ? <span className="note"> · {tri(d.auto.enabled)} · study of {d.auto.studyDate ?? '—'}</span> : null}</PartHead>
               <div className="scroll" style={{ maxHeight: 220 }}><table className="tbl"><thead><tr><th>Quoter</th><th>Seat</th><th className="num">Buy</th><th className="num">Sell</th><th>Rule</th><th className="num" title="Sessions in the study">Sessions</th><th className="num" title="Position in lots when it was written">Position</th><th>Written</th><th>Flags</th></tr></thead>
                 <tbody>
                   {d.auto.rows.map((x) => <tr key={x.quoter}><td><b>{x.quoter}</b></td><td>{seatName(x.seat)}</td><td className="num mono">{x.buyWritten ?? '—'} <span className="note">{x.buySource ?? ''}</span></td><td className="num mono">{x.sellWritten ?? '—'} <span className="note">{x.sellSource ?? ''}</span></td><td>{x.rule ?? '—'}</td><td className="num mono">{n0(x.sessions)}</td><td className="num mono">{n0(x.positionLots)}</td><td className="mono">{when(x.writtenAt)}</td><td>{x.flags.map((f) => <span key={f} className="pill warn">{f}</span>)}</td></tr>)}
@@ -162,7 +163,7 @@ export function HuntersView({ site }: { site: string }): JSX.Element {
           </div>
           <p className="note" style={{ marginTop: 12 }}>The prices at a hunt's trigger and the profit computed from them are market data and are not read. A hunt is shown as what was done: side and lots.</p>
         </>
-      ) : <p className="note">Loading…</p>}
+      ) : r.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }
@@ -215,9 +216,9 @@ export function RollsView({ site }: { site: string }): JSX.Element {
                 </tbody></table></div>
             </section>
           </div>
-          <p className="note" style={{ marginTop: 12 }}>The inputs of a pair's fair value are market prices and are not read. What is shown is which pair is saved, which version the engine applied, and whether the day's checks passed{d.checks.value ? ` (checks of ${d.checks.value.sessionDay ?? '—'}, block ${d.checks.value.blockEnforced ? 'enforced' : 'not enforced'})` : ''}.</p>
+          <p className="note" style={{ marginTop: 12 }}>The inputs of a pair's fair value are market prices and are not read. What is shown is which pair is saved, which version the engine applied, and whether the day's checks passed{d.checks.value ? ` (checks of ${d.checks.value.sessionDay ?? '—'}, block ${tri(d.checks.value.blockEnforced, 'enforced', 'not enforced')})` : ''}.</p>
         </>
-      ) : <p className="note">Loading…</p>}
+      ) : r.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }
@@ -257,7 +258,7 @@ export function VolBotView({ site }: { site: string }): JSX.Element {
               <PartHead title="Quoting obligation" stamp={d.regulation.stamp} error={d.regulation.error} now={now}>{reg ? reg.available === false ? <span className="pill off">not available</span> : <span className="note"> · {reg.cards.filter((c) => c.enabled && c.compliantNow === false).length} not compliant now</span> : null}</PartHead>
               <div className="scroll" style={{ maxHeight: 280 }}><table className="tbl" data-table="regulation"><thead><tr><th>Instrument</th><th>Seat</th><th>Now</th><th>Spread</th><th>Amount</th><th className="num">Out (s)</th></tr></thead>
                 <tbody>
-                  {(reg?.cards ?? []).map((x) => <tr key={x.id}><td><b>{x.symbol ?? x.id}</b></td><td>{seatName(x.seat)}</td><td>{!x.enabled ? <span className="pill off">off</span> : !x.inSession ? <span className="pill off">out of session</span> : <OnOff on={x.compliantNow} yes="compliant" no="NOT compliant" />}</td><td>{x.spread ?? '—'}</td><td>{x.amount ?? '—'}</td><td className="num mono">{n0(x.outSeconds)}</td></tr>)}
+                  {(reg?.cards ?? []).map((x) => <tr key={x.id}><td><b>{x.symbol ?? x.id}</b></td><td>{seatName(x.seat)}</td><td>{x.enabled === false ? <span className="pill off">off</span> : x.enabled !== true ? <span className="pill off">not read</span> : x.inSession === false ? <span className="pill off">out of session</span> : x.inSession !== true ? <span className="pill off">session not read</span> : <OnOff on={x.compliantNow} yes="compliant" no="NOT compliant" />}</td><td>{x.spread ?? '—'}</td><td>{x.amount ?? '—'}</td><td className="num mono">{n0(x.outSeconds)}</td></tr>)}
                   {(reg?.cards ?? []).length === 0 ? none(d.regulation.stamp.at !== null, 6, reg?.available === false ? `Not available: ${reg.reason ?? ''}` : 'No obligation is watched.') : null}
                 </tbody></table></div>
               {reg && reg.events.length > 0 ? <div className="bd note">{reg.events.slice(0, 6).map((e, i) => <div key={i}>{time(e.at)} · {e.symbol} · {seatName(e.seat)} · {e.event} · {e.severity}</div>)}</div> : null}
@@ -265,7 +266,7 @@ export function VolBotView({ site }: { site: string }): JSX.Element {
           </div>
           <p className="note" style={{ marginTop: 12 }}>{d.volbot.stamp.at === null ? 'Not read.' : `Read ${age(d.volbot.stamp.at, now)}.`} A manual fair value and the lines VolBot bids at are prices and are not read.</p>
         </>
-      ) : <p className="note">Loading…</p>}
+      ) : r.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }

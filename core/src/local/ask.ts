@@ -9,7 +9,8 @@ import type { SessionHost } from './sessions.js';
 export function askAccount(accounts: AccountManager, host: SessionHost, chatsOn: (id: AccountId) => number = () => 0): { account: string; label: string } | { error: string } {
   const all = accounts.list();
   if (!all.some((a) => a.connected)) return { error: 'No Claude account is connected. Connect one on the Accounts page; a question needs it.' };
-  const fit = all.filter((a) => a.connected && effective(a.usage.sevenDay) < WEEKLY_STOP && effective(a.usage.fiveHour) < 100);
+  // An account whose login Claude Code calls ended would only answer "log in": it is not asked.
+  const fit = all.filter((a) => a.connected && a.login.state !== 'ended' && effective(a.usage.sevenDay) < WEEKLY_STOP && effective(a.usage.fiveHour) < 100);
   if (fit.length === 0) return { error: 'Every connected account is at its limit.' };
   fit.sort((a, b) => effective(a.usage.sevenDay) - effective(b.usage.sevenDay) || effective(a.usage.fiveHour) - effective(b.usage.fiveHour) || a.id.localeCompare(b.id));
   const free = fit.find((a) => host.inUse(a.id) === 0 && chatsOn(a.id) === 0);

@@ -604,3 +604,14 @@ test('audit 4: the wire client does not take what a server said unasked as the a
   });
   if (!ran) ctx.skip(SKIP);
 });
+
+test('audit 2026-12-16: a connection that neither completes nor is refused ends at the time limit, and is not waited for after that', async () => {
+  // A socket whose connect never calls back and never fails: a lane that takes the connection and says nothing.
+  const { Socket } = await import('node:net');
+  class Mute extends Socket { override connect(): this { return this; } }
+  const s = new PgSession(TARGET, { ...OPTS, timeoutMs: 150, socket: () => new Mute() });
+  const t0 = Date.now();
+  await assert.rejects(s.connect(), (e) => e instanceof PgError && e.kind === 'timeout');
+  assert.ok(Date.now() - t0 < 2000, 'the connect was waited for beyond its limit');
+  assert.equal(s.open, false);
+});

@@ -80,6 +80,7 @@ export function AccountsPage({ data, error, reload }: { data: Accounts | null; e
   const now = useRealNow(5000);
   const [conn, setConn] = useState<SessionRec | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [closeMsg, setCloseMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
   // A login terminal that was left open (another page, a reload, a lock) is taken up again, so it can be used or closed.
@@ -95,7 +96,13 @@ export function AccountsPage({ data, error, reload }: { data: Accounts | null; e
   };
   const check = (): void => { setChecking(true); setMsg(null); api.checkAccounts().then(() => { reload(); }, fail).finally(() => { setChecking(false); }); };
   const close = (): void => {
-    if (conn) api.action(conn.id, 'stop').catch(() => { /* already ended */ }).finally(() => { setConn(null); reload(); });
+    if (!conn) return;
+    setCloseMsg(null);
+    // A stop that did not reach the Core leaves the terminal running: its card stays, so it can be closed again. A session the Core no longer knows is gone.
+    api.action(conn.id, 'stop').then(() => { setConn(null); setCloseMsg(null); }, (e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) { setConn(null); return; }
+      setCloseMsg(`The login terminal was not closed: ${e instanceof ApiError ? e.message : 'the Core did not answer'}. It may still be running.`);
+    }).finally(() => { reload(); });
   };
   return (
     <>
@@ -111,11 +118,12 @@ export function AccountsPage({ data, error, reload }: { data: Accounts | null; e
             forModel={data?.recommendedFor && data.recommendedFor.account === a.id && data.recommendedFor.account !== data.recommended ? data.recommendedFor.model : null}
             onConnect={() => { connect(a.id); }} onRename={(label) => { api.setLabel(a.id, label).then(reload, fail); }} />
         ))}
-        {!data && <div className="bd note">Loading…</div>}
+        {!data && !error && <div className="bd note">Loading…</div>}
       </div>
       {conn && (
         <div className="card" ref={termCard} style={{ marginTop: 16 }}>
           <div className="hd"><h2>{conn.title}</h2><span className="sp" /><button className="tbtn" onClick={close}>Close terminal</button></div>
+          {closeMsg && <div className="bd err" role="alert">{closeMsg}</div>}
           <div className="bd note">This is Claude Code itself, started in this account's own folder. Log in once: choose the subscription login, open the link it prints in your browser, and paste the code back here. When it greets you, type <span className="mono">/exit</span> or press Close.</div>
           <div style={{ height: 'min(56dvh, 520px)', display: 'grid' }}><Term id={conn.id} onExit={() => { reload(); }} /></div>
         </div>

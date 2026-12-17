@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, effective, type Accounts, type ChatItem, type ChatSource, type ChatSummary, type ChatTool } from './api';
+import { ApiError, api, type Accounts, type ChatItem, type ChatSource, type ChatSummary, type ChatTool } from './api';
+import { pct } from './format';
 import { useChat } from './hooks';
 import { DeskLine, Markdown } from './Markdown';
 
@@ -268,7 +269,7 @@ function Composer({ chat, disabled, onError }: { chat: ChatSummary; disabled: st
   // The first press asks Claude Code to stop the turn. If it does not, the second ends the process; the chat and its history stay.
   const [asked, setAsked] = useState(false);
   useEffect(() => { if (!working) setAsked(false); }, [working]);
-  const stop = (): void => { api.chatAction(chat.id, asked ? 'stop' : 'interrupt').catch(() => { /* the state shows by itself */ }); setAsked(true); };
+  const stop = (): void => { const end = asked; api.chatAction(chat.id, end ? 'stop' : 'interrupt').catch((e: unknown) => { onError(`${end ? 'The process was not ended' : 'The turn was not stopped'}: ${e instanceof ApiError ? e.message : 'the Core did not answer'}.`); }); setAsked(true); };
   const commands = text.startsWith('/') && !text.includes(' ') ? (chat.info.commands ?? []).filter((c) => c.startsWith(text.slice(1))).slice(0, 8) : [];
   return (
     <div className="composer">
@@ -360,7 +361,7 @@ export function ChatWindow({ id, accounts, onGone, back }: { id: string; account
         <label className="pick">Approval<select aria-label="Approval" value={chat.permission} onChange={(e) => { act('permission', e.target.value); }}>{chat.permissions.map((p) => <option key={p} value={p}>{p === 'manual' ? 'ask me' : p === 'acceptEdits' ? 'accept edits' : p === 'plan' ? 'plan first' : 'automatic'}</option>)}</select></label>
         <label className="pick">Account<select aria-label="Account" value={chat.auto ? 'auto' : chat.account} disabled={working} title={working ? 'An account is changed between turns' : 'Automatic: the account with the most room, moving on when a limit is reached'} onChange={(e) => { act('account', e.target.value); }}>
           <option value="auto">Automatic · now {chat.accountLabel}</option>
-          {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {Math.round(effective(a.usage.sevenDay))} %</option>)}
+          {connected.map((a) => <option key={a.id} value={a.id}>{a.label} · 7-day {pct(a.usage.sevenDay)}</option>)}
         </select></label>
         <button className="tbtn" title="Save this chat as a text file on this PC" disabled={items.length === 0} onClick={() => { exportChat(chat, items); }}>Export</button>
         <button className="tbtn" title="Removes the chat from this list. Claude Code's own history file stays." onClick={() => { if (confirm('Forget this chat? It is removed from the list.')) act('forget', undefined, onGone); }}>Forget</button>
