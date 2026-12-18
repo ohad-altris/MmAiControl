@@ -99,6 +99,35 @@ export interface ChatRecord {
   /** True once Claude Code has finished a turn of it, so the next start is a resume. */
   started: boolean;
   costUsd: number;
+  /** True once the title is a person's (given when the chat was made, or by a rename) or the chat has named itself: it is then never changed by the Core. */
+  named: boolean;
+}
+
+/** The desk commands, in words: a chat that opens with one is called by it. */
+const DESK_TITLES: Readonly<Record<string, string>> = { brief: 'Desk brief', handover: 'Handover', eod: 'End of day', seat: 'Seat', incident: 'Incident', explain: 'Explain' };
+const AUTO_TITLE = 60;
+const defaultTitle = (mode: ChatMode, repo: unknown): string => (mode === 'dev' ? `${String(repo)} chat` : 'Desk chat');
+
+/**
+ * The title a chat gives itself from the first message a person sends: its first line, at most 60 characters, cleaned
+ * like every title. A desk command gives its name in words; any other command, and a line the scrub withholds, gives nothing.
+ */
+export function titleFrom(message: string, scrub: (text: string) => string): string {
+  const lines = message.split('\n');
+  const at = lines.findIndex((l) => l.trim());
+  // A first line the scrub withholds, alone or because of the lines around it, names nothing.
+  if (at < 0 || scrub(message).split('\n')[at] !== lines[at]) return '';
+  const line = (lines[at] as string).replace(/\s+/g, ' ').trim();
+  let words = line;
+  if (line.startsWith('/')) {
+    const m = /^\/([a-z]{1,20})(?: (.+))?$/.exec(line);
+    const name = m ? DESK_TITLES[m[1] as string] : undefined;
+    if (!name) return '';
+    words = m?.[2] ? `${name}: ${m[2]}` : name;
+  }
+  const safe = scrub(words);
+  if (safe !== words) return '';
+  return cleanTitle(cleanTitle(safe).slice(0, AUTO_TITLE));
 }
 
 interface Live {
@@ -225,6 +254,8 @@ export class ChatHost {
           id, mode, repo: mode === 'dev' ? (r['repo'] as Repo) : null, title: cleanTitle(r['title']) || 'Chat', account: r['account'],
           accounts: (Array.isArray(r['accounts']) ? r['accounts'] : []).filter(isAccountId).slice(-12), auto: r['auto'] !== false, model, effort: EFFORTS.find((e) => e === r['effort']) ?? DEFAULT_EFFORT[mode], permission,
           by: str(r['by'], 80), createdAt: str(r['createdAt'], 40), lastActiveAt: str(r['lastActiveAt'], 40), started: r['started'] === true, costUsd: num(r['costUsd']) ?? 0,
+          // A list written before chats named themselves: a chat that has had a turn, or has a title of its own, keeps its title.
+          named: typeof r['named'] === 'boolean' ? r['named'] : r['started'] === true || (cleanTitle(r['title']) || 'Chat') !== defaultTitle(mode, r['repo']),
         };
         this.chats.set(id, this.fresh(rec, false));
       }
@@ -417,9 +448,10 @@ export class ChatHost {
     // With no account that has room, one whose login stands comes before one whose login ended.
     const account = auto ? this.best(null, model) ?? this.connected().find((a) => this.o.accounts.get(a).login.state !== 'ended') ?? this.connected()[0] ?? 'a1' : (input.account as AccountId);
     const at = new Date(this.now()).toISOString();
+    const given = cleanTitle(typeof input.title === 'string' ? this.o.scrub(input.title) : input.title);
     const rec: ChatRecord = {
-      id: randomUUID(), mode, repo: mode === 'dev' ? (input.repo as Repo) : null, title: cleanTitle(typeof input.title === 'string' ? this.o.scrub(input.title) : input.title) || (mode === 'dev' ? `${String(input.repo)} chat` : 'Desk chat'),
-      account, accounts: [account], auto, model, effort: DEFAULT_EFFORT[mode], permission, by: by.slice(0, 80), createdAt: at, lastActiveAt: at, started: false, costUsd: 0,
+      id: randomUUID(), mode, repo: mode === 'dev' ? (input.repo as Repo) : null, title: given || defaultTitle(mode, input.repo),
+      account, accounts: [account], auto, model, effort: DEFAULT_EFFORT[mode], permission, by: by.slice(0, 80), createdAt: at, lastActiveAt: at, started: false, costUsd: 0, named: given !== '',
     };
     const c = this.fresh(rec, true);
     this.chats.set(rec.id, c);
@@ -579,6 +611,8 @@ export class ChatHost {
     if (!c.proc) this.launch(c);
     // What goes to Claude Code is what the chat keeps: a line with a crude price is not forwarded either.
     const safe = this.o.scrub(text);
+    // A chat nobody named is called by the first message a person sends. A person's title is never changed.
+    if (!c.rec.named) { const t = titleFrom(text, this.o.scrub); if (t) { c.rec.title = t; c.rec.named = true; } }
     this.add(c, 'user', null, safe, { by: by.slice(0, 80) });
     c.lastText = safe; c.retried = false; c.tried = new Set();
     this.put(c, safe);
@@ -642,7 +676,7 @@ export class ChatHost {
       case 'rename': {
         const t = cleanTitle(typeof value === 'string' ? this.o.scrub(value) : value);
         if (!t) throw new SessionError(400, 'a title is 1 to 80 characters');
-        c.rec.title = t;
+        c.rec.title = t; c.rec.named = true;
         break;
       }
       case 'model': {

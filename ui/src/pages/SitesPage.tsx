@@ -1,6 +1,7 @@
-import { api, type Estate, type SiteDetail } from '../api';
-import { usePoll, useNow } from '../hooks';
-import { NoSource, OnOff, SITE_NAME, Spark, Tabs, V, VO, Verdict, age, n0, price, time } from '../live';
+import { Fragment, useEffect } from 'react';
+import { api, type Estate, type SiteDetail, type TaskView } from '../api';
+import { usePoll, useNow, useStored } from '../hooks';
+import { Find, NoSource, OnOff, PageHead, SITE_NAME, Spark, Tabs, V, VO, Verdict, age, n0, price, seatName, time, useSort } from '../live';
 
 const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
 const LOTS_SHOWN = 60;
@@ -21,13 +22,9 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
   const shownLots = Math.min(lots.length, LOTS_SHOWN);
   return (
     <>
-      <div className="row" style={{ marginBottom: 12 }}>
-        <Verdict v={d.verdict} /><span className="note"><VO stamp={d.hostStamp} now={now}>{d.host ?? 'host not read'}{d.uptime ? ` · ${d.uptime}` : ''}</VO></span>
-      </div>
       {d.verdict === 'not reachable' && <p className="banner2">This PC has not reached this box since the application started, so nothing below was read: {d.link.detail}.</p>}
       {d.verdict === 'link failed' && <p className="banner2 warn">The link to this box could not be opened, so nothing below is current: {d.link.detail}.{d.link.retryInS !== null ? ` Trying again in ${d.link.retryInS} s.` : ''}</p>}
-      <div className="grid2">
-        <section className="card">
+      <section className="card">
           <div className="hd"><h2>Services</h2></div>
           <table className="tbl">
             <thead><tr><th>Service</th><th>Health</th><th className="num">Answer</th><th>Build</th><th>Checks</th><th>Latency, last hour</th></tr></thead>
@@ -51,7 +48,8 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
             {master ? <>Master is <span className="mono">{master.sha.slice(0, 9)}</span> in the local MarketMaking clone, as of its last fetch {age(master.asOf, now)}. The application never fetches it.</> : 'Master is not known: the local MarketMaking clone was not found.'}
             {d.buildsDiffer ? <span className="pill warn">services on this box run different builds</span> : null}
           </div>
-        </section>
+      </section>
+      <div className="grid2 top" style={{ marginTop: 16 }}>
         <section className="card">
           <div className="hd"><h2>Box</h2></div>
           <div className="bd"><dl className="kv">
@@ -75,8 +73,7 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
             <dt>Price pins</dt><dd><VO stamp={d.pinsStamp} now={now}>{d.pins === null || d.pins === undefined ? <span className="pill off">not read</span> : `${d.pins} set by operators`}</VO></dd>
           </dl></div>
         </section>
-      </div>
-      <div className="grid2" style={{ marginTop: 16 }}>
+        <div className="stackcol">
         <section className="card">
           <div className="hd"><h2>Link from this PC</h2><span className="sp" /><span className="note">{d.link.phase === 'up' ? `up · ${d.link.rttMs ?? '?'} ms now` : d.link.detail}</span></div>
           <div className="bd">
@@ -87,47 +84,100 @@ function Detail({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
         <section className="card">
           <div className="hd"><h2>Unhedged lots</h2><span className="sp" /><span className="note">{notRead ? <span className="pill off">not read</span> : <>{lotCount} open{lotCount > shownLots ? ` · showing ${shownLots} of ${lotCount}` : ''}{d.unhedgedStamp?.stale ? <> <span className="pill warn">stale · {age(d.unhedgedStamp.at, now)}</span></> : null}</>}</span></div>
           {lots.length === 0 ? <div className="bd note">{notRead ? 'Not read.' : lotCount > 0 ? `${lotCount} open; the lots themselves were not sent.` : d.unhedgedStamp || d.unhedged === 0 ? 'None open when it was last read.' : 'None open, or not read.'}</div> : (
-            <div className="scroll" style={{ maxHeight: 190 }}><table className="tbl">
+            <div className="scroll" style={{ maxHeight: 320 }}><table className="tbl">
               <thead><tr><th>Opened</th><th>Quoter</th><th className="num">Qty</th><th className="num">Price</th><th>Reason</th></tr></thead>
               <tbody>{lots.slice(0, LOTS_SHOWN).map((u) => <tr key={u.id}><td className="mono">{u.openedAt ? new Date(u.openedAt).toISOString().slice(0, 10) : '—'}</td><td>{u.quoter ?? u.symbol ?? '—'}</td><td className="num mono">{u.qty}</td><td className="num mono">{price(u.price)}</td><td className="note">{u.reason ?? ''}</td></tr>)}</tbody>
             </table></div>
           )}
         </section>
+        </div>
       </div>
-      <section className="card" style={{ marginTop: 16 }}>
-        <div className="hd"><h2>What is read here, and how often</h2><span className="sp" /><span className="note">{d.collectors.ok} of {d.collectors.total - (d.collectors.notAsked ?? 0)} asked reads on time{d.collectors.notAsked ? ` · ${d.collectors.notAsked} not asked: they need the read-only login or the database password` : ''}</span></div>
-        <div className="scroll"><table className="tbl">
-          <thead><tr><th>Read</th><th>Tier</th><th>State</th><th className="num">Every</th><th className="num">Last answer</th><th>When</th><th className="num">Runs</th><th className="num">Failed</th></tr></thead>
-          <tbody>{d.tasks.map((t) => (
-            <tr key={t.id}>
-              <td className="mono">{t.what}</td><td>{t.tier}</td>
-              <td><span className={`pill ${taskClass(t.state)}`}>{t.state}</span>{t.lastResult && t.lastResult !== 'ok' ? <span className="note"> {t.lastResult}</span> : null}</td>
-              <td className="num mono">{t.intervalMs / 1000} s{t.intervalMs > t.baseMs ? <span className="note"> (set {t.baseMs / 1000} s)</span> : null}</td>
-              <td className="num mono">{t.lastMs === null ? '—' : `${t.lastMs} ms`}</td><td className="note">{t.lastAt === null ? 'not yet' : `${time(t.lastAt)} · ${age(t.lastAt, now)}`}</td><td className="num mono">{t.runs}</td><td className="num mono">{t.failures}</td>
-            </tr>
-          ))}
-          {d.replay ? <tr><td colSpan={8} className="note">The list of reads is about now and is not kept for a moment in the past. Return to now with the scrubber to see it.</td></tr> : null}</tbody>
-        </table></div>
-      </section>
+      <Reads d={d} now={now} />
     </>
   );
 }
 
+/** A read that is late, failing, slowed down or stopped. One that waits for its first answer, or is not asked, is neither a problem nor a good answer. */
+const isProblem = (t: TaskView, now: number): boolean => (t.state !== 'ok' && t.state !== 'not asked' && t.state !== 'waiting') || isLate(t, now);
+/** A read whose last answer is older than three of its periods: its state is that of the last time it was asked, and that was long ago. */
+const isLate = (t: TaskView, now: number): boolean => t.state === 'ok' && t.lastAt !== null && now - t.lastAt > 3 * t.intervalMs + 5000;
+
+function Reads({ d, now }: { d: SiteDetail; now: number }): JSX.Element {
+  const [all, setAll] = useStored('sites.reads.all', false);
+  const [find, setFind] = useStored<string>('sites.reads.find', '');
+  const total = d.tasks.length;
+  // While the site is not being read (paused, the link down, never reached), a state is that of the last time a read was asked: nothing is said of problems then.
+  const asking = d.verdict === 'up' || d.verdict === 'degraded' || d.verdict === 'no stack';
+  const shownAll = all || !asking;
+  const problems = d.tasks.filter((t) => isProblem(t, now)).length;
+  const waiting = d.tasks.filter((t) => t.state === 'waiting').length;
+  const notAsked = d.tasks.filter((t) => t.state === 'not asked').length;
+  const word = find.trim().toLowerCase();
+  const wanted = d.tasks.filter((t) => (shownAll || isProblem(t, now)) && (word === '' || t.what.toLowerCase().includes(word) || t.id.toLowerCase().includes(word)));
+  const sort = useSort<TaskView>(wanted, { read: (t) => t.what, state: (t) => t.state, every: (t) => t.intervalMs, ms: (t) => t.lastMs, when: (t) => t.lastAt, runs: (t) => t.runs, failed: (t) => t.failures });
+  // By tier, in the order the tiers come in the list; inside a tier, the order a person chose by a heading.
+  const tiers = [...new Set(d.tasks.map((t) => t.tier))];
+  return (
+    <section className="card" style={{ marginTop: 16 }} data-card="reads">
+      <div className="hd"><h2>What is read here, and how often</h2>
+        <Find value={find} onChange={setFind} label="Find a read" width={180} />
+        <button className="tbtn" aria-pressed={shownAll} disabled={!asking} onClick={() => { setAll(!all); }}>{shownAll ? 'Problems only' : `All ${total} reads`}</button>
+        <span className="sp" /><span className="note">{d.collectors.ok} of {d.collectors.total - (d.collectors.notAsked ?? 0)} asked reads on time{d.collectors.notAsked ? ` · ${d.collectors.notAsked} not asked: they need the read-only login or the database password` : ''}</span></div>
+      {d.replay ? <div className="bd note">The list of reads is about now and is not kept for a moment in the past. Return to now with the scrubber to see it.</div> : total === 0 ? <div className="bd note">No read is listed for this site.</div> : (
+        <>
+          <div className="bd note" data-reads-count>
+            {!asking ? `The reads of this site are not being asked now (${d.verdict}): each state below is that of the last time the read was asked` : problems === 0 ? `None of the ${total} reads has a problem` : `${problems} of ${total} reads ${problems === 1 ? 'has' : 'have'} a problem (failing, slow, slowed down, stopped, or not answered for three of its periods)`}{waiting > 0 ? ` · ${waiting} wait${waiting === 1 ? 's' : ''} for a first answer` : ''}{notAsked > 0 ? ` · ${notAsked} not asked` : ''}.
+            {shownAll ? ' Every read is listed.' : problems === 0 ? ` No row is listed: "All ${total} reads" shows every read with its rate.` : ` Only those are listed: "All ${total} reads" shows the others.`}
+            {word !== '' ? ` Find "${find.trim()}" leaves ${wanted.length}.` : ''}
+          </div>
+          {sort.rows.length > 0 ? (
+            <div className="scroll"><table className="tbl" data-table="reads">
+              <thead><tr>{sort.th('read', 'Read')}{sort.th('state', 'State')}{sort.th('every', 'Every', 'num')}{sort.th('ms', 'Last answer', 'num')}{sort.th('when', 'When')}{sort.th('runs', 'Runs', 'num')}{sort.th('failed', 'Failed', 'num')}</tr></thead>
+              <tbody>{tiers.map((tier) => {
+                const rows = sort.rows.filter((t) => t.tier === tier);
+                if (rows.length === 0) return null;
+                return (
+                  <Fragment key={tier}>
+                    <tr className="grouprow"><th colSpan={7} scope="colgroup">{tier} <span className="note">· {rows.length} of {d.tasks.filter((t) => t.tier === tier).length} reads of this tier</span></th></tr>
+                    {rows.map((t) => (
+                      <tr key={t.id}>
+                        <td className="mono">{t.what}{t.id.startsWith('book:') ? <span className="note"> · book {seatName(t.id.slice(5))}</span> : null}</td>
+                        <td><span className={`pill ${taskClass(t.state)}`}>{t.state}</span>{t.lastResult && t.lastResult !== 'ok' ? <span className="note"> {t.lastResult}</span> : null}</td>
+                        <td className="num mono">{t.intervalMs / 1000} s{t.intervalMs > t.baseMs ? <span className="note"> (set {t.baseMs / 1000} s)</span> : null}</td>
+                        <td className="num mono">{t.lastMs === null ? '—' : `${t.lastMs} ms`}</td><td className="note">{t.lastAt === null ? 'not yet' : `${time(t.lastAt)} · ${age(t.lastAt, now)}`}</td><td className="num mono">{t.runs}</td><td className="num mono">{t.failures}</td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                );
+              })}</tbody>
+            </table></div>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+const isSite = (s: string | null): s is string => SITES.some(([x]) => x === s);
+
 export function SitesPage({ estate, selected }: { estate: Estate | null; selected: string | null }): JSX.Element {
-  const site = SITES.some(([s]) => s === selected) ? (selected as string) : 'aur';
+  // The site of the address; when it names none, the site a person last chose on any page.
+  const [last, setLast] = useStored<string>('site', 'aur');
+  const site = isSite(selected) ? selected : isSite(last) ? last : 'aur';
+  useEffect(() => { if (isSite(selected) && selected !== last) setLast(selected); }, [selected, last, setLast]);
   const now = useNow(1000);
   const detail = usePoll(() => api.site(site), 3000, true, site);
+  const d = detail.data && detail.data.site === site ? detail.data : null;
   return (
     <>
-      <h1>Sites</h1>
-      <p className="sub">One box at a time: its services, its build against master, its clock, the link from this PC, and every read the application makes there.</p>
-      <NoSource source={estate?.source ?? 'live'} paused={estate?.paused ?? false} />
-      <div className="row" style={{ marginBottom: 12 }}>
+      <PageHead title="Sites" about={<p>One box at a time: its services, its build against master, its clock, the link from this PC, and every read the application makes there. The reads are listed by tier; at first only those with a problem (late, failing, slowed down or stopped). A seat's own book is named beside its read; for the other reads the list does not carry which book is asked.</p>}>
         <Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/sites/${s}`; }} />
         <span className="note">{SITE_NAME[site]}</span>
-      </div>
+        {d ? <><Verdict v={d.verdict} /><span className="note"><VO stamp={d.hostStamp} now={now}>{d.host ?? 'host not read'}{d.uptime ? ` · ${d.uptime}` : ''}</VO></span></> : null}
+      </PageHead>
+      <NoSource source={estate?.source ?? 'live'} paused={estate?.paused ?? false} />
       {detail.error && <p className="err" role="alert">{detail.error}</p>}
-      {detail.data && detail.data.site === site ? <Detail d={detail.data} now={now} /> : detail.error ? null : <p className="note">Loading…</p>}
+      {d ? <Detail d={d} now={now} /> : detail.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }

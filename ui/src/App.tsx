@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, ty
 import { ApiError, api, getToken, onLocked, type Accounts, type Estate, type IncidentSummary, type Me } from './api';
 import { SEV_MARK, noneOpen, noneOpenShort, watchNote } from './incidents';
 import { clock, curfewIn, pct } from './format';
-import { useHash, usePoll, useRealNow, useReplay } from './hooks';
+import { typing, useHash, usePoll, useRealNow, useReplay, useStored } from './hooks';
 import { Scrubber } from './Scrubber';
 import { AccountsPage } from './pages/AccountsPage';
 import { ChatPage } from './pages/ChatPage';
@@ -71,20 +71,23 @@ function Login({ onDone }: { onDone: (me: Me) => void }): JSX.Element {
   );
 }
 
-function Rail({ page, incidents }: { page: string; incidents: IncidentSummary | null }): JSX.Element {
+function Rail({ page, incidents, small, onSmall }: { page: string; incidents: IncidentSummary | null; small: boolean; onSmall: (v: boolean) => void }): JSX.Element {
   const nav = useRef<HTMLElement>(null);
   useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [page]);
   return (
     <nav className="rail" aria-label="Pages" ref={nav}>
+      <button className="railfold" aria-pressed={small} aria-label={small ? 'Open the navigation: show the names of the pages' : 'Roll the navigation up to its icons'} title={small ? 'Show the names (Alt+R)' : 'Roll up to icons (Alt+R)'} onClick={() => { onSmall(!small); }}><span aria-hidden="true">{small ? '»' : '«'}</span><span className="lab">Roll up</span></button>
       {PAGES.map((p, i) => p === 'sep' ? <div className="sep" key={`s${i}`} /> : (
-        <a key={p.id} href={`#/${p.id}`} aria-current={p.id === page ? 'page' : undefined} className={p.iteration ? 'later' : undefined}>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d={p.icon} /></svg><span>{p.label}</span>{p.iteration && <span className="it" title={`Arrives in iteration ${p.iteration}`}>{p.iteration}</span>}
+        <a key={p.id} href={`#/${p.id}`} aria-current={p.id === page ? 'page' : undefined} className={p.iteration ? 'later' : undefined} title={small ? p.label : undefined}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d={p.icon} /></svg><span className="lab">{p.label}</span>{p.iteration && <span className="it" title={`Arrives in iteration ${p.iteration}`}>{p.iteration}</span>}
           {p.id === 'incidents' && incidents && incidents.open > 0 ? <span className={`it open sev-${incidents.worst ?? 'low'}`} title={`${incidents.open} open when the Watcher last judged, the worst ${incidents.worst ?? ''}`} aria-label={`${incidents.open} open, the worst ${incidents.worst ?? ''}`}><span aria-hidden="true">{SEV_MARK[incidents.worst ?? 'low']}</span>{incidents.open}</span> : null}
         </a>
       ))}
     </nav>
   );
 }
+
+interface ViewState { focus: boolean; setFocus: (v: boolean) => void; rail: boolean; setRail: (v: boolean) => void; dense: boolean; setDense: (v: boolean) => void }
 
 function chipClass(verdict: string): string {
   if (verdict === 'up') return 'up';
@@ -127,8 +130,19 @@ function IncidentChip({ s, error }: { s: IncidentSummary | null; error: string |
   );
 }
 
-function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, onLock, reloadEstate }: { me: Me; estate: Estate | null; estateError: string | null; accounts: Accounts | null; incidents: IncidentSummary | null; incidentsError: string | null; onLock: () => void; reloadEstate: () => void }): JSX.Element {
+function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, onLock, reloadEstate, view }: { me: Me; estate: Estate | null; estateError: string | null; accounts: Accounts | null; incidents: IncidentSummary | null; incidentsError: string | null; onLock: () => void; reloadEstate: () => void; view: ViewState }): JSX.Element {
   const now = useRealNow();
+  const [clocks, setClocks] = useState(false);
+  const [menu, setMenu] = useState(false);
+  // A panel of the bar closes on Escape and on a press anywhere else.
+  useEffect(() => {
+    if (!clocks && !menu) return;
+    // The focus goes back to the button that opened the panel, not to the top of the page.
+    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { document.querySelector<HTMLElement>('.top .popbtn[aria-expanded="true"]')?.focus(); setClocks(false); setMenu(false); } };
+    const out = (e: PointerEvent): void => { if (!(e.target as HTMLElement).closest('.pop,.popbtn')) { setClocks(false); setMenu(false); } };
+    addEventListener('keydown', key, true); addEventListener('pointerdown', out, true);
+    return () => { removeEventListener('keydown', key, true); removeEventListener('pointerdown', out, true); };
+  }, [clocks, menu]);
   const rec = accounts?.accounts.find((a) => a.id === accounts.recommended);
   return (
     <header className="top">
@@ -141,13 +155,48 @@ function TopBar({ me, estate, estateError, accounts, incidents, incidentsError, 
       ))}
       {/* Before the clocks: when the bar is too narrow for everything, it is a clock that is covered, not an incident. */}
       <IncidentChip s={incidents} error={incidentsError} />
-      <span className="clk lg">Israel <span>{clock(now, 'Asia/Jerusalem')}</span><span className="xl2"> · UTC <span>{clock(now, 'UTC')}</span></span><span className="xl"> · Chicago <span>{clock(now, 'America/Chicago')}</span> · New York <span>{clock(now, 'America/New_York')}</span></span></span>
-      <span className="clk xl" title="The New York quoter curfew is 22:49 Israel time (record QUOTECURFEW-0917). This is a clock, not a reading from the estate.">NY curfew in <span>{curfewIn(now)}</span></span>
+      {/* One clock on the bar; the other places and the curfew open from it, so the bar is one row. */}
+      <span className="popwrap lg">
+        <button className="clk popbtn" aria-expanded={clocks} aria-controls={clocks ? 'clocks' : undefined} title="The other clocks and the New York curfew" onClick={() => { setClocks(!clocks); setMenu(false); }}>Israel <span>{clock(now, 'Asia/Jerusalem')}</span> <span aria-hidden="true">▾</span></button>
+        {clocks ? (
+          <div className="pop" id="clocks" role="group" aria-label="Clocks">
+            <dl className="kv">
+              <dt>Israel</dt><dd className="mono">{clock(now, 'Asia/Jerusalem')}</dd>
+              <dt>UTC</dt><dd className="mono">{clock(now, 'UTC')}</dd>
+              <dt>Chicago</dt><dd className="mono">{clock(now, 'America/Chicago')}</dd>
+              <dt>New York</dt><dd className="mono">{clock(now, 'America/New_York')}</dd>
+              <dt>NY curfew in</dt><dd className="mono">{curfewIn(now)}</dd>
+            </dl>
+            <p className="note">The New York quoter curfew is 22:49 Israel time (record QUOTECURFEW-0917). These are clocks, not readings from the estate.</p>
+          </div>
+        ) : null}
+      </span>
       <span className="sp" />
       <span className="right">
         {estate && <Collection estate={estate} reload={reloadEstate} />}
-        {rec && <a href="#/accounts" className="chip xl" style={{ textDecoration: 'none', color: 'var(--mut)' }} title="The account with the most room this week">Next: {rec.label} · {pct(rec.usage.sevenDay)}</a>}
-        <span className="clk">{me.user}</span>
+        {rec && <a href="#/accounts" className="chip xl nofocus" style={{ textDecoration: 'none', color: 'var(--mut)' }} title="The account with the most room this week">Next: {rec.label} · {pct(rec.usage.sevenDay)}</a>}
+        <span className="popwrap">
+          <button className="tbtn popbtn" aria-expanded={menu} aria-controls={menu ? 'viewmenu' : undefined} data-view-menu onClick={() => { setMenu(!menu); setClocks(false); }}>{view.focus ? 'Focus view' : 'View'} <span aria-hidden="true">▾</span></button>
+          {menu ? (
+            <div className="pop right" id="viewmenu" role="group" aria-label="View">
+              <label className="check"><input type="checkbox" checked={view.focus} onChange={(e) => { view.setFocus(e.target.checked); }} /> Focus view: the most room for the page</label>
+              <label className="check"><input type="checkbox" checked={view.rail} disabled={view.focus} onChange={(e) => { view.setRail(e.target.checked); }} /> Navigation rolled up to icons</label>
+              <label className="check"><input type="checkbox" checked={view.dense} onChange={(e) => { view.setDense(e.target.checked); }} /> Compact rows in tables</label>
+              <h2>Keys</h2>
+              <dl className="kv keys">
+                <dt>Alt+Z</dt><dd>Focus view, on and off</dd>
+                <dt>Alt+R</dt><dd>Roll the navigation up or open it</dd>
+                <dt>Alt+C</dt><dd>The list of chats or sessions</dd>
+                <dt>Alt+N</dt><dd>A new chat</dd>
+                <dt>Alt+↑ Alt+↓</dt><dd>The question before and after, in a chat</dd>
+                <dt>/</dt><dd>The find box of a page, or the box of a chat</dd>
+                <dt>F6</dt><dd>Leave the terminal</dd>
+              </dl>
+              <p className="note">These choices are kept in this browser. Pause all collection, the sites and the incidents stay on the bar in every view.</p>
+            </div>
+          ) : null}
+        </span>
+        <span className="clk nofocus">{me.user}</span>
         <button className="tbtn" onClick={onLock}>Lock</button>
       </span>
     </header>
@@ -208,6 +257,26 @@ export function App(): JSX.Element {
   }, [me]);
 
   const loggedIn = me !== null;
+  // How the frame is laid out, as a person last chose it. Focus view rolls up everything that can roll; the bar keeps the sites, the incidents and the pause.
+  const [railSmall, setRail] = useStored('rail', false);
+  const [focus, setFocus] = useStored('focus', false);
+  const [dense, setDense] = useStored('dense', false);
+  useEffect(() => {
+    if (!me) return;
+    const on = (e: KeyboardEvent): void => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        // By the place of the key, so that it works on a Hebrew layout too; a key held down counts once.
+        if (e.repeat) return;
+        const k = e.code;
+        if (k === 'KeyZ') { e.preventDefault(); setFocus(!focus); } else if (k === 'KeyR') { e.preventDefault(); if (!focus) setRail(!railSmall); }
+        return;
+      }
+      // `/` goes to the find box of the page, or to the box of a chat, unless a person is typing somewhere.
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !typing(e)) { const box = document.querySelector<HTMLElement>('main [data-find], main textarea[aria-label="Message"]'); if (box) { e.preventDefault(); box.focus(); } }
+    };
+    addEventListener('keydown', on);
+    return () => { removeEventListener('keydown', on); };
+  }, [me, focus, railSmall, setFocus, setRail]);
   // Two readings of the estate: as it is now, for the top bar and the pause button, which are always about now;
   // and as it is at the moment the scrubber shows, for the pages. While the scrubber is at now they are the same call.
   const replay = useReplay();
@@ -231,9 +300,9 @@ export function App(): JSX.Element {
   // On a phone the rail is a scrolling bar: keep the current page's entry in view.
   // (Declared before the early returns above would break the hook order, so it lives in Rail.)
   return (
-    <div className={`app ${replay === null ? '' : 'replaying'}`}>
-      <TopBar me={me} estate={estateNow.data} estateError={estateNow.data ? estateNow.error : null} accounts={accounts.data} incidents={incidents.data} incidentsError={incidents.error} onLock={lock} reloadEstate={estateNow.reload} />
-      <Rail page={page} incidents={incidents.data} />
+    <div className={`app ${replay === null ? '' : 'replaying'}${railSmall || focus ? ' railmin' : ''}${focus ? ' focus' : ''}${dense ? ' dense' : ''}`}>
+      <TopBar me={me} estate={estateNow.data} estateError={estateNow.data ? estateNow.error : null} accounts={accounts.data} incidents={incidents.data} incidentsError={incidents.error} onLock={lock} reloadEstate={estateNow.reload} view={{ focus, setFocus, rail: railSmall, setRail, dense, setDense }} />
+      <Rail page={page} incidents={incidents.data} small={railSmall || focus} onSmall={(v) => { if (focus) setFocus(false); setRail(v); }} />
       <main className={flush ? 'flush' : undefined}>
         <ErrorBoundary key={page} at={`${hash}@${replay ?? 'now'}`}>
           {page === 'workbench' ? <WorkbenchPage accounts={accounts.data} reloadAccounts={accounts.reload} selected={hash.split('/')[1] ?? null} />
@@ -254,7 +323,7 @@ export function App(): JSX.Element {
             : <PlannedPage label={def?.label ?? 'Not a page'} iteration={def?.iteration ?? null} plan={def?.plan ?? 'There is no page with this name.'} />}
         </ErrorBoundary>
       </main>
-      <Scrubber page={page} />
+      <Scrubber page={page} focus={focus} />
     </div>
   );
 }

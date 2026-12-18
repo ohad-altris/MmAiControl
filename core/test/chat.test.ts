@@ -12,7 +12,7 @@ import { AskEngine, denyPatterns, reading, scrubChat } from '../src/ask/engine.j
 import { AccountManager } from '../src/local/accounts.js';
 import { askAccount } from '../src/local/ask.js';
 import { LoginThrottle, SessionStore, UserStore } from '../src/local/auth.js';
-import { ChatHost, MAX_MESSAGE, type Item, type Pipe, type PipeOptions } from '../src/local/chat.js';
+import { ChatHost, MAX_MESSAGE, titleFrom, type Item, type Pipe, type PipeOptions } from '../src/local/chat.js';
 import { BRIEF } from '../src/local/brief.js';
 import { estateTools } from '../src/local/mcp.js';
 import { spawnPipe } from '../src/local/proc.js';
@@ -545,6 +545,72 @@ test('the page reads a chat by what changed; the cap is shared with the terminal
   assert.match(seen, /--remote-control MM dangerously skip permissions rm rf\r?\n/);
   assert.ok(!/--dangerously/.test(seen));
   await host.stop(r.id);
+});
+
+test('a chat names itself from the first message a person sends: one line, 60 characters, scrubbed; a desk command by its name; a person\'s title always wins', async (ctx) => {
+  // The words alone, with no process.
+  assert.equal(titleFrom('  what   is open\tat aur?  \nand a second line', scrubChat), 'what is open at aur?');
+  assert.equal(titleFrom(`\n\n${'word '.repeat(40)}`, scrubChat).length <= 60, true);
+  assert.equal(titleFrom('x'.repeat(200), scrubChat), 'x'.repeat(60));
+  assert.deepEqual(['/brief', '/handover', '/eod', '/seat SP_SECTORS', '/incident 12', '/explain  feed-stale ', '/seat', '/incident'].map((m) => titleFrom(m, scrubChat)),
+    ['Desk brief', 'Handover', 'End of day', 'Seat: SP_SECTORS', 'Incident: 12', 'Explain: feed-stale', 'Seat', 'Incident']);
+  for (const m of ['/compact', '/model opus', '/', '/Brief', '/brief_extra']) assert.equal(titleFrom(m, scrubChat), '', m);
+  // A line that names crude with a number is withheld by the scrub: it names nothing, in a question or behind a desk command.
+  for (const m of ['CLF7 at 77.7 what now?', '/explain CLF7 at 77.7', 'CLF7:\n77.7']) {
+    const t = titleFrom(m, scrubChat);
+    assert.ok(!t.includes('77.7'), `a crude price in a title: ${t}`);
+  }
+  assert.equal(titleFrom('CLF7 at 77.7 what now?', scrubChat), '');
+  if (!need(ctx)) return;
+  const title = async (id: string): Promise<unknown> => (await view(id)).chat['title'];
+  // No title was given: the default, until the first message.
+  const id = make({});
+  assert.equal(await title(id), 'Desk chat');
+  await chat.send(id, 'plain hello,\nwith a second line', 'dev');
+  assert.equal(await title(id), 'plain hello,');
+  await ready(id, 1);
+  // Only the first message names it.
+  await chat.send(id, 'plain something else', 'dev');
+  await ready(id, 2);
+  assert.equal(await title(id), 'plain hello,');
+  assert.equal(((chat.list()['chats'] as Record<string, unknown>[]).find((c) => c['id'] === id) ?? {})['title'], 'plain hello,');
+  // It is kept with the list: another host reads the same title and does not name the chat again.
+  await chat.action(id, 'stop', null);
+  const again = new ChatHost(chatOptions);
+  assert.equal(((await again.poll(id, 0, 0)) as unknown as View).chat['title'], 'plain hello,');
+  assert.equal((JSON.parse(readFileSync(join(data, 'chats.json'), 'utf8')) as { chats: { id: string; named: boolean }[] }).chats.find((c) => c.id === id)?.named, true);
+  // A title a person gave when the chat was made is never changed.
+  const given = make({ title: 'mine' });
+  await chat.send(given, 'plain hello', 'dev');
+  assert.equal(await title(given), 'mine');
+  await ready(given, 1);
+  await chat.action(given, 'stop', null);
+  // A rename before the first message wins over it; a rename afterwards stays.
+  const renamed = make({});
+  await chat.action(renamed, 'rename', 'Desk chat');
+  await chat.send(renamed, 'plain hello', 'dev');
+  assert.equal(await title(renamed), 'Desk chat');
+  await ready(renamed, 1);
+  await chat.action(renamed, 'stop', null);
+  await chat.action(id, 'rename', 'the morning');
+  assert.equal(await title(id), 'the morning');
+  // A message whose first line is withheld leaves the default; the next one names the chat.
+  const hot = make({});
+  await chat.send(hot, 'CLF7 at 77.7 what now?', 'dev');
+  assert.equal(await title(hot), 'Desk chat');
+  await ready(hot, 1);
+  await chat.send(hot, 'plain second question', 'dev');
+  assert.equal(await title(hot), 'plain second question');
+  await ready(hot, 2);
+  await chat.action(hot, 'stop', null);
+  assert.ok(!JSON.stringify(chat.list()).includes('77.7'), 'a crude price is kept in a title');
+  // A development chat is named the same way.
+  const dev = String(chat.create({ mode: 'dev', repo: 'MmAiControl', account: 'a1' }, 'dev')['id']);
+  assert.equal(await title(dev), 'MmAiControl chat');
+  await chat.send(dev, 'plain hello to the repository', 'dev');
+  assert.equal(await title(dev), 'plain hello to the repository');
+  await ready(dev, 1);
+  for (const x of [id, given, renamed, hot, dev]) await chat.action(x, 'forget', null);
 });
 
 test('the list and the transcripts survive a restart of the Core; forgetting a chat removes both', async (ctx) => {

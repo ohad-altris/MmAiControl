@@ -328,7 +328,7 @@ Remote Desktop, which is how the owner views the application.
   wiring and accessibility, the desktop launcher, and what of the plan was left out and why) is in `docs/ITERATION_7_RESULTS.md`. The AI enhancement of
   2026-12-16 (thinking shown, the briefing and the form of an answer, 25 readings with past moments, the references, the desk
   commands, memory, what an answer rests on) is in `docs/AI_ENHANCEMENT_RESULTS_2026-12-16.md`; its plan is `docs/AI_ENHANCEMENT_PLAN_2026-12-16.md`. The full audit of 2026-12-16 (every area read, the
-  running application's own records, what was fixed and what was left) is in `docs/FULL_AUDIT_2026-12-16.md`.
+  running application's own records, what was fixed and what was left) is in `docs/FULL_AUDIT_2026-12-16.md`. The interface change of 2026-12-18 (room for the answers: drawers, focus view, every page) is in `docs/UI_FOCUS_RESULTS_2026-12-18.md`; its plan is `docs/UI_FOCUS_PLAN_2026-12-18.md`.
 
 ## Layout
 
@@ -468,6 +468,18 @@ to start when a lane port is already in use on this PC.
   name, every picture with a description. A table wider than its box scrolls inside it (the stylesheet does that for any box that
   holds a table). A load that is always about now passes `follows = false`. A reason is never only in a `title`.
 - The terminal takes every key; F6 leaves it. Do not take F6 away from the page.
+- The frame rolls up (since 2026-12-18, `docs/UI_FOCUS_RESULTS_2026-12-18.md`): the rail to icons, the list of chats and of sessions to a
+  drawer, the scrubber to one line on a page that is always about now (never while a past moment is shown), and focus view rolls
+  all of it. The site chips, the incidents chip and "Pause all collection" are never rolled away, in any view; the tour refuses a
+  page that loses the pause button in focus view. What a page explains folds behind "About this page" (`PageHead`): it is real
+  text, never only a tooltip. A choice of layout or filter is kept with `useStored` (this browser, no estate data).
+- A page head is `PageHead`; a page's main table takes the height that is left (`.fillpage`, `.fillcard`); a list that is filtered
+  or held says so beside it, and "no problem" or "reading" is said of a site only while it is being read now.
+- A finished turn of a chat folds its steps, never one that asks, failed or was refused, also inside an agent. What waits for a
+  person is in the bar above the message box. The end-to-end run measures the share of a 1920 x 1080 window an answer gets
+  (`var/e2e/tour/chat-share.json`) and fails under 45 %.
+- A new style goes into the file of its part: `shell.css` (the frame and shared parts), `chat.css`, `pages-estate.css`,
+  `pages-tools.css`; they load after `styles.css`.
 - Type and drawing (since the enhancement of 2026-12-15, `docs/UI_ENHANCEMENT_RESULTS_2026-12-15.md`): no text under 12 px and no
   fractional font size, on a page, the map or a chart (the tour refuses both). Sizes are 12, 13, 14, 15, 16, 18, 24 and 32 px; small
   mono text is weight 500. A chart is drawn at the width of its box (`useWidth` in `ui/src/hooks.ts`, `fit` on `Spark`), one unit

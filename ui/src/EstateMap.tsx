@@ -12,6 +12,7 @@
 // closed gateway a broken ring, a link that is down a broken line with a cross.
 import { useEffect, useRef, useState } from 'react';
 import type { Display, Estate, Pulse, SeatCard, SeatView, SiteView } from './api';
+import { Fold } from './live';
 
 export type Picked = { kind: 'site'; site: string } | { kind: 'seat'; site: string; group: string } | { kind: 'control' } | { kind: 'relay' } | { kind: 'venue'; site: string };
 interface Hit { x: number; y: number; w: number; h: number; pick: Picked; title: string; lines: string[] }
@@ -455,6 +456,9 @@ function drawMarks(g: CanvasRenderingContext2D, hits: readonly Hit[], marks: rea
   }
 }
 
+/** What stands around the map in the window: the top bar, the head of the page, the legend's heading and the scrubber. */
+const MAP_AROUND = 330;
+
 export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: Estate; selected: Picked | null; onSelect: (p: Picked | null) => void; marks?: readonly MapMark[] }): JSX.Element {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -474,11 +478,16 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const fit = (): void => { const w = Math.max(300, Math.floor(el.clientWidth)); setSize({ w, h: w < 720 ? 360 : 460 }); };
+    // The height follows the window: what is left under the bars of the page, between 460 and 720 px (a narrow map keeps 360).
+    const fit = (): void => {
+      const w = Math.max(300, Math.floor(el.clientWidth)); const h = w < 720 ? 360 : Math.max(460, Math.min(720, Math.floor(window.innerHeight) - MAP_AROUND));
+      setSize((was) => (was.w === w && was.h === h ? was : { w, h }));
+    };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    return () => { ro.disconnect(); };
+    addEventListener('resize', fit);
+    return () => { ro.disconnect(); removeEventListener('resize', fit); };
   }, []);
 
   // The states are drawn again when the page's own fonts have loaded (a first drawing may have been made in the stand-in
@@ -581,6 +590,8 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
     if (p?.kind === 'site') location.hash = `#/sites/${p.site}`; else if (p?.kind === 'seat') location.hash = '#/seats'; else if (p?.kind === 'control') location.hash = '#/access';
     else if (p?.kind === 'relay') location.hash = '#/sites/aur'; else if (p?.kind === 'venue') location.hash = '#/trading/fills';
   };
+  // Said in the legend, and beside its heading so that it is still on the page when the legend is folded.
+  const motionSays = moving ? `motion on${fps === null ? '' : ` · ${fps} frames a second`}` : reduced && estate.display.motion ? 'motion off: this browser asks for reduced motion' : 'motion off';
   return (
     <div className="map" ref={wrap} data-motion={moving ? 'on' : 'off'} data-fps={fps ?? ''}>
       <div className="mapstack" style={{ width: size.w, height: size.h }}>
@@ -589,15 +600,17 @@ export function EstateMap({ estate, selected, onSelect, marks = [] }: { estate: 
           onClick={(e) => { onSelect(at(e)?.pick ?? null); }} onDoubleClick={(e) => { open(at(e)?.pick); }} />
         <canvas ref={over} className="motion" style={{ width: size.w, height: size.h }} aria-hidden="true" />
       </div>
-      <div className="legend" aria-hidden="true">
+      <Fold id="estate.legend" title="Legend" open note={motionSays}>
+      <div className="legend">
         <span><i className="lg-solid" /> service answers</span><span><i className="lg-hollow" /> does not answer</span><span><i className="lg-ghost" /> not read</span>
         <span><i className="lg-ring" /> gateway open</span><span><i className="lg-ring broken" /> closed</span><span><i className="lg-dot" /> seat has windows logged in</span>
         <span><i className="lg-col" /> card quotes both sides</span><span><i className="lg-col half" /> one side</span><span><i className="lg-col held" /> held</span><span>“n off”: cards that do not quote</span>
         <span>▲ buy ▼ sell: fills of the last minute</span>
         <span>◆ ▲ ● ○ in a corner: an open incident (critical, high, medium, low)</span>
         <span className="sp" />
-        <span>{moving ? `motion on${fps === null ? '' : ` · ${fps} frames a second`}` : reduced && estate.display.motion ? 'motion off: this browser asks for reduced motion' : 'motion off'}</span>
+        <span className="sr">{motionSays}</span>
       </div>
+      </Fold>
     </div>
   );
 }

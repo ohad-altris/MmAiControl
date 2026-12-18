@@ -126,6 +126,8 @@ try {
     await page.getByRole('heading', { name: 'Services' }).waitFor();
     await page.getByText('sample-aur').first().waitFor();
     await page.getByText('What is read here, and how often').waitFor();
+    // The reads of a site show the problems first; every read is one press away.
+    await page.getByRole('button', { name: /^All \d+ reads$/ }).click();
     await page.getByText('meridian /api/v1/orders/working-top').waitFor();
     await page.screenshot({ path: join(shots, '02b-sites.png') });
     await page.goto(`${BASE}/#/sites/ny5`);
@@ -141,7 +143,9 @@ try {
 
   await step('Trading: positions by book, P&L by seat, fills with filters; no market price and nothing non-display', async () => {
     await page.locator('nav.rail a', { hasText: 'Trading' }).click();
-    await page.locator('[data-table="positions"] tbody tr').first().waitFor();
+    // The site last looked at is carried from page to page: AUR is named here.
+    await page.goto(`${BASE}/#/trading/positions/aur`);
+    await page.locator('[data-table="positions"] tbody tr').nth(4).waitFor();
     const all = await page.locator('[data-table="positions"] tbody tr').count();
     await page.goto(`${BASE}/#/trading/positions/aur/ROLL`);
     await page.waitForFunction((n) => { const r = document.querySelectorAll('[data-table="positions"] tbody tr').length; return r > 0 && r < n; }, all);
@@ -513,7 +517,7 @@ try {
     await page.screenshot({ path: join(shots, '02q-estate-incidents.png') });
     // Follow: a new incident selects its object by itself. The lot rule is switched off and on, so its incidents open anew.
     await page.getByLabel('Follow new incidents').check();
-    await page.locator('aside.side').getByRole('button', { name: 'Relay' }).click();
+    await page.locator('aside.side').getByLabel('Select on the map').selectOption('relay');
     await page.locator('aside.side h2', { hasText: 'Relay' }).waitFor();
     if ((await post('/api/watch/rule', { id: 'naked-lot', setting: { on: false } })) !== 200) throw new Error('the rule could not be switched off');
     await page.waitForFunction(() => !/lot open without its hedge/.test(document.querySelector('[data-strip="incidents"]')?.textContent ?? ''), null, { timeout: 20000 });
@@ -621,14 +625,20 @@ try {
     const own = page.locator('[data-clone="MmAiControl"]');
     await own.getByText('Checked out').waitFor();
     if (!/main\s+[0-9a-f]{9}/.test(await own.textContent())) throw new Error(`this repository is not shown on main with its commit: ${await own.textContent()}`);
-    await own.getByText('Git is not run and nothing is fetched').waitFor();
+    await page.locator('[data-clone-note]', { hasText: 'Git is not run and nothing is fetched' }).waitFor();
     const builds = page.locator('[data-table="builds"]');
     if ((await builds.locator('tbody tr').count()) !== 3) throw new Error('the build matrix does not list the three sites');
     await builds.locator('tbody tr').nth(0).getByText('012345678').first().waitFor();
     await builds.locator('tbody tr').nth(2).locator('.pill.off', { hasText: 'not read' }).first().waitFor();
+    // The page has tabs: one is drawn at a time.
+    await page.getByRole('tab', { name: /Not read/ }).click();
     const not = page.locator('[data-card="not-read"]');
     for (const what of ['Pull requests and their checks', 'Pending migrations per site', 'Last gate report']) await not.getByText(what).waitFor();
-    await page.locator('[data-card="migrations"]').waitFor(); await page.locator('[data-card="branches"]').waitFor(); await page.locator('[data-card="records"]').waitFor();
+    await page.getByRole('tab', { name: 'Branches and migrations' }).click();
+    await page.locator('[data-card="migrations"]').waitFor(); await page.locator('[data-card="branches"]').waitFor();
+    await page.getByRole('tab', { name: /Records/ }).click();
+    await page.locator('[data-card="records"]').waitFor();
+    await page.getByRole('tab', { name: 'Clones and builds' }).click();
     await page.screenshot({ path: join(shots, '02t-development.png'), fullPage: true });
   });
 
@@ -728,6 +738,7 @@ try {
     await page.locator('nav.rail a', { hasText: 'Knowledge' }).click();
     await page.locator('[data-knowledge-status] .pill.ok', { hasText: 'index ready' }).waitFor({ timeout: 30000 });
     // What the index holds, by where it comes from; the references have a filter of their own.
+    await page.getByRole('button', { name: /What the index holds/ }).click();
     await page.locator('[data-knowledge-sources]', { hasText: /From: .*MmAiControl \d+/ }).waitFor();
     await page.getByRole('tab', { name: 'References' }).waitFor();
     const search = page.getByLabel('Search the records');
@@ -782,6 +793,8 @@ try {
     await turns(1);
     await page.locator('.msg.user .bubble', { hasText: 'FAKE-TOOL what is open at aur?' }).waitFor();
     const reading = page.locator('.step[data-tool="mcp__estate__positions"]');
+    // A finished turn folds its steps into one line; a click opens them as they were.
+    await page.locator('.turnfold', { hasText: /1 step · 1 reading/ }).first().click();
     await reading.locator('.stephead', { hasText: 'Estate reading' }).waitFor();
     await reading.locator('.stephead .det', { hasText: 'positions · aur' }).waitFor();
     await reading.locator('.stephead').click();
@@ -804,22 +817,34 @@ try {
     if ((await rests.locator('.src').count()) < 1) throw new Error('the turn does not say what it rests on');
     await rests.locator('.src .swhen', { hasText: /\d\d:\d\d:\d\d UTC/ }).first().waitFor();
     // The effort is the chat's own setting; the desk commands are the skills the Core installed for the accounts.
+    // The chat names itself from its first question, and its list is a drawer that is closed while the chat is open.
+    await page.locator('.chatpane .ctitle', { hasText: 'FAKE-TOOL what is open at aur?' }).waitFor();
+    if (await page.locator('aside.list').isVisible()) throw new Error('the list of chats stands open beside an open chat');
+    // The settings of the chat are one line that opens.
+    await page.locator('[data-testid="chat-settings"]').click();
     const effort = page.getByRole('combobox', { name: 'Effort' });
     if ((await effort.inputValue()) !== 'medium') throw new Error('a desk chat does not start on the standard effort');
     if ((await effort.locator('option').count()) !== 3) throw new Error('the effort offers something else than its three levels');
     const cmds = page.locator('.deskrow[aria-label="Desk commands"] button');
     if ((await cmds.count()) !== 6) throw new Error(`six desk commands are expected, ${await cmds.count()} are shown`);
-    await page.getByRole('button', { name: 'Export' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-testid="chat-more"]').click();
+    await page.getByRole('button', { name: 'Export', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
     // How full the chat's context is, as Claude Code counts it.
     await page.locator('[data-testid="chat-context"]', { hasText: /context 21k tokens of 200k \(11 %\)/ }).waitFor();
     await page.locator('.msg.ai', { hasText: 'The estate tools list 25 readings.' }).waitFor();
     await page.locator('.msg.ai', { hasText: 'A tool that is not on the menu answered: refused.' }).waitFor();
-    await page.locator('.chatfoot .foot', { hasText: 'claude-fable-5' }).waitFor();
-    await page.locator('.chatfoot .foot', { hasText: 'estate readings connected' }).waitFor();
+    await page.locator('.chatfoot .foot', { hasText: 'goes to Anthropic' }).waitFor();
+    await page.locator('.chatfoot').getByRole('button', { name: 'Details' }).click();
+    await page.locator('#chatdetails', { hasText: 'claude-fable-5' }).waitFor();
+    await page.locator('#chatdetails', { hasText: 'estate readings connected' }).waitFor();
+    await page.keyboard.press('Escape');
     const text = await page.locator('main').innerText();
     for (const word of ['71.23', 'CLF7']) if (text.includes(word)) throw new Error(`${word} is on the Ask page`);
     await page.screenshot({ path: join(shots, '18-ask.png') });
     // The chats are searched by their words; what the desk chats remember has its own page, and nothing is remembered yet.
+    await page.locator('[data-drawer-btn]').click();
     const find = page.getByRole('textbox', { name: 'Search the chats' });
     await find.fill('open at aur');
     await page.locator('.sess.hit .snip', { hasText: 'what is open at aur?' }).waitFor();
@@ -838,10 +863,14 @@ try {
   await step('Ask: approval by buttons, the seat\'s rules, a question, an agent with its steps, stop, formatting, no crude price, old readings', async () => {
     await say('FAKE-BASH echo hello');
     await page.locator('.askbox', { hasText: 'Nothing happens until you answer' }).waitFor();
+    // What waits comes to the person: it is in the bar above the message box, once.
+    if ((await page.locator('.waitbar .askbox').count()) !== 1 || (await page.locator('.askbox').count()) !== 1) throw new Error('the approval is not in the bar above the box, once');
+    await page.locator('.waitbar').getByRole('button', { name: 'Show the step' }).waitFor();
     await page.locator('.bar2 [data-testid="chat-state"]', { hasText: 'waiting for you' }).waitFor();
     await page.screenshot({ path: join(shots, '19-ask-approval.png') });
     await page.getByRole('button', { name: 'Allow once' }).click();
     await turns(2);
+    await page.locator('.turnfold').last().click();
     await lastStep().locator('.stephead').click();
     await lastStep().locator('.io.out', { hasText: 'ran (not really): echo hello' }).waitFor();
     const deny = JSON.parse(readFileSync(join(ROOT, 'config', 'workbench-settings.json'), 'utf8')).permissions.deny[0].replace(/^Bash\(\*?/, '').replace(/\*?\)$/, '');
@@ -857,6 +886,7 @@ try {
     await page.locator('.msg.ai', { hasText: 'You chose NY51.' }).waitFor();
     await say('FAKE-THINK FAKE-AGENT');
     await turns(5);
+    await page.locator('.turnfold').last().click();
     await page.locator('.think summary', { hasText: 'Thought' }).waitFor();
     const agent = page.locator('.step.agent');
     await agent.locator('.stephead', { hasText: 'Agent · Explore' }).waitFor();
@@ -879,7 +909,9 @@ try {
     await turns(8);
     await page.locator('.msg.ai', { hasText: 'line withheld: non-display instrument' }).waitFor();
     if ((await page.locator('main').innerText()).includes('71.25')) throw new Error('a crude price from the AI reached the page');
+    await page.locator('[data-testid="chat-settings"]').click();
     await page.getByLabel('Model', { exact: true }).selectOption('sonnet');
+    await page.keyboard.press('Escape');
     await page.locator('.cnote', { hasText: 'Set model to sonnet' }).waitFor();
     // The commands of Claude Code are offered as they are typed.
     await page.getByLabel('Message').fill('/comp');
@@ -889,6 +921,7 @@ try {
     await page.getByRole('button', { name: 'Pause all collection' }).click();
     await say('FAKE-TOOL and while paused?');
     await turns(9);
+    await page.locator('.turnfold').last().click();
     await lastStep().locator('.stephead').click();
     await lastStep().locator('.readings .rnote', { hasText: 'collection: PAUSED' }).waitFor();
     await lastStep().locator('.rcard.old header .pill', { hasText: 'old reading' }).first().waitFor();
@@ -904,7 +937,7 @@ try {
     const canvas = page.locator('canvas[role="img"]');
     await canvas.waitFor();
     const box = await canvas.boundingBox();
-    await page.mouse.click(box.x + box.width * 0.255, box.y + 180); // the box at AUR
+    await page.mouse.click(box.x + box.width * 0.255, box.y + box.height * 0.36); // the box at AUR
     await page.getByRole('button', { name: 'Ask about this' }).click();
     await page.waitForFunction(() => location.hash.startsWith('#/ask'));
     await page.goto(chat);
@@ -962,7 +995,7 @@ try {
     await page.locator('.chatpane .turnend').first().waitFor();
     await page.screenshot({ path: join(shots, '22-phone-ask.png'), fullPage: false });
     const chatWidth = await page.evaluate(() => document.querySelector('.transcript')?.scrollWidth ?? 0);
-    if (chatWidth > 391) throw new Error(`the chat is wider than the phone screen (${chatWidth} px)`);
+    if (chatWidth > 391) { const wide = await page.evaluate(() => [...document.querySelectorAll('.transcript *')].filter((el) => el.getBoundingClientRect().right > 391).slice(0, 4).map((el) => `<${el.tagName.toLowerCase()} class="${el.className}"> to ${Math.round(el.getBoundingClientRect().right)} px`).join(', ')); throw new Error(`the chat is wider than the phone screen (${chatWidth} px): ${wide}`); }
     await page.getByRole('button', { name: '‹ Chats' }).click();
     await page.locator('.sess').first().waitFor();
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)) throw new Error('the Ask page is wider than the phone screen');
@@ -971,7 +1004,51 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  await step('every page at three widths: nothing is wider than the window, every control has a name, every picture a description, no id is used twice', async () => {
+  await step('the frame: the rail rolls up and is remembered, focus view by key keeps the sites, the incidents and the pause, the scrubber is one line where a page is always about now', async () => {
+    await page.goto(`${BASE}/#/estate`);
+    await page.locator('nav.rail').waitFor();
+    const railW = async () => Math.round((await page.locator('nav.rail').boundingBox()).width);
+    if ((await railW()) < 150) throw new Error('the rail does not start open');
+    await page.getByRole('button', { name: /Roll the navigation up/ }).click();
+    if ((await railW()) > 60) throw new Error('the rail did not roll up');
+    if ((await page.locator('nav.rail a').count()) !== 15) throw new Error('a page left the rail when it rolled up');
+    await page.reload();
+    await page.locator('nav.rail').waitFor();
+    if ((await railW()) > 60) throw new Error('the rolled-up rail was not remembered');
+    await page.locator('nav.rail a[title="Accounts"]').click();
+    await page.waitForFunction(() => location.hash === '#/accounts');
+    // A page that is always about now: the scrubber is one line that says so, and opens when asked.
+    const thin = page.locator('.scrub.thin');
+    await thin.getByText('This page is always about now.').waitFor();
+    if ((await thin.boundingBox()).height > 34) throw new Error('the thin scrubber is not thin');
+    await thin.getByRole('button', { name: 'Time scrubber' }).click();
+    await page.locator('.scrub input[type=range]').waitFor();
+    await page.getByRole('button', { name: /Open the navigation/ }).click();
+    if ((await railW()) < 150) throw new Error('the rail did not open again');
+    // Focus view, by its key and by the menu.
+    await page.goto(`${BASE}/#/estate`);
+    await page.locator('main').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Alt+z');
+    await page.locator('.app.focus').waitFor();
+    for (const name of [/Pause all collection|Resume/, 'Lock']) if (!(await page.getByRole('button', { name }).isVisible())) throw new Error(`focus view hides ${name}`);
+    if ((await page.locator('.top a.chip').count()) < 3) throw new Error('focus view hides the sites or the incidents');
+    if ((await railW()) > 60) throw new Error('focus view does not roll the rail up');
+    if ((await page.locator('.scrub input[type=range]').count()) !== 1) throw new Error('a page that follows the scrubber lost it in focus view');
+    await page.locator('[data-view-menu]').click();
+    await page.locator('#viewmenu').getByText('Alt+Z').waitFor();
+    await page.locator('#viewmenu').getByLabel(/Focus view/).uncheck();
+    await page.waitForFunction(() => !document.querySelector('.app.focus'));
+    await page.keyboard.press('Escape');
+    if (await page.locator('#viewmenu').count()) throw new Error('Escape did not close the view menu');
+    // The other clocks open from the one on the bar.
+    await page.getByRole('button', { name: /^Israel/ }).click();
+    await page.locator('#clocks').getByText('NY curfew in').waitFor();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('mmctl.ui.')) localStorage.removeItem(k); });
+    await page.reload();
+  });
+
+  await step('every page at four widths, and in focus view: nothing is wider than the window, every control has a name, every picture a description, no id is used twice', async () => {
     const tour = join(shots, 'tour');
     mkdirSync(tour, { recursive: true });
     const PAGES = ['estate', 'sites', 'sites/aur', 'seats', 'trading/positions/aur', 'trading/pnl', 'trading/fills', 'trading/books/aur', 'trading/hunters/aur', 'trading/rolls/aur', 'trading/volbot/aur', 'trading/skyline/aur', 'trading/depth/aur', 'trading/ribbon/aur',
@@ -982,8 +1059,12 @@ try {
     const deskChat = ((await (await fetch(`${BASE}/api/chats`, { headers: { authorization: `Bearer ${tourToken}` } })).json()).chats ?? []).find((c) => c.mode === 'trading');
     if (deskChat) { PAGES.push(`ask/${deskChat.id}`); NAMES[`ask/${deskChat.id}`] = 'ask-chat'; }
     const found = [];
-    for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
+    // The last pass is the focus view at the owner's screen: everything that can roll is rolled, and the same rules hold.
+    for (const [w, h, focus] of [[1920, 1080, false], [1440, 900, false], [1024, 768, false], [390, 844, false], [1920, 1080, true]]) {
       await page.setViewportSize({ width: w, height: h });
+      await page.evaluate((f) => { if (f) localStorage.setItem('mmctl.ui.focus', 'true'); else localStorage.removeItem('mmctl.ui.focus'); }, focus);
+      await page.reload();
+      const tag = focus ? `${w}focus` : String(w);
       for (const p of PAGES) {
         await page.goto(`${BASE}/#/${p}`);
         await page.locator('main').waitFor();
@@ -1043,14 +1124,32 @@ try {
           if (document.querySelectorAll('h1').length !== 1 && !document.querySelector('main.flush')) out.push(`${document.querySelectorAll('h1').length} main headings`);
           return [...new Set(out)];
         });
-        for (const x of r) found.push(`${w} px, ${p}: ${x}`);
+        for (const x of r) found.push(`${tag} px, ${p}: ${x}`);
+        if (focus && !(await page.getByRole('button', { name: /Pause all collection|Resume/ }).isVisible())) found.push(`${tag}, ${p}: the pause button is not on the bar in focus view`);
         // The page scrolls inside its frame, so a picture of the window would stop at the fold: for the picture the frame is let go.
         const tall = await page.addStyleTag({ content: '.app{height:auto !important;min-height:100dvh} main:not(.flush){overflow:visible !important}' });
-        await page.screenshot({ path: join(tour, `${w}-${NAMES[p] ?? p.replace(/\//g, '_')}.png`), fullPage: true });
+        await page.screenshot({ path: join(tour, `${tag}-${NAMES[p] ?? p.replace(/\//g, '_')}.png`), fullPage: true });
         await tall.evaluate((el) => el.remove());
       }
     }
     writeFileSync(join(tour, 'problems.txt'), found.join('\n'));
+    // How much of the owner's screen an answer gets: the column of the transcript, in the ordinary view and in focus view.
+    if (deskChat) {
+      const share = {};
+      for (const focus of [false, true]) {
+        await page.evaluate((f) => { if (f) localStorage.setItem('mmctl.ui.focus', 'true'); else localStorage.removeItem('mmctl.ui.focus'); }, focus);
+        await page.reload();
+        await page.goto(`${BASE}/#/ask/${deskChat.id}`);
+        await page.locator('.transcript .col').waitFor();
+        await page.waitForTimeout(600);
+        share[focus ? 'focus' : 'ordinary'] = await page.evaluate(() => { const t = document.querySelector('.transcript').getBoundingClientRect(); const c = document.querySelector('.transcript .col').getBoundingClientRect(); const w = Math.min(c.width, t.width); return { width: Math.round(w), height: Math.round(t.height), percent: Math.round((w * t.height * 100) / (innerWidth * innerHeight)) }; });
+      }
+      writeFileSync(join(tour, 'chat-share.json'), JSON.stringify({ window: '1920x1080', before: { width: 825, height: 615, percent: 24, note: "measured on the owner's screenshot of 2026-12-18, with the browser's own bars" }, ...share }, null, 2));
+      console.log(`      the answer's column at 1920 x 1080: ${share.ordinary.width} x ${share.ordinary.height} px (${share.ordinary.percent} %), in focus view ${share.focus.width} x ${share.focus.height} px (${share.focus.percent} %)`);
+      if (share.ordinary.percent < 45 || share.focus.percent < 60) throw new Error('the chat does not use the window');
+    }
+    await page.evaluate(() => { localStorage.removeItem('mmctl.ui.focus'); });
+    await page.reload();
     await page.setViewportSize({ width: 1440, height: 900 });
     if (found.length) throw new Error(`${found.length} layout or accessibility problems:\n      ${found.slice(0, 40).join('\n      ')}`);
   });

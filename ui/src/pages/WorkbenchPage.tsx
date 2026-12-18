@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, effective, type Account, type Accounts, type SessionRec } from '../api';
 import { ago, pct } from '../format';
 import { useRealNow, usePoll } from '../hooks';
+import { DrawerButton, DrawerPin, useDrawer } from '../Chat';
 import { Term } from '../Term';
 import { Gauge } from './AccountsPage';
 
@@ -55,7 +56,21 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
   const atLimit = curAccount !== null && (effective(curAccount.usage.sevenDay) >= 100 || effective(curAccount.usage.fiveHour) >= 100);
   useEffect(() => { setTarget(''); setMsg(null); }, [selected]);
 
-  const pick = (id: string | null): void => { location.hash = id ? `#/workbench/${id}` : '#/workbench'; };
+  const drawer = useDrawer('sessions.pinned', cur !== null);
+  /** Once a session exists the form of a new one waits behind a button. */
+  const [form, setForm] = useState(false);
+  const toggle = useRef(drawer.toggle);
+  toggle.current = drawer.toggle;
+  // Alt+C opens and closes the list of sessions. The terminal takes every key: a key typed into it is its own.
+  useEffect(() => {
+    const on = (e: KeyboardEvent): void => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== 'KeyC' || (e.target as HTMLElement | null)?.closest?.('.xterm')) return;
+      e.preventDefault(); toggle.current();
+    };
+    addEventListener('keydown', on);
+    return () => { removeEventListener('keydown', on); };
+  }, []);
+  const pick = (id: string | null): void => { drawer.close(); location.hash = id ? `#/workbench/${id}` : '#/workbench'; };
   const act = (action: string, extra: Record<string, unknown> = {}, then?: (r: unknown) => void): void => {
     if (!cur) return;
     setBusy(true); setMsg(null);
@@ -70,21 +85,23 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
   };
 
   return (
-    <div className={`wb ${cur ? 'picked' : ''}`}>
-      <aside className="list">
+    <div className={`wb sessions ${drawer.cls}`}>
+      <aside className="list" id="drawerlist" aria-label="Sessions">
         <div className="top2">
-          <div className="row"><h2>Sessions</h2><span className="sp" /><span className="note">{data ? `${data.running} of ${data.cap} running` : ''}</span></div>
-          <NewSession accounts={accounts} repos={data?.repos ?? ['MmAiControl']} disabled={data !== null && data.running >= data.cap} onStarted={(s) => { reload(); pick(s.id); }} onError={setMsg} />
+          <div className="row"><h2>Sessions</h2><span className="sp" /><span className="note">{data ? `${data.running} of ${data.cap} running` : ''}</span><DrawerPin drawer={drawer} what="terminal" /></div>
+          {drawer.focus && cur && !drawer.narrow && <p className="note" style={{ margin: 0 }}>Focus view: the list is not pinned beside the terminal.</p>}
+          {work.length > 0 && <button type="button" className="tbtn quiet newtoggle" aria-expanded={form} aria-controls={form ? 'newsession' : undefined} onClick={() => { setForm(!form); }}>{form ? 'Close the form' : '+ New session'}</button>}
+          {(work.length === 0 || form) && <div id="newsession"><NewSession accounts={accounts} repos={data?.repos ?? ['MmAiControl']} disabled={data !== null && data.running >= data.cap} onStarted={(s) => { setForm(false); reload(); pick(s.id); }} onError={setMsg} /></div>}
           {msg && !cur && <div className="err" role="alert">{msg}</div>}
         </div>
         {data === null && listError ? <div className="err" role="alert" style={{ padding: 12 }}>The list of sessions could not be read: {listError}</div> : work.length === 0 ? <div className="empty">{data === null ? 'Loading…' : 'No session yet.'}</div> : null}
         {work.map((s) => (
           <button key={s.id} className="sess" aria-current={s.id === selected} onClick={() => { pick(s.id); }}>
             <span className="t">{s.title}</span>
-            <span className="row" style={{ gap: 8 }}>
-              <span className={`pill ${s.state === 'running' ? 'ok' : 'off'}`}>{s.state}</span><span className="pill">{s.repo}{s.repo && data?.branches?.[s.repo] ? ` · ${data.branches[s.repo]}` : ''}</span><span className="pill acc">{label(s.account)}</span>{s.remote && <span className="pill" title="Started with Remote Control">phone</span>}
+            <span className="sessline">
+              <span className={`pill ${s.state === 'running' ? 'ok' : 'off'}`}>{s.state}</span><span className="pill">{s.repo}{s.repo && data?.branches?.[s.repo] ? ` · ${data.branches[s.repo]}` : ''}</span>{s.remote && <span className="pill" title="Started with Remote Control">phone</span>}
+              <span className="note">{label(s.account)} · active {ago(Date.parse(s.lastActiveAt), now)}</span>
             </span>
-            <span className="note">active {ago(Date.parse(s.lastActiveAt), now)}</span>
           </button>
         ))}
       </aside>
@@ -92,6 +109,7 @@ export function WorkbenchPage({ accounts, reloadAccounts, selected }: { accounts
         <section className="pane">
           <div className="bar2">
             <button className="tbtn backbtn" onClick={() => { pick(null); }}>‹ Sessions</button>
+            <DrawerButton drawer={drawer} label="Sessions" />
             <strong>{cur.title}</strong>
             <button className="tbtn" aria-label="Rename this session" title="Rename" disabled={busy} onClick={() => { const t = prompt('Title of this session', cur.title); if (t?.trim()) act('rename', { title: t.trim() }); }}>✎</button>
             <span className="pill" title="Repository and the branch it is on">{cur.repo}{cur.repo && data?.branches?.[cur.repo] ? ` · ${data.branches[cur.repo]}` : ''}</span><span className="pill acc">{label(cur.account)}</span>

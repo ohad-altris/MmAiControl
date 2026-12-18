@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, type Estate, type Incident, type SeatView, type SiteView } from '../api';
 import { EstateMap, fillCount, relayWords, type MapMark, type Picked } from '../EstateMap';
 import { IncidentState, SEVERITIES, Sev, noneOpen, pickOf, watchNote } from '../incidents';
-import { Money, NoSource, OnOff, SITE_NAME, V, VO, Verdict, age, n0 } from '../live';
+import { Money, NoSource, OnOff, PageHead, SITE_NAME, V, VO, Verdict, age, n0 } from '../live';
 import { useNow, usePoll, useRealNow, useReplay } from '../hooks';
 
 function SiteCard({ s, now, master }: { s: SiteView; now: number; master: string | null }): JSX.Element {
@@ -41,6 +41,16 @@ function AskAbout({ what, read }: { what: string; read: string }): JSX.Element |
   // A chat reads the estate as it is now: a question about a moment shown again would be answered about another time.
   if (useReplay() !== null) return null;
   return <button className="tbtn" onClick={() => { sessionStorage.setItem('mmctl.askDraft', `What is the state of ${what} right now, and is anything about it unusual? Read ${read}, and say for each figure when it was read.`); location.hash = '#/ask'; }}>Ask about this</button>;
+}
+
+/** An object of the map as one word, for the list that selects without a mouse, and back. */
+const pickKey = (p: Picked | null): string => (p === null ? '' : p.kind === 'relay' || p.kind === 'control' ? p.kind : p.kind === 'seat' ? `seat/${p.site}/${p.group}` : `${p.kind}/${p.site}`);
+function pickFrom(key: string): Picked | null {
+  const [kind, site, group] = key.split('/');
+  if (kind === 'relay' || kind === 'control') return { kind };
+  if ((kind === 'site' || kind === 'venue') && site) return { kind, site };
+  if (kind === 'seat' && site && group) return { kind, site, group };
+  return null;
 }
 
 function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: number }): JSX.Element {
@@ -99,7 +109,7 @@ function Side({ picked, estate, now }: { picked: Picked; estate: Estate; now: nu
         <div className="bd"><dl className="kv">
           <dt>Windows</dt><dd><V stamp={seat.windowsStamp} now={now}>{seat.windows === null ? '—' : `${seat.windows} logged in`}</V></dd>
           <dt>Gateway</dt><dd><V stamp={seat.gatewayStamp} now={now}><OnOff on={seat.gateway?.open} yes="open" no="closed" /></V></dd>
-          <dt>P&amp;L of owned instruments</dt><dd><V stamp={seat.positionsStamp} now={now}><Money v={seat.pnl?.total} /></V></dd>
+          <dt title="P&amp;L of the instruments this seat owns in the site's catalogue, whoever traded them">Owned P&amp;L</dt><dd><V stamp={seat.positionsStamp} now={now}><Money v={seat.pnl?.total} /></V></dd>
           <dt>Positions</dt><dd><V stamp={seat.positionsStamp} now={now}>{seat.openPositions} open</V></dd>
           <dt>Quoting</dt><dd><V stamp={seat.quotingStamp ?? seat.positionsStamp} now={now}>{seat.quoting.both} both sides · {seat.quoting.one} one side</V></dd>
           <dt>Fills</dt><dd><VO stamp={site.fillsStamp} now={now}>{seat.fills} in the last day{seat.lastFillAt ? ` · last ${age(seat.lastFillAt, now)}` : ''}</VO></dd>
@@ -150,35 +160,49 @@ export function EstatePage({ estate, error }: { estate: Estate | null; error: st
     const at = marks.find((m) => JSON.stringify(m.pick) === JSON.stringify(pick));
     if (at) at.count += 1; else marks.push({ pick, severity: i.severity, count: 1 });
   }
+  // The list that selects without a mouse: every object of the map, the seats and this PC too.
+  const choices: [string, string][] = !estate ? [] : [
+    ['relay', 'Relay'],
+    ...estate.sites.filter((s) => s.site !== 'ny5').map((s): [string, string] => [`venue/${s.site}`, `Venues ${s.site.toUpperCase()}`]),
+    ...estate.sites.map((s): [string, string] => [`site/${s.site}`, s.site.toUpperCase()]),
+    ...estate.sites.flatMap((s) => (s.seats ?? []).map((x): [string, string] => [`seat/${s.site}/${x.group}`, `${x.label} ${s.site.toUpperCase()}`])),
+    ['control', 'This PC'],
+  ];
+  // An object an incident chose that is not in what was read is still named in the list.
+  if (picked && !choices.some(([k]) => k === pickKey(picked))) choices.push([pickKey(picked), picked.kind === 'seat' ? `${picked.group} ${picked.site.toUpperCase()}` : picked.kind === 'venue' ? `Venues ${picked.site.toUpperCase()}` : picked.kind === 'site' ? picked.site.toUpperCase() : picked.kind]);
   if (!estate) return <><h1>Estate</h1><p className="sub">{error ?? 'Loading…'}</p></>;
   return (
     <>
-      <h1>Estate</h1>
-      <p className="sub">The three boxes, the seats, the venues and the relay, as last read through the Guard. Click an object for its values, double-click for its page. What moves is traffic: reads on a link, books on the relay, a fill on its way to a seat.</p>
+      <PageHead title="Estate" about={<>
+        <p>The three boxes, the seats, the venues and the relay, as last read through the Guard. Click an object for its values, double-click for its page. Every object can also be chosen from the list "Select on the map", without a mouse.</p>
+        <p>In a site's card, "not master" compares its build with origin/master in the local MarketMaking clone, as of its last fetch; "Fills this session" is Meridian's count for the trading session, which rolls at 17:00 New York time. "Owned P&amp;L" of a seat is the P&amp;L of the instruments it owns in the site's catalogue, whoever traded them.</p>
+        <p>What moves is traffic: reads on a link, books on the relay, a fill on its way to a seat. "Follow new incidents": when the Watcher opens an incident, its object is selected on the map.</p>
+      </>} />
       <NoSource source={estate.source} paused={estate.paused} />
       {error && <p className="err" role="alert">{error}</p>}
       <div className="mapgrid">
         <div className="card"><EstateMap estate={estate} selected={picked} onSelect={setPicked} marks={marks} /></div>
-        <aside className="card side">{picked ? <Side picked={picked} estate={estate} now={now} /> : <div className="bd note">Nothing selected. Click a box, a seat, a venue gate, the relay or the control PC on the map.</div>}
-          <div className="bd row" style={{ gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Select on the map">
-            <button className="tbtn" aria-pressed={picked?.kind === 'relay'} onClick={() => { setPicked({ kind: 'relay' }); }}>Relay</button>
-            {estate.sites.filter((s) => s.site !== 'ny5').map((s) => <button key={s.site} className="tbtn" aria-pressed={picked?.kind === 'venue' && picked.site === s.site} onClick={() => { setPicked({ kind: 'venue', site: s.site }); }}>Venues {s.site.toUpperCase()}</button>)}
-            {estate.sites.map((s) => <button key={s.site} className="tbtn" aria-pressed={picked?.kind === 'site' && picked.site === s.site} onClick={() => { setPicked({ kind: 'site', site: s.site }); }}>{s.site.toUpperCase()}</button>)}
-            {/* Every object of the map can be chosen without a mouse: the seats and this PC too. */}
-            {estate.sites.flatMap((s) => (s.seats ?? []).map((x) => <button key={`${s.site}/${x.group}`} className="tbtn" aria-pressed={picked?.kind === 'seat' && picked.site === s.site && picked.group === x.group} onClick={() => { setPicked({ kind: 'seat', site: s.site, group: x.group }); }}>{x.label} {s.site.toUpperCase()}</button>))}
-            <button className="tbtn" aria-pressed={picked?.kind === 'control'} onClick={() => { setPicked({ kind: 'control' }); }}>This PC</button>
-          </div>
-          <div className="bd"><label className="row" style={{ gap: 8 }} title="When the Watcher opens an incident, its object is selected on the map"><input type="checkbox" checked={follow} onChange={(e) => { setFollow(e.target.checked); sessionStorage.setItem('mmctl.follow', e.target.checked ? '1' : '0'); }} />Follow new incidents</label></div></aside>
+        <div className="sidecol">
+          <aside className="card side">{picked ? <Side picked={picked} estate={estate} now={now} /> : <div className="bd note">Nothing selected. Click a box, a seat, a venue gate, the relay or the control PC on the map, or choose it here.</div>}
+            <div className="bd row sidepick">
+              <label className="row" style={{ gap: 8 }}>Select
+                <select aria-label="Select on the map" value={pickKey(picked)} onChange={(e) => { setPicked(pickFrom(e.target.value)); }}>
+                  <option value="">nothing</option>
+                  {choices.map(([k, text]) => <option key={k} value={k}>{text}</option>)}
+                </select></label>
+              <label className="row" style={{ gap: 8 }} title="When the Watcher opens an incident, its object is selected on the map"><input type="checkbox" checked={follow} onChange={(e) => { setFollow(e.target.checked); sessionStorage.setItem('mmctl.follow', e.target.checked ? '1' : '0'); }} />Follow new incidents</label>
+            </div></aside>
+          <section className="card incstrip" data-strip="incidents" aria-label="Open incidents">
+            <div className="hd"><h2>Open incidents</h2><span className="sp" />{note !== null ? <span className="pill warn" title="What is listed is what was open when the Watcher last judged the estate">{note}</span> : null}<a href="#/incidents" className="note">all incidents</a></div>
+            {!inc.data ? <div className={`bd ${inc.error ? 'err' : 'note'}`} role={inc.error ? 'alert' : undefined}>{inc.error ?? 'Reading…'}</div> : open.length === 0 ? <div className="bd note">{inc.data.replay ? `No incident was open at the moment shown${inc.data.replay.covered ? '' : ' (the application was not looking then: nothing was judged)'}.` : noneOpen(inc.data, note)}</div> : (
+              <ul>{worstFirst.slice(0, 12).map((i) => (
+                <li key={i.id}><Sev s={i.severity} /> <button className="linkbtn" title="Select its object on the map" onClick={() => { setPicked(pickOf(i)); }}>{i.title}</button> <IncidentState i={i} now={now} replay={replay !== null} /> <a href={`#/incidents/${i.id}`} className="note">details</a></li>
+              ))}{open.length > 12 ? <li className="note">and {open.length - 12} more on the Incidents page</li> : null}</ul>
+            )}
+          </section>
+        </div>
       </div>
-      <section className="card incstrip" data-strip="incidents" aria-label="Open incidents">
-        <div className="hd"><h2>Open incidents</h2><span className="sp" />{note !== null ? <span className="pill warn" title="What is listed is what was open when the Watcher last judged the estate">{note}</span> : null}<a href="#/incidents" className="note">all incidents</a></div>
-        {!inc.data ? <div className={`bd ${inc.error ? 'err' : 'note'}`} role={inc.error ? 'alert' : undefined}>{inc.error ?? 'Reading…'}</div> : open.length === 0 ? <div className="bd note">{inc.data.replay ? `No incident was open at the moment shown${inc.data.replay.covered ? '' : ' (the application was not looking then: nothing was judged)'}.` : noneOpen(inc.data, note)}</div> : (
-          <ul>{worstFirst.slice(0, 12).map((i) => (
-            <li key={i.id}><Sev s={i.severity} /> <button className="linkbtn" title="Select its object on the map" onClick={() => { setPicked(pickOf(i)); }}>{i.title}</button> <IncidentState i={i} now={now} replay={replay !== null} /> <a href={`#/incidents/${i.id}`} className="note">details</a></li>
-          ))}{open.length > 12 ? <li className="note">and {open.length - 12} more on the Incidents page</li> : null}</ul>
-        )}
-      </section>
-      <div className="grid3" style={{ marginTop: 16 }}>{estate.sites.map((s) => <SiteCard key={s.site} s={s} now={now} master={estate.master?.sha ?? null} />)}</div>
+      <div className="grid3 sitecards">{estate.sites.map((s) => <SiteCard key={s.site} s={s} now={now} master={estate.master?.sha ?? null} />)}</div>
     </>
   );
 }

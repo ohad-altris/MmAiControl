@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 // What Claude Code writes is shown formatted, as its own window shows it, and never as HTML: every
 // part below becomes a React element with text inside. A link is shown as its words and its address;
@@ -74,13 +74,22 @@ function figure(cell: string): number | null {
   return m ? Number(`${m[1] === '-' ? '-' : ''}${m[2] as string}`) : null;
 }
 
-function copy(text: string, done: () => void): void {
-  void navigator.clipboard?.writeText(text).then(done, () => { /* the browser refused; nothing was copied */ });
-}
-
-function CopyButton({ text, what }: { text: string; what: string }): JSX.Element {
-  const [ok, setOk] = useState(false);
-  return <button type="button" className="mdcopy" aria-label={`Copy ${what}`} onClick={() => { copy(text, () => { setOk(true); setTimeout(() => { setOk(false); }, 1500); }); }}>{ok ? 'copied' : 'copy'}</button>;
+/**
+ * A button that copies a text of the page (an answer as it was written, a table as tab-separated text, a block of code)
+ * and says in words whether it did. The text is the Core's own; nothing is rendered from it.
+ */
+export function CopyButton({ text, what }: { text: string | (() => string); what: string }): JSX.Element {
+  const [said, setSaid] = useState<'ok' | 'bad' | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const say = (r: 'ok' | 'bad'): void => { setSaid(r); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { setSaid(null); }, 2500); };
+  const run = (): void => {
+    const t = typeof text === 'function' ? text() : text;
+    // A browser that gives the page no clipboard, or refuses, copied nothing: that is said.
+    if (!navigator.clipboard) { say('bad'); return; }
+    navigator.clipboard.writeText(t).then(() => { say('ok'); }, () => { say('bad'); });
+  };
+  return <button type="button" className={`mdcopy${said ? ` said ${said}` : ''}`} aria-label={said === null ? `Copy ${what}` : undefined} aria-live="polite" onClick={run}>{said === 'ok' ? 'Copied' : said === 'bad' ? 'Could not copy' : 'Copy'}</button>;
 }
 
 /** A table: figures to the right, losses and gains in colour, a click on a heading sorts by it. */
@@ -98,7 +107,7 @@ function Table({ head, rows, desk, k }: { head: string[]; rows: string[][]; desk
   const tsv = (): string => [head, ...shown].map((r) => r.map((c) => c.replace(/\*\*|`/g, '')).join('\t')).join('\n');
   return (
     <div className="mdtable">
-      <table>
+      <div className="mdscroll"><table>
         <thead><tr>{head.map((c, j) => (
           <th key={j} className={numeric[j] ? 'num' : undefined} aria-sort={sort?.col === j ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
             <button type="button" className="mdsort" title="Sort by this column" onClick={() => { setSort((s) => (s?.col === j ? (s.dir === 1 ? { col: j, dir: -1 } : null) : { col: j, dir: 1 })); }}>{inline(c, `${k}h${j}`, false)}{sort?.col === j ? <span aria-hidden="true">{sort.dir === 1 ? ' ▴' : ' ▾'}</span> : null}</button>
@@ -109,8 +118,8 @@ function Table({ head, rows, desk, k }: { head: string[]; rows: string[][]; desk
           const cls = [numeric[c] ? 'num' : '', signed[c] && v !== null && v < 0 ? 'neg' : '', signed[c] && v !== null && v > 0 ? 'pos' : ''].filter(Boolean).join(' ');
           return <td key={c} className={cls || undefined}>{inline(r[c] ?? '', `${k}r${j}c${c}`, desk)}</td>;
         })}</tr>)}</tbody>
-      </table>
-      <CopyButton text={tsv()} what="this table" />
+      </table></div>
+      <CopyButton text={tsv} what="this table" />
     </div>
   );
 }
@@ -151,7 +160,7 @@ function blocks(text: string, desk: boolean): JSX.Element[] {
       while (i < lines.length && !new RegExp(`^\\s*${(fence[1] as string).slice(0, 3)}`).test(lines[i] as string)) { body.push(lines[i] as string); i += 1; }
       i += 1;
       const src = body.join('\n');
-      out.push(<pre key={key} className="mdcode" data-lang={fence[2] || undefined}>{fence[2] ? <span className="lang">{fence[2]}</span> : null}<code>{code(src, key)}</code><CopyButton text={src} what="this code" /></pre>);
+      out.push(<div key={key} className="mdcodebox"><pre className="mdcode" data-lang={fence[2] || undefined}>{fence[2] ? <span className="lang">{fence[2]}</span> : null}<code>{code(src, key)}</code></pre><CopyButton text={src} what="this code" /></div>);
       continue;
     }
     if (!line.trim()) { i += 1; continue; }

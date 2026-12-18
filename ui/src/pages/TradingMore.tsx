@@ -1,11 +1,17 @@
 // The trading views that the read-only login adds (iteration 4): each seat's own book, hunters, rolls, VolBot.
 // Every table says when it was read. A table that is empty because nothing was read says so.
-import { api, type Books, type Checks, type PositionRow } from '../api';
+import type { ReactNode } from 'react';
+import { api, type Books, type Checks, type PositionRow, type VolbotParams } from '../api';
 import { useNow, usePoll } from '../hooks';
-import { LoginNote, Money, OnOff, PartHead, SITE_NAME, Spark, Tabs, V, age, n0, price, seatName, time, tri, when } from '../live';
+import { Fold, LoginNote, Money, OnOff, PartHead, SITE_NAME, Spark, V, age, n0, price, seatName, time, tri, when } from '../live';
 
-const SITES = [['aur', 'AUR'], ['ny51', 'NY51'], ['ny5', 'NY5']] as const;
-const pick = (view: string, site: string): JSX.Element => <div className="row" style={{ marginBottom: 12 }}><Tabs label="Site" value={site} options={SITES} onChange={(s) => { location.hash = `#/trading/${view}/${s}`; }} /></div>;
+/**
+ * What the Trading page hands each of its views: the view and site tabs for the one toolbar row, and the head of the page,
+ * which takes the view's own notes behind "About this page".
+ */
+export interface TradingFrame { nav: ReactNode; head: (notes: ReactNode) => JSX.Element }
+/** To a part of a long view. Nothing glides: the part is there at once. */
+const jump = (id: string): void => { document.getElementById(id)?.scrollIntoView({ block: 'start' }); };
 const none = (read: boolean, cols: number, text: string): JSX.Element => <tr><td colSpan={cols} className="note">{read ? text : 'Not read.'}</td></tr>;
 const yn = (v: boolean | null | undefined): string => (v === true ? 'yes' : v === false ? 'no' : '—');
 
@@ -40,22 +46,28 @@ function SeatBook({ b, now }: { b: Books['seats'][number]; now: number }): JSX.E
   );
 }
 
-export function BooksView({ site }: { site: string }): JSX.Element {
+const BOOK_PARTS = [['books-seats', 'Books'], ['books-recon', 'Reconciliation'], ['books-clearer', 'Clearer'], ['books-credit', 'Credit'], ['books-forward', 'Forward'], ['books-otc', 'OTC']] as const;
+
+export function BooksView({ site, frame }: { site: string; frame: TradingFrame }): JSX.Element {
   const now = useNow(1000);
   const r = usePoll(() => api.books(site), 5000, true, site);
   const d = r.data;
   const c = d?.credit.value; const k = d?.posCheck.value;
   return (
     <>
-      {pick('books', site)}
+      {frame.head(<p>A seat's own book is the book Meridian keeps for that seat; the Positions tab shows the desk's positions by the seat that owns each instrument, which can differ. Prices here are the desk's own: what it was filled at and what it booked a deal at. No market price is shown or kept.</p>)}
+      <div className="toolbar stick">
+        {frame.nav}
+        <span className="row jumps" role="group" aria-label="Go to a part of this view">{BOOK_PARTS.map(([id, text]) => <button key={id} className="tbtn quiet" onClick={() => { jump(id); }}>{text}</button>)}</span>
+      </div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <LoginNote login={d?.login} site={site} needs="The reconciliation, the credit line, the position check, forward bookings and OTC deals" />
       {d ? (
         <>
-          <div className="grid3" data-view="books">{d.seats.map((b) => <SeatBook key={b.group} b={b} now={now} />)}</div>
+          <div className="grid4 jumpto" id="books-seats" data-view="books">{d.seats.map((b) => <SeatBook key={b.group} b={b} now={now} />)}</div>
           {d.seats.length === 0 ? <p className="note">No seat of {SITE_NAME[site]} is in what has been read so far.</p> : null}
-          <div className="grid2" style={{ marginTop: 16 }}>
-            <section className="card">
+          <div className="grid2 top" style={{ marginTop: 16 }}>
+            <section className="card jumpto" id="books-recon">
               <PartHead title="Books against the physical position" stamp={d.breakdown.stamp} error={d.breakdown.error} now={now}>{d.breakdown.stamp.at !== null ? d.breakdown.drift > 0 ? <span className="pill bad">✕ {d.breakdown.drift} do not add up</span> : <span className="pill ok">● they add up</span> : null}</PartHead>
               <div className="scroll" style={{ maxHeight: 300 }}><table className="tbl" data-table="breakdown">
                 <thead><tr><th>Instrument</th><th>Physical</th><th>By seat</th><th /></tr></thead>
@@ -65,13 +77,13 @@ export function BooksView({ site }: { site: string }): JSX.Element {
                 </tbody>
               </table></div>
             </section>
-            <section className="card">
+            <section className="card jumpto" id="books-clearer">
               <PartHead title="Position check against the clearer" stamp={d.posCheck.stamp} error={d.posCheck.error} now={now}>{k ? k.available === false ? <span className="pill off">not available</span> : k.ok === true ? <span className="pill ok">● matches</span> : k.ok === false ? <span className="pill bad">✕ does not match</span> : null : null}</PartHead>
               <div className="bd">{k ? <p className="note" style={{ margin: 0 }}>{k.available === false ? `Not available: ${k.reason ?? 'no reason given'}.` : <>Made by {k.lastRun?.pressedBy ?? '—'} at {when(k.lastRun?.pressedAt ?? null)} for {k.lastRun?.businessDate ?? '—'}: {k.lastRun?.result ?? '—'}. {n0(k.rowsNotMatch)} of {n0(k.rowsTotal)} rows differ.{k.lastRun?.stale ? ' The run is of an earlier day.' : ''}</>}</p> : <p className="note" style={{ margin: 0 }}>Not read.</p>}</div>
               {k && k.rows.length > 0 ? <div className="scroll" style={{ maxHeight: 220 }}><table className="tbl"><thead><tr><th>Instrument</th><th className="num">Clearer</th><th className="num">Ours</th><th className="num">Diff</th><th>Status</th></tr></thead>
                 <tbody>{k.rows.map((x, i) => <tr key={i}><td><b>{x.instrument}</b> <span className="note">{x.type ?? ''}</span></td><td className="num mono">{n0(x.abnNet)}</td><td className="num mono">{n0(x.oursNet)}</td><td className="num mono">{n0(x.diff)}</td><td>{x.status}{x.explanation ? <span className="note"> · {x.explanation}</span> : null}</td></tr>)}</tbody></table></div> : null}
             </section>
-            <section className="card">
+            <section className="card jumpto" id="books-credit">
               <PartHead title="Credit line" stamp={d.credit.stamp} error={d.credit.error} now={now}>{c ? c.available === false ? <span className="pill off">not available</span> : <span className={`pill ${c.level === 'ok' ? 'ok' : c.level === 'warn' ? 'warn' : 'bad'}`}>{c.level ?? c.state ?? '—'}</span> : null}</PartHead>
               <div className="bd">{c ? c.available === false ? <p className="note" style={{ margin: 0 }}>Not available: {c.reason ?? 'no reason given'}.</p> : (
                 <>
@@ -86,7 +98,7 @@ export function BooksView({ site }: { site: string }): JSX.Element {
                 </>
               ) : <p className="note" style={{ margin: 0 }}>Not read.</p>}</div>
             </section>
-            <section className="card">
+            <section className="card jumpto" id="books-forward">
               <PartHead title="Forward bookings" stamp={d.forward.stamp} error={d.forward.error} now={now}>{d.forward.gateMode ? <span className="note"> · gate: {d.forward.gateMode}</span> : null}</PartHead>
               <div className="scroll" style={{ maxHeight: 220 }}><table className="tbl"><thead><tr><th>Instrument</th><th className="num">Lots</th><th>Open entries</th></tr></thead>
                 <tbody>
@@ -95,7 +107,7 @@ export function BooksView({ site }: { site: string }): JSX.Element {
                 </tbody></table></div>
             </section>
           </div>
-          <section className="card" style={{ marginTop: 16 }}>
+          <section className="card jumpto" id="books-otc" style={{ marginTop: 16 }}>
             <PartHead title="OTC deals of the session" stamp={d.otc.stamp} error={d.otc.error} now={now} />
             <div className="scroll" style={{ maxHeight: 260 }}><table className="tbl" data-table="otc"><thead><tr><th>Booked (Israel)</th><th>Seat</th><th>Instrument</th><th className="num">ETF qty</th><th className="num">ETF price</th><th className="num">Fut qty</th><th className="num">Fut price</th><th>By</th><th>Engine</th></tr></thead>
               <tbody>
@@ -103,30 +115,45 @@ export function BooksView({ site }: { site: string }): JSX.Element {
                 {(d.otc.value ?? []).length === 0 ? none(d.otc.stamp.at !== null, 9, 'No OTC deal in this session.') : null}
               </tbody></table></div>
           </section>
-          <p className="note" style={{ marginTop: 12 }}>A seat's own book is the book Meridian keeps for that seat; the Positions tab shows the desk's positions by the seat that owns each instrument, which can differ. Prices here are the desk's own: what it was filled at and what it booked a deal at. No market price is shown or kept.</p>
         </>
       ) : r.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }
 
-export function HuntersView({ site }: { site: string }): JSX.Element {
+export function HuntersView({ site, frame }: { site: string; frame: TradingFrame }): JSX.Element {
   const now = useNow(1000);
   const r = usePoll(() => api.hunters(site), 5000, true, site);
   const d = r.data;
   const read = d?.hunter.stamp.at !== null;
+  // The count of armed hunters over time is drawn only when it changed: a flat line says nothing the figure beside it does not.
+  const moved = d ? new Set(d.series.map((p) => p.value)).size >= 2 : false;
   return (
     <>
-      {pick('hunters', site)}
+      {frame.head(<>
+        <p>The prices at a hunt's trigger and the profit computed from them are market data and are not read. A hunt is shown as what was done: side and lots.</p>
+        <p>The columns of the hunters table:</p>
+        <dl className="kv wide colkey">
+          <dt>Set</dt><dd>armed or off, as the desk set it</dd>
+          <dt>Engine</dt><dd>armed, off or halted, as the engine reports it; "no word yet" where the engine has not reported on a configured card</dd>
+          <dt>Order</dt><dd>lots per order</dd>
+          <dt>Buy stack, Sell stack</dt><dd>what is left of the stack on that side: available / maximum (used)</dd>
+          <dt>Uncovered</dt><dd>lots uncovered now, and in total this session</dd>
+          <dt>Steps</dt><dd>steps as the desk set them, buy / sell</dd>
+          <dt>Alarm</dt><dd>the alarm thresholds the desk set, buy / sell, and whether each is armed</dd>
+        </dl>
+        <p>Automatic thresholds: "Sessions" is the number of sessions in the study; "Position" is the position in lots when the threshold was written. Executed hunts come from the box's database.</p>
+        <p>The small chart beside the counts is the number of armed hunters as this application read it; it is drawn only when that number changed.</p>
+      </>)}
+      <div className="toolbar stick">{frame.nav}</div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <LoginNote login={d?.login} site={site} needs="Hunter state, the automatic thresholds and hedge-auto" />
       {d ? (
         <>
           <section className="card" data-view="hunters">
             <PartHead title={`${SITE_NAME[site]} · hunters`} stamp={d.hunter.stamp} error={d.hunter.error} now={now}>
-              {read ? <span className="row" style={{ gap: 8, marginLeft: 12 }}><span className="pill ok">{d.hunter.armed} armed</span>{d.hunter.halted > 0 ? <span className="pill bad">✕ {d.hunter.halted} halted</span> : null}{d.hunter.uncovered > 0 ? <span className="pill warn">{d.hunter.uncovered} uncovered</span> : null}{(d.hunter.noFrame ?? 0) > 0 ? <span className="pill off">{d.hunter.noFrame} configured, no word from the engine yet</span> : null}</span> : null}</PartHead>
-            {d.series.length > 1 ? <div className="bd"><Spark points={d.series} fit width={420} height={56} label="Hunters armed, as this application read it" /></div> : null}
-            <div className="scroll" style={{ maxHeight: '46vh' }}><table className="tbl" data-table="hunters">
+              {read ? <span className="row" style={{ gap: 8, marginLeft: 12 }}><span className="pill ok">{d.hunter.armed} armed</span>{d.hunter.halted > 0 ? <span className="pill bad">✕ {d.hunter.halted} halted</span> : null}{d.hunter.uncovered > 0 ? <span className="pill warn">{d.hunter.uncovered} uncovered</span> : null}{(d.hunter.noFrame ?? 0) > 0 ? <span className="pill off">{d.hunter.noFrame} configured, no word from the engine yet</span> : null}{moved ? <Spark points={d.series} width={160} height={24} label="Hunters armed, as this application read it" /> : null}</span> : null}</PartHead>
+            <div className="scroll tallscroll"><table className="tbl" data-table="hunters">
               <thead><tr><th>Instrument</th><th>Seat</th><th title="As the desk set it">Set</th><th title="As the engine reports it">Engine</th><th className="num" title="Lots per order">Order</th><th className="num" title="Left of the stack, buy side: available / maximum (used)">Buy stack</th><th className="num" title="Left of the stack, sell side: available / maximum (used)">Sell stack</th><th className="num" title="Now, and in total this session">Uncovered</th><th className="num">Misses</th><th className="num" title="Steps as the desk set them, buy / sell">Steps</th><th title="The alarm thresholds the desk set, buy / sell, and whether each is armed">Alarm</th></tr></thead>
               <tbody>
                 {d.hunter.rows.map((x) => (
@@ -142,7 +169,7 @@ export function HuntersView({ site }: { site: string }): JSX.Element {
               </tbody>
             </table></div>
           </section>
-          <div className="grid2" style={{ marginTop: 16 }}>
+          <div className="stackcol" style={{ marginTop: 16 }}>
             <section className="card">
               <PartHead title="Executed hunts" stamp={d.hunts.stamp} error={d.hunts.error} now={now}><span className="note"> · from the database: {d.hunts.database}</span></PartHead>
               <div className="scroll" style={{ maxHeight: 280 }}><table className="tbl" data-table="hunts"><thead><tr><th>Time (Israel)</th><th>Seat</th><th>Instrument</th><th>Hunt</th></tr></thead>
@@ -153,7 +180,7 @@ export function HuntersView({ site }: { site: string }): JSX.Element {
             </section>
             <section className="card">
               <PartHead title="Automatic thresholds" stamp={d.auto.stamp} error={d.auto.error} now={now}>{d.auto.stamp.at !== null ? <span className="note"> · {tri(d.auto.enabled)} · study of {d.auto.studyDate ?? '—'}</span> : null}</PartHead>
-              <div className="scroll" style={{ maxHeight: 220 }}><table className="tbl"><thead><tr><th>Quoter</th><th>Seat</th><th className="num">Buy</th><th className="num">Sell</th><th>Rule</th><th className="num" title="Sessions in the study">Sessions</th><th className="num" title="Position in lots when it was written">Position</th><th>Written</th><th>Flags</th></tr></thead>
+              <div className="scroll" style={{ maxHeight: 360 }}><table className="tbl" data-table="auto"><thead><tr><th>Quoter</th><th>Seat</th><th className="num">Buy</th><th className="num">Sell</th><th>Rule</th><th className="num" title="Sessions in the study">Sessions</th><th className="num" title="Position in lots when it was written">Position</th><th>Written</th><th>Flags</th></tr></thead>
                 <tbody>
                   {d.auto.rows.map((x) => <tr key={x.quoter}><td><b>{x.quoter}</b></td><td>{seatName(x.seat)}</td><td className="num mono">{x.buyWritten ?? '—'} <span className="note">{x.buySource ?? ''}</span></td><td className="num mono">{x.sellWritten ?? '—'} <span className="note">{x.sellSource ?? ''}</span></td><td>{x.rule ?? '—'}</td><td className="num mono">{n0(x.sessions)}</td><td className="num mono">{n0(x.positionLots)}</td><td className="mono">{when(x.writtenAt)}</td><td>{x.flags.map((f) => <span key={f} className="pill warn">{f}</span>)}</td></tr>)}
                   {d.auto.rows.length === 0 ? none(d.auto.stamp.at !== null, 9, 'No automatic threshold.') : null}
@@ -161,7 +188,6 @@ export function HuntersView({ site }: { site: string }): JSX.Element {
               <div className="bd"><b>Hedge-auto</b> <V stamp={d.hedgeAuto.stamp} now={now}>{d.hedgeAuto.value?.known ? Object.entries(d.hedgeAuto.value.groups).map(([g, on]) => <span key={g} className={`pill ${on ? 'ok' : 'off'}`}>{seatName(g)} {on ? 'on' : 'off'}</span>) : <span className="pill off">the engine has not reported it</span>}</V></div>
             </section>
           </div>
-          <p className="note" style={{ marginTop: 12 }}>The prices at a hunt's trigger and the profit computed from them are market data and are not read. A hunt is shown as what was done: side and lots.</p>
         </>
       ) : r.error ? null : <p className="note">Loading…</p>}
     </>
@@ -172,19 +198,23 @@ function CheckCell({ c }: { c: Checks }): JSX.Element {
   return <>{c.overall === 'PASS' ? <span className="pill ok">● pass</span> : <span className="pill bad">✕ {c.overall ?? '—'}</span>}{c.failed.length ? <span className="note"> {c.failed.join(', ')}</span> : null}{c.blocked ? <span className="pill bad">blocked</span> : null}{c.released ? <span className="pill warn">released by {c.releasedBy ?? '—'}</span> : null}</>;
 }
 
-export function RollsView({ site }: { site: string }): JSX.Element {
+export function RollsView({ site, frame }: { site: string; frame: TradingFrame }): JSX.Element {
   const now = useNow(1000);
   const r = usePoll(() => api.rolls(site), 8000, true, site);
   const d = r.data;
   return (
     <>
-      {pick('rolls', site)}
+      {frame.head(<>
+        <p>The inputs of a pair's fair value are market prices and are not read. What is shown is which pair is saved, which version the engine applied, and whether the day's checks passed; the day of the checks, and whether a failed check blocks, are said beside the heading of the pairs.</p>
+        <p>The columns of the roll hunter: "Buy" and "Sell" are what is left of the stack on that side, available / cap; "Order" is lots per order, as the desk set it; "Version" is the version of the card the engine applied, against the one saved; "Alarm" is the alarms the desk armed. Roll hedge: "Age" is the age of what the hedge was worked out from.</p>
+      </>)}
+      <div className="toolbar stick">{frame.nav}</div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <LoginNote login={d?.login} site={site} needs="Roll pairs, their checks, the roll hunter and the roll hedge" />
       {d ? (
         <>
           <section className="card" data-view="rolls">
-            <PartHead title={`${SITE_NAME[site]} · roll pairs`} stamp={d.pairs.stamp} error={d.pairs.error} now={now} />
+            <PartHead title={`${SITE_NAME[site]} · roll pairs`} stamp={d.pairs.stamp} error={d.pairs.error} now={now}>{d.checks.value ? <span className="note"> · checks of {d.checks.value.sessionDay ?? '—'}, block {tri(d.checks.value.blockEnforced, 'enforced', 'not enforced')}</span> : <span className="note"> · the day's checks: <span className="pill off">not read</span></span>}</PartHead>
             <div className="scroll"><table className="tbl" data-table="pairs"><thead><tr><th>Pair</th><th>Roll</th><th>Near</th><th>Far</th><th>ETF</th><th className="num">Days</th><th>Saved</th><th>Applied</th><th>Check</th></tr></thead>
               <tbody>
                 {d.pairs.rows.map((x) => { const c = d.checks.value?.checks.find((y) => y.pairId === x.pairId); return (
@@ -194,10 +224,10 @@ export function RollsView({ site }: { site: string }): JSX.Element {
                 {d.pairs.rows.length === 0 ? none(d.pairs.stamp.at !== null, 9, 'No roll pair at this site.') : null}
               </tbody></table></div>
           </section>
-          <div className="grid2" style={{ marginTop: 16 }}>
+          <div className="stackcol" style={{ marginTop: 16 }}>
             <section className="card">
               <PartHead title="Roll hunter" stamp={d.hunter.stamp} error={d.hunter.error} now={now} />
-              <div className="scroll" style={{ maxHeight: 240 }}><table className="tbl"><thead><tr><th>Instrument</th><th>Seat</th><th>State</th><th>Rates</th><th>Two-sided</th><th className="num" title="Left of the stack: available / cap">Buy</th><th className="num">Sell</th><th className="num" title="Lots per order, as the desk set it">Order</th><th title="The version of the card the engine applied, against the one saved">Version</th><th title="Alarms the desk armed">Alarm</th></tr></thead>
+              <div className="scroll" style={{ maxHeight: 420 }}><table className="tbl" data-table="roll-hunter"><thead><tr><th>Instrument</th><th>Seat</th><th>State</th><th>Rates</th><th>Two-sided</th><th className="num" title="Left of the stack: available / cap">Buy</th><th className="num">Sell</th><th className="num" title="Lots per order, as the desk set it">Order</th><th title="The version of the card the engine applied, against the one saved">Version</th><th title="Alarms the desk armed">Alarm</th></tr></thead>
                 <tbody>
                   {(d.hunter.value ?? []).map((x, i) => <tr key={x.instrumentId ?? `row${i}`}><td><b>{x.symbol}</b>{x.pairId ? <div className="note">{x.pairId}</div> : null}</td><td>{seatName(x.seat ?? null)}</td>
                     <td>{x.frame === false ? <span className="pill off">no word yet</span> : <>{x.state ?? '—'}{' '}{x.stale ? <span className="pill warn">stale</span> : null}{x.ownAtTouch ? <span className="pill acc">own at touch</span> : null}{x.unbound ? <span className="pill warn">unbound</span> : null}{x.at ? <div className="note">said {age(x.at, now)}</div> : null}</>}</td>
@@ -209,43 +239,49 @@ export function RollsView({ site }: { site: string }): JSX.Element {
             </section>
             <section className="card">
               <PartHead title="Roll hedge" stamp={d.hedge.stamp} error={d.hedge.error} now={now} />
-              <div className="scroll" style={{ maxHeight: 240 }}><table className="tbl"><thead><tr><th>Pair</th><th>ETF</th><th>State</th><th>Reference data</th><th className="num">ETF per future</th><th className="num">ETF per roll</th><th className="num">Roll days</th><th className="num" title="Age of what the hedge was worked out from">Age</th><th>Saved</th></tr></thead>
+              <div className="scroll" style={{ maxHeight: 420 }}><table className="tbl" data-table="roll-hedge"><thead><tr><th>Pair</th><th>ETF</th><th>State</th><th>Reference data</th><th className="num">ETF per future</th><th className="num">ETF per roll</th><th className="num">Roll days</th><th className="num" title="Age of what the hedge was worked out from">Age</th><th>Saved</th></tr></thead>
                 <tbody>
                   {(d.hedge.value ?? []).map((x, i) => <tr key={x.pairId ?? i}><td><b>{x.pairId}</b></td><td>{x.etfSymbol ?? '—'}</td><td>{x.state ?? '—'}{' '}{x.flag ? <span className="pill warn">{x.flag}</span> : null}</td><td>{x.rdState ?? '—'}</td><td className="num mono">{x.etfPerFuture ?? '—'}</td><td className="num mono">{x.etfPerRoll ?? '—'}</td><td className="num mono">{x.rollDays ?? '—'}</td><td className="num mono">{x.ageMs === null ? '—' : `${Math.round(x.ageMs / 1000)} s`}</td><td className="mono">{x.savedVersion === null ? '—' : `v${x.savedVersion}`}</td></tr>)}
                   {(d.hedge.value ?? []).length === 0 ? none(d.hedge.stamp.at !== null, 9, 'No roll hedge.') : null}
                 </tbody></table></div>
             </section>
           </div>
-          <p className="note" style={{ marginTop: 12 }}>The inputs of a pair's fair value are market prices and are not read. What is shown is which pair is saved, which version the engine applied, and whether the day's checks passed{d.checks.value ? ` (checks of ${d.checks.value.sessionDay ?? '—'}, block ${tri(d.checks.value.blockEnforced, 'enforced', 'not enforced')})` : ''}.</p>
         </>
       ) : r.error ? null : <p className="note">Loading…</p>}
     </>
   );
 }
 
-export function VolBotView({ site }: { site: string }): JSX.Element {
+/** Whether the box said any of the parameters: a set of parameters that are all empty is "not reported", not a row of dashes. */
+const anyParam = (p: VolbotParams): boolean => [p.sizePerIteration, p.maxVolume, p.maxNetPosition, p.minVolume, p.minDirectionChanges, p.timeWindowSec, p.eventTimeoutSec].some((v) => v !== null && v !== undefined);
+
+export function VolBotView({ site, frame }: { site: string; frame: TradingFrame }): JSX.Element {
   const now = useNow(1000);
   const r = usePoll(() => api.volbot(site), 5000, true, site);
   const d = r.data;
   const reg = d?.regulation.value;
   return (
     <>
-      {pick('volbot', site)}
+      {frame.head(<>
+        <p>A manual fair value and the lines VolBot bids at are prices and are not read.</p>
+        <p>The columns of the VolBot table: "Volume" is this round, and the session; "Iter." is the iterations of this round; "Part." is the participations this session. "Applied parameters" are the parameters the engine applied: size per iteration, maximum volume, maximum net position, minimum volume and direction changes inside the window, event timeout. Where the engine has not said what it applied, the parameters as the desk set them are shown and marked so; "not reported" where neither is known.</p>
+      </>)}
+      <div className="toolbar stick">{frame.nav}</div>
       {r.error && <p className="err" role="alert">{r.error}</p>}
       <LoginNote login={d?.login} site={site} needs="VolBot, auto-centre and the quoting obligation" />
       {d ? (
         <>
           <section className="card" data-view="volbot">
             <PartHead title={`${SITE_NAME[site]} · VolBot`} stamp={d.volbot.stamp} error={d.volbot.error} now={now} />
-            <div className="scroll"><table className="tbl" data-table="volbot"><thead><tr><th>Instrument</th><th>Seat</th><th>State</th><th className="num">Net</th><th className="num" title="This round, and the session">Volume</th><th className="num" title="Iterations of this round">Iter.</th><th className="num" title="Participations this session">Part.</th><th>Resting</th><th className="num">Timeouts</th><th title="The parameters the engine applied: size per iteration, maximum volume, maximum net position, minimum volume and direction changes inside the window, event timeout">Applied parameters</th><th /></tr></thead>
+            <div className="scroll"><table className="tbl" data-table="volbot"><thead><tr><th>Instrument</th><th>Seat</th><th>State</th><th className="num">Net</th><th className="num" title="This round, and the session">Volume</th><th className="num" title="Iterations of this round">Iter.</th><th className="num" title="Participations this session">Part.</th><th>Resting</th><th className="num">Timeouts</th><th title="The parameters the engine applied: size per iteration, maximum volume, maximum net position, minimum volume and direction changes inside the window, event timeout">Applied parameters</th><th>Flags</th></tr></thead>
               <tbody>
                 {d.volbot.rows.map((x, i) => <tr key={x.instrumentId ?? `row${i}`}><td><b>{x.symbol}</b></td><td>{seatName(x.seat)}</td><td>{x.frame === false ? <span className="pill off">no word yet</span> : <>{x.state ?? '—'} <OnOff on={x.active} yes="active" no="idle" />{x.at ? <div className="note">said {age(x.at, now)}{x.ladderMode ? ` · ${x.ladderMode}` : ''}{x.startingSideMode ? ` · ${x.startingSideMode}` : ''}</div> : null}</>}</td><td className="num mono">{n0(x.netPosition)}</td><td className="num mono">{n0(x.totalVolume)}<span className="note"> · {n0(x.sessionVolume)}</span></td><td className="num mono">{n0(x.iterations)}</td><td className="num mono">{n0(x.participation)}</td><td className="mono">{x.restingSide ? `${x.restingSide} ${n0(x.restingQty)}` : '—'}</td><td className="num mono">{n0(x.timeouts)}</td>
-                  <td className="note">{((p) => (p ? <>size {n0(p.sizePerIteration)} · max {n0(p.maxVolume)} · net {p.maxNetPosition ? n0(p.maxNetPosition) : 'no limit'} · {n0(p.minVolume)} lots and {n0(p.minDirectionChanges)} turns in {n0(p.timeWindowSec)} s · timeout {n0(p.eventTimeoutSec)} s{x.applied ? '' : ' (as set; the engine has not said what it applied)'}{x.configVersion && x.savedVersion && x.configVersion !== x.savedVersion ? <span className="pill warn">saved v{x.savedVersion} not applied</span> : null}</> : '—'))(x.applied ?? x.set ?? null)}</td>
+                  <td className="note">{((p) => (p && anyParam(p) ? <>size {n0(p.sizePerIteration)} · max {n0(p.maxVolume)} · net {p.maxNetPosition === null || p.maxNetPosition === undefined ? '—' : p.maxNetPosition ? n0(p.maxNetPosition) : 'no limit'} · {n0(p.minVolume)} lots and {n0(p.minDirectionChanges)} turns in {n0(p.timeWindowSec)} s · timeout {n0(p.eventTimeoutSec)} s{x.applied ? '' : ' (as set; the engine has not said what it applied)'}{x.configVersion && x.savedVersion && x.configVersion !== x.savedVersion ? <span className="pill warn">saved v{x.savedVersion} not applied</span> : null}</> : <span className="pill off">not reported</span>))(x.applied ?? x.set ?? null)}</td>
                   <td>{(x.flags ?? []).map((f) => <span key={f} className={`pill ${f === 'order resting' || f.startsWith('manual') ? 'off' : 'warn'}`}>{f}</span>)}{x.orphanRemaining ? <span className="pill bad">orphan: {n0(x.orphanRemaining)} left</span> : null}{x.killSwitch ? <span className="pill bad">✕ kill switch</span> : null}{x.hasOrphan ? <span className="pill bad">✕ orphan order</span> : null}{x.sessionLimit ? <span className="pill warn">session limit</span> : null}{x.degradedTape ? <span className="pill warn">tape degraded</span> : null}{x.lastAbort ? <span className="note"> last abort: {x.lastAbort}</span> : null}</td></tr>)}
                 {d.volbot.rows.length === 0 ? none(d.volbot.stamp.at !== null, 11, 'No VolBot at this site.') : null}
               </tbody></table></div>
           </section>
-          <div className="grid2" style={{ marginTop: 16 }}>
+          <div className="grid2 top" style={{ marginTop: 16 }}>
             <section className="card">
               <PartHead title="Auto-centre" stamp={d.autoCenter.stamp} error={d.autoCenter.error} now={now} />
               <div className="scroll" style={{ maxHeight: 280 }}><table className="tbl"><thead><tr><th>Instrument</th><th>Seat</th><th>State</th><th className="num">Ticks</th><th /></tr></thead>
@@ -261,10 +297,9 @@ export function VolBotView({ site }: { site: string }): JSX.Element {
                   {(reg?.cards ?? []).map((x) => <tr key={x.id}><td><b>{x.symbol ?? x.id}</b></td><td>{seatName(x.seat)}</td><td>{x.enabled === false ? <span className="pill off">off</span> : x.enabled !== true ? <span className="pill off">not read</span> : x.inSession === false ? <span className="pill off">out of session</span> : x.inSession !== true ? <span className="pill off">session not read</span> : <OnOff on={x.compliantNow} yes="compliant" no="NOT compliant" />}</td><td>{x.spread ?? '—'}</td><td>{x.amount ?? '—'}</td><td className="num mono">{n0(x.outSeconds)}</td></tr>)}
                   {(reg?.cards ?? []).length === 0 ? none(d.regulation.stamp.at !== null, 6, reg?.available === false ? `Not available: ${reg.reason ?? ''}` : 'No obligation is watched.') : null}
                 </tbody></table></div>
-              {reg && reg.events.length > 0 ? <div className="bd note">{reg.events.slice(0, 6).map((e, i) => <div key={i}>{time(e.at)} · {e.symbol} · {seatName(e.seat)} · {e.event} · {e.severity}</div>)}</div> : null}
+              {reg && reg.events.length > 0 ? <Fold id="volbot.events" title="Obligation events" note={`${reg.events.length} in what was read`}><div className="bd note">{reg.events.slice(0, 40).map((e, i) => <div key={i}>{time(e.at)} · {e.symbol} · {seatName(e.seat)} · {e.event} · {e.severity}</div>)}{reg.events.length > 40 ? <div>and {reg.events.length - 40} older ones, not listed here</div> : null}</div></Fold> : null}
             </section>
           </div>
-          <p className="note" style={{ marginTop: 12 }}>{d.volbot.stamp.at === null ? 'Not read.' : `Read ${age(d.volbot.stamp.at, now)}.`} A manual fair value and the lines VolBot bids at are prices and are not read.</p>
         </>
       ) : r.error ? null : <p className="note">Loading…</p>}
     </>

@@ -1,6 +1,6 @@
 // Small parts every estate page uses: how old a value is, a state pill, a line chart, numbers.
-import { useRef, type ReactNode } from 'react';
-import { useReplay, useWidth } from './hooks';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useReplay, useStored, useWidth } from './hooks';
 import type { LoginView, Point, Stamp } from './api';
 
 export const SITE_NAME: Record<string, string> = { aur: 'AUR · Chicago', ny51: 'NY51 · New York main', ny5: 'NY5 · New York standby' };
@@ -128,7 +128,8 @@ export function NoSource({ source, paused }: { source: string; paused: boolean }
   if (source === 'off') return <p className="banner2">The Core was started without a source, so nothing is read. Start it with <span className="mono">--live</span>, or with <span className="mono">--replay fixtures/live-sample.json</span> to see made-up data.</p>;
   if (paused && replay !== null) return <p className="banner2 warn">At the moment shown, collection was paused: nothing was being read then. What is shown is what had last been read before it.</p>;
   if (paused) return <p className="banner2 warn">Collection is paused: nothing is being read and every link is closed. What is shown is what was last read. Press Resume in the top bar to read again.</p>;
-  if (source === 'replay') return <p className="banner2">This is a recorded fixture, not the estate. The numbers do not change.</p>;
+  // Said on the page too: the top bar says "fixture" only while collection runs and the window is wide.
+  if (source === 'replay') return <p className="banner2 slim">This is a recorded fixture, not the estate. The numbers do not change.</p>;
   return null;
 }
 
@@ -158,4 +159,70 @@ export const seatName = (g: string | null | undefined): string => (g ? SEAT_LABE
 export function when(ts: number | null, zone = 'Asia/Jerusalem'): string {
   if (ts === null) return '—';
   return new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(ts);
+}
+
+/**
+ * The head of a page: its name on one line, its controls beside it, and what the page is behind "About this page".
+ * The text is real text of the page, shown or not as a person last chose; it is never only a tooltip.
+ */
+export function PageHead({ title, about, children }: { title: string; about?: ReactNode; children?: ReactNode }): JSX.Element {
+  const [open, setOpen] = useStored('about', false);
+  return (
+    <>
+      <div className="phead">
+        <h1>{title}</h1>
+        {children}
+        <span className="sp" />
+        {about ? <button className="tbtn quiet" aria-expanded={open} aria-controls={open ? 'page-about' : undefined} onClick={() => { setOpen(!open); }}>{open ? 'Hide the notes' : 'About this page'}</button> : null}
+      </div>
+      {about && open ? <div className="about" id="page-about">{about}</div> : null}
+    </>
+  );
+}
+
+/** A part of a page that folds, remembered by its key. Its heading is a button with a name; what it holds is real text. */
+export function Fold({ id, title, note, open: first = false, children }: { id: string; title: ReactNode; note?: ReactNode; open?: boolean; children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useStored(`fold.${id}`, first);
+  return (
+    <div className={`fold ${open ? 'open' : ''}`}>
+      <button className="foldhead" aria-expanded={open} onClick={() => { setOpen(!open); }}><span className="chev" aria-hidden="true">{open ? '▾' : '▸'}</span><span className="foldtitle">{title}</span>{note ? <span className="note">{note}</span> : null}</button>
+      {open ? <div className="foldbody">{children}</div> : null}
+    </div>
+  );
+}
+
+/** A box to find rows by a word. `/` reaches it from anywhere on the page (see `App`). */
+export function Find({ value, onChange, label, width = 200 }: { value: string; onChange: (v: string) => void; label: string; width?: number }): JSX.Element {
+  return <input className="find" data-find type="search" aria-label={label} placeholder={`${label}…  ( / )`} maxLength={60} style={{ width }} value={value} onChange={(e) => { onChange(e.target.value); }} />;
+}
+
+type SortGet<T> = (row: T) => number | string | null | undefined;
+/**
+ * The rows of a table in the order a person chose by its headings. A row with no value sorts last, whichever way.
+ * `th(key, label, cls)` is the heading: a button, with the order said to a screen reader.
+ */
+export function useSort<T>(rows: readonly T[], gets: Readonly<Record<string, SortGet<T>>>, first: { key: string; desc?: boolean } | null = null): { rows: T[]; th: (key: string, label: ReactNode, cls?: string) => JSX.Element } {
+  const [by, setBy] = useState<{ key: string; desc: boolean } | null>(first ? { key: first.key, desc: first.desc ?? false } : null);
+  const sorted = useMemo(() => {
+    const get = by ? gets[by.key] : undefined;
+    if (!by || !get) return [...rows];
+    const dir = by.desc ? -1 : 1;
+    return [...rows].sort((a, b) => {
+      const x = get(a); const y = get(b);
+      const nx = x === null || x === undefined || x === ''; const ny = y === null || y === undefined || y === '';
+      if (nx || ny) return nx === ny ? 0 : nx ? 1 : -1;
+      return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })) * dir;
+    });
+    // The readers are fixed functions of a page: the rows and the choice are what changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, by]);
+  const th = (key: string, label: ReactNode, cls?: string): JSX.Element => {
+    const on = by?.key === key;
+    return (
+      <th key={key} className={cls} aria-sort={on ? (by.desc ? 'descending' : 'ascending') : 'none'}>
+        <button className="sortb" onClick={() => { setBy(on ? (by.desc ? null : { key, desc: true }) : { key, desc: false }); }}>{label}<span aria-hidden="true">{on ? (by.desc ? ' ▼' : ' ▲') : ''}</span></button>
+      </th>
+    );
+  };
+  return { rows: sorted, th };
 }

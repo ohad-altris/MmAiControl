@@ -1,0 +1,95 @@
+/* The frame as a person lays it out: the rail rolled up, focus view, panels of the top bar, the thin scrubber,
+   and the parts every page shares (page head, folds, sortable headings, tables that take the height). */
+
+/* the rail, rolled up to its icons */
+.railfold{display:flex;align-items:center;gap:10px;padding:5px 10px;margin:0 0 4px;border-radius:5px;color:var(--dim);font-size:13px;white-space:nowrap}
+.railfold:hover{background:var(--raise);color:var(--ink)}
+.railfold>span:first-child{width:16px;text-align:center;flex:none;font-size:14px}
+/* only where the rail stands at the side: under 820 px it is the bar at the bottom, as it was */
+@media (min-width:821px){
+  .app.railmin{grid-template-columns:52px minmax(0,1fr)}
+  .app.railmin .rail{padding:12px 6px;overflow-x:hidden}
+  .app.railmin .rail a,.app.railmin .railfold{justify-content:center;padding:9px 0;position:relative}
+  .app.railmin .rail .lab{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .app.railmin .rail a .it:not(.open){display:none}
+  .app.railmin .rail a .it.open{position:absolute;top:1px;right:1px;margin:0;padding:0 3px}
+  .app.railmin .rail a svg{width:18px;height:18px}
+}
+
+/* panels that open from the top bar */
+.popwrap{position:relative;display:inline-flex}
+button.clk{padding:3px 8px;border-radius:5px;border:1px solid transparent}
+button.clk:hover,button.clk[aria-expanded="true"]{border-color:var(--line2);background:var(--raise)}
+.pop{position:absolute;top:calc(100% + 8px);left:0;z-index:30;min-width:280px;max-width:min(420px,92vw);background:var(--raise);border:1px solid var(--line2);border-radius:8px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:8px;white-space:normal;text-align:left}
+.pop.right{left:auto;right:0}
+.pop h2{margin-top:4px}
+.pop .note{margin:0}
+.pop dl.kv{grid-template-columns:max-content minmax(0,1fr);gap:4px 14px}
+.pop dl.keys dt{font:500 12px/20px var(--mono);letter-spacing:0;text-transform:none;color:var(--ink);white-space:nowrap}
+.pop dl.keys dd{font-weight:400;color:var(--mut)}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.check input{width:15px;height:15px;accent-color:var(--accent);flex:none}
+
+/* focus view: what can roll is rolled; the sites, the incidents and the pause stay */
+.app.focus .top{min-height:36px;padding:3px 10px;gap:4px 10px}
+.app.focus .top .brand span,.app.focus .top .nofocus,.app.focus .top .popwrap.lg{display:none}
+.app.focus .top .chip{padding:1px 9px}
+.app.focus .top .tbtn{min-height:28px;padding:2px 10px}
+
+/* the scrubber as one line, on a page that is always about now */
+.scrub.thin{display:flex;align-items:center;gap:12px;padding:2px 12px;min-height:26px}
+.scrub.thin .note{margin-right:auto}
+.scrub.thin .tbtn{min-height:22px;padding:0 8px;font:500 12px/20px var(--body)}
+.scrub.thin .scrubat{min-width:0}
+.tbtn.quiet{border-color:var(--line);color:var(--mut)}
+.tbtn.quiet:hover:not(:disabled){color:var(--ink)}
+
+/* the head of a page: one line, the notes behind a button */
+.phead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 14px;min-width:0}
+.phead h1{margin:0;white-space:nowrap}
+.about{margin:-4px 0 16px;padding:10px 14px;border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:5px;color:var(--mut);font-size:14px;line-height:21px;max-width:120ch}
+.about p{margin:0 0 6px}.about p:last-child{margin:0}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 14px;min-width:0}
+.toolbar.stick{position:sticky;top:-22px;z-index:6;background:var(--bg);padding:8px 0;margin:-8px 0 8px}
+.find{padding:4px 9px;font-size:13px;max-width:100%}
+
+/* a part that folds */
+.fold{border-top:1px solid var(--line)}
+.fold:first-child{border-top:0}
+.foldhead{display:flex;align-items:center;gap:9px;width:100%;padding:9px 16px;text-align:left;min-width:0}
+.foldhead:hover{background:var(--raise)}
+.foldhead .chev{color:var(--dim);flex:none;width:12px}
+.foldhead .foldtitle{font:600 14px/20px var(--body);letter-spacing:.07em;text-transform:uppercase}
+.foldhead .note{margin-left:auto;text-align:right;min-width:0}
+.foldbody{min-width:0}
+
+/* a heading that sorts */
+.sortb{font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;padding:0;white-space:nowrap}
+.sortb:hover{color:var(--ink)}
+th[aria-sort="ascending"],th[aria-sort="descending"]{color:var(--ink)}
+
+/* a page whose main table takes the height that is left: one scroll bar, its header stays */
+.fillpage{display:flex;flex-direction:column;height:100%;min-height:520px}
+.fillpage>*{flex:none}
+.fillpage>.fillcard{flex:1 1 0;min-height:260px;display:flex;flex-direction:column}
+.fillcard>.scroll,.fillcard>.bd.scroll{flex:1 1 0;min-height:0;max-height:none !important;overflow:auto}
+
+/* compact rows: the text keeps its size, the rows lose their air */
+.app.dense .tbl td{padding-top:3px;padding-bottom:3px}
+.app.dense .tbl th{padding-top:5px;padding-bottom:5px}
+
+/* a value list whose labels are long keeps them on one line */
+dl.kv.wide{grid-template-columns:minmax(120px,max-content) minmax(0,1fr)}
+
+@media (max-width:820px){
+  .railfold{display:none}
+  .pop{position:fixed;top:56px;left:8px;right:8px;max-width:none}
+  .scrub.thin .note{font-size:12px}
+  .toolbar.stick{position:static}
+}
+
+/* the bar stays one row at 1440: the second word of the name gives way first */
+@media (max-width:1620px){.top .lg2{display:none}}
+
+/* the fixture line is one thin line */
+.banner2.slim{padding:3px 12px;margin:0 0 12px;font-size:13px}

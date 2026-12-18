@@ -158,3 +158,41 @@ export function useWidth<T extends HTMLElement>(): [(el: T | null) => void, numb
   }, [el]);
   return [setEl, w];
 }
+
+const STORED = 'mmctl.ui.';
+const STORED_EVENT = 'mmctl-ui';
+/** What was chosen on this page, for a browser whose store is closed or full: the choice then holds until the page is loaded again. */
+const chosen = new Map<string, unknown>();
+/**
+ * A choice of how the page is laid out or filtered (a drawer open, a site, a filter), remembered in the browser of this
+ * PC and shared by every part of the page that reads the same key. It holds no value of the estate: only what a person chose.
+ */
+export function useStored(key: string, initial: boolean): [boolean, (v: boolean) => void];
+export function useStored(key: string, initial: number): [number, (v: number) => void];
+export function useStored<T extends string = string>(key: string, initial: T): [T, (v: T) => void];
+export function useStored<T extends string | number | boolean>(key: string, initial: T): [T, (v: T) => void] {
+  const read = useCallback((): T => {
+    const kept = chosen.get(key);
+    if (kept !== undefined && typeof kept === typeof initial) return kept as T;
+    try { const raw = localStorage.getItem(STORED + key); if (raw === null) return initial; const v: unknown = JSON.parse(raw); return typeof v === typeof initial ? (v as T) : initial; } catch { return initial; }
+  }, [key, initial]);
+  const [v, setV] = useState<T>(read);
+  useEffect(() => {
+    setV(read());
+    const on = (e: Event): void => { if ((e as CustomEvent<string>).detail === key) setV(read()); };
+    addEventListener(STORED_EVENT, on);
+    return () => { removeEventListener(STORED_EVENT, on); };
+  }, [key, read]);
+  const set = useCallback((next: T): void => {
+    try { localStorage.setItem(STORED + key, JSON.stringify(next)); chosen.delete(key); } catch { chosen.set(key, next); }
+    setV(next);
+    dispatchEvent(new CustomEvent(STORED_EVENT, { detail: key }));
+  }, [key]);
+  return [v, set];
+}
+
+/** Whether a key press was typed into a field: a page key (one without Alt) is then left to the field. */
+export function typing(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null;
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+}

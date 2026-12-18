@@ -1,0 +1,71 @@
+/* The estate pages (Estate, Sites, Seats, Trading, Reference): what is theirs alone. The parts every page shares are in shell.css. */
+
+/* Estate: the selection and the open incidents share the column beside the map; the site cards rise under it */
+.sidecol{display:flex;flex-direction:column;gap:16px;min-width:0}
+.sidecol>*{min-width:0}
+.sidecol .incstrip{margin-top:0}
+.sidecol .incstrip ul{max-height:320px;overflow-y:auto}
+.sidecol .incstrip .hd .pill{white-space:normal}
+.sidecol .incstrip li .linkbtn{text-align:left;min-width:0}
+.sidepick{gap:8px 16px;border-top:1px solid var(--line)}
+.sidepick select{max-width:100%}
+.sitecards{margin-top:16px;align-items:start}
+.map .foldbody .legend{border-top:0;padding-top:2px}
+
+/* a column of cards beside another card, or under a main one */
+.stackcol{display:flex;flex-direction:column;gap:16px;min-width:0}
+.stackcol>*{min-width:0}
+
+/* Sites: the reads by tier */
+.tbl tr.grouprow th{position:static;background:rgba(255,255,255,.04);color:var(--ink);padding-top:7px;padding-bottom:7px}
+.tbl tr.grouprow th .note{font-weight:400;letter-spacing:0;text-transform:none}
+
+/* Seats: one row a seat, and its card below */
+.seatmatrix tbody tr{cursor:pointer}
+.seat{scroll-margin-top:16px}
+.seat:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seat .bd>.why:first-child{margin:0 0 12px}
+.seat dl.kv.wide dd{font-family:var(--mono)}
+
+/* a figure with its name over it */
+.tile{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tile.grow{flex:1 1 260px}
+.tlabel{font:600 12px/16px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.tval{font:500 18px/24px var(--mono);overflow-wrap:anywhere}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px 16px;margin:0 0 14px}
+.tiles .tile{border:1px solid var(--line);border-radius:5px;padding:8px 12px}
+
+/* Trading · P&L: the desk total, and a site that was not read as one line */
+.pnltotal{margin:0 0 16px}
+.pnltotal .bd{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:flex-end}
+.pnlstrip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 16px;margin:0 0 16px;min-width:0}
+
+/* Trading · Books: four seat books in a row where there is room; a part of the view reached from the toolbar stops under it */
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:16px}
+.grid4>*{min-width:0}
+.jumpto{scroll-margin-top:96px}
+.jumps{gap:6px}
+
+/* a long table that is not the page's only one: it takes the window's height, and its header stays */
+.tallscroll{max-height:max(320px,calc(100vh - 300px))}
+
+/* the meaning of a table's columns, in the notes of a page */
+dl.kv.colkey{margin:0 0 6px}
+
+/* Trading · skyline: a bar is a link to its instrument's ribbon */
+.skyline a{cursor:pointer}
+.skyline a:focus-visible{outline:none}
+.skyline a:focus-visible .bar{stroke:var(--accent);stroke-width:2}
+
+/* Trading · depth: a cell as wide as the card allows, and the times over the cells */
+.heat td{width:var(--cw,12px);min-width:var(--cw,12px)}
+.heat thead th.mark{padding:0 0 3px 3px;border-left:1px solid var(--line2);text-align:left}
+.heat thead th.mark.part{border-left:0}
+
+/* Trading · ribbon: the times under the drawing */
+.ribbon .tick{stroke:rgba(255,255,255,.14);stroke-width:1}
+.ribtimes{position:relative;display:flex;justify-content:space-between;margin-top:4px;min-height:19px}
+.ribtimes .at{position:absolute;top:0;width:48px;margin-left:-24px;text-align:center}
+
+/* seat cards are as tall as what they hold */
+.seatcards{align-items:start}

@@ -15,12 +15,18 @@ export function moment(ts: number, zone = 'Asia/Jerusalem'): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(ts);
 }
 
-export function Scrubber({ page }: { page: string }): JSX.Element | null {
+export function Scrubber({ page, focus = false }: { page: string; focus?: boolean }): JSX.Element | null {
   const now = useRealNow(1000);
   const at = useReplay();
   const [span, setSpan] = useState<number>(SPANS[0][0]);
   const [speed, setSpeed] = useState<number>(SPEEDS[0][0]);
   const [playing, setPlaying] = useState(false);
+  // On a page that is always about now the bar has nothing to move: it is one thin line that says so, and opens when asked.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => { setOpened(false); }, [page]);
+  // Opened by its button, which then is gone: the focus goes to the slider.
+  const range = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (opened) range.current?.focus(); }, [opened]);
   const h = usePoll(api.history, 30_000, true, '', false);
   // When each incident of the kept days opened: a mark on the track that leads to that moment.
   const marks = usePoll(api.incidentMarks, 15_000, true, '', false);
@@ -51,6 +57,15 @@ export function Scrubber({ page }: { page: string }): JSX.Element | null {
   const W = Math.max(0, trackW - 16);
   const x = (t: number): number => Math.round(Math.max(0, Math.min(W, ((t - from) / Math.max(1, now - from)) * W)));
   const follows = REPLAYED_PAGES.has(page);
+  if (!follows && at === null && !opened) {
+    return (
+      <div className={`scrub thin${focus ? ' infocus' : ''}`} data-replay="now">
+        <span className="note">This page is always about now.</span>
+        <button className="tbtn quiet" aria-expanded={false} onClick={() => { setOpened(true); }}>Time scrubber</button>
+        <span className="scrubat live">● now</span>
+      </div>
+    );
+  }
   return (
     <div className={`scrub ${at === null ? '' : 'on'}`} data-replay={at === null ? 'now' : String(at)}>
       {at !== null && (
@@ -79,7 +94,7 @@ export function Scrubber({ page }: { page: string }): JSX.Element | null {
                 aria-label={`Go to ${moment(m.opened)}, when this ${m.severity} incident opened: ${m.title}`} onClick={() => { setPlaying(false); go(Math.ceil(m.opened / 1000) * 1000); }} />
             ))}
           </div>
-          <input type="range" aria-label="Moment shown" aria-valuetext={at === null ? 'now' : `${moment(at)} Israel time`} min={from} max={now} step={step} value={at === null ? now : Math.max(from, at)}
+          <input ref={range} type="range" aria-label="Moment shown" aria-valuetext={at === null ? 'now' : `${moment(at)} Israel time`} min={from} max={now} step={step} value={at === null ? now : Math.max(from, at)}
             onChange={(e) => { setPlaying(false); go(Number(e.target.value)); }} />
         </div>
         <button className="tbtn" title="Forward one look (ten seconds)" aria-label="Forward ten seconds" disabled={at === null} onClick={() => { go((at ?? now) + step); }}>+10 s</button>
