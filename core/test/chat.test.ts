@@ -839,3 +839,28 @@ test('the account check: Claude Code itself says whether a login stands, until w
   assert.equal(accounts.get('a1').login.state, 'ok');
   assert.equal(host.running(), 0);
 });
+
+test('a list written before chats named themselves: a used chat still called by the default takes its first question, once; a person\'s later title stays', async () => {
+  const old = join(dir, 'data-old');
+  mkdirSync(join(old, 'chat'), { recursive: true });
+  const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'] as const;
+  const rec = (id: string, more: Record<string, unknown>): Record<string, unknown> => ({ id, mode: 'trading', title: 'Desk chat', account: 'a1', accounts: ['a1'], auto: true, model: 'fable', permission: 'manual', by: 'dev', createdAt: '2026-12-16T10:00:00.000Z', lastActiveAt: '2026-12-16T10:00:00.000Z', started: true, costUsd: 0, named: true, ...more });
+  writeFileSync(join(old, 'chats.json'), JSON.stringify({ chats: [rec(ids[0], {}), rec(ids[1], {}), rec(ids[2], { started: false, named: false }), rec(ids[3], { title: 'My own name' })] }));
+  const items = (text: string): string => JSON.stringify({ items: [{ kind: 'note', text: 'started', at: 1 }, { kind: 'user', text, at: 2, by: 'dev' }, { kind: 'user', text: 'a second question', at: 3, by: 'dev' }] });
+  writeFileSync(join(old, 'chat', `${ids[0]}.json`), items('why is SP_SECTORS dark?\nmore'));
+  writeFileSync(join(old, 'chat', `${ids[1]}.json`), items('CLF7 at 77.7 what now?'));
+  writeFileSync(join(old, 'chat', `${ids[3]}.json`), items('something else'));
+  const titles = (h: ChatHost): Record<string, string> => Object.fromEntries((h.list()['chats'] as { id: string; title: string }[]).map((c) => [c.id, c.title]));
+  const first = new ChatHost({ ...chatOptions, dataDir: old });
+  // A first line the scrub withholds names nothing; a chat nobody used waits for its first message; a person's title is not touched.
+  assert.deepEqual(titles(first), { [ids[0]]: 'why is SP_SECTORS dark?', [ids[1]]: 'Desk chat', [ids[2]]: 'Desk chat', [ids[3]]: 'My own name' });
+  await first.stopAll();
+  // Once: a chat a person afterwards calls "Desk chat" keeps that name at the next start.
+  const j = JSON.parse(readFileSync(join(old, 'chats.json'), 'utf8')) as { titles: number; chats: { id: string; title: string }[] };
+  assert.equal(j.titles, 1);
+  (j.chats.find((c) => c.id === ids[0]) as { title: string }).title = 'Desk chat';
+  writeFileSync(join(old, 'chats.json'), JSON.stringify(j));
+  const second = new ChatHost({ ...chatOptions, dataDir: old });
+  assert.equal(titles(second)[ids[0]], 'Desk chat');
+  await second.stopAll();
+});

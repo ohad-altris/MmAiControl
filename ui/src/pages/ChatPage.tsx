@@ -3,7 +3,7 @@ import { ApiError, api, type Accounts, type ChatHit, type ChatMode, type ChatSum
 import { Markdown } from '../Markdown';
 import { ChatWindow, DrawerButton, DrawerPin, useDrawer, type Drawer } from '../Chat';
 import { ago, pct } from '../format';
-import { useRealNow, usePoll } from '../hooks';
+import { useRealNow, usePoll, useStored } from '../hooks';
 
 /** What the trading chats remember between chats: Claude Code's own memory files for the desk folder, shown as text. A person can remove one. */
 function MemoryPane({ back, drawer }: { back: () => void; drawer: Drawer }): JSX.Element {
@@ -61,7 +61,15 @@ export function ChatPage({ mode, accounts, selected }: { mode: ChatMode; account
   const drawer = useDrawer('chats.pinned', picked);
   const [options, setOptions] = useState(false);
   const search = useRef<HTMLInputElement>(null);
-  const pick = (id: string | null): void => { drawer.close(); location.hash = id ? `#/${base}/${id}` : `#/${base}`; };
+  // The list as the page has its own address; the page's plain address goes to the chat a person was in last.
+  const pick = (id: string | null): void => { drawer.close(); location.hash = id ? `#/${base}/${id}` : `#/${base}/list`; };
+  const [last, setLast] = useStored<string>(`chats.last.${mode}`, '');
+  useEffect(() => { if (open !== null && open !== last) setLast(open); }, [open, last, setLast]);
+  useEffect(() => {
+    if (selected !== null || data === null || chats.length === 0) return;
+    const to = chats.find((c) => c.id === last) ?? chats[0];
+    if (to) location.replace(`#/${base}/${to.id}`);
+  }, [selected, data, chats, last, base]);
   /** A new chat: with what the form says (what went wrong is said in the list, which then opens), or (the "+" of the bar, Alt+N) with the defaults, in the repository of the chat that is open. */
   const create = (defaults: boolean): void => {
     if (busy) return;

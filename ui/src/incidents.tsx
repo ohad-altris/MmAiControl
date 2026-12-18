@@ -39,7 +39,9 @@ export function notJudgedWords(s: Judged | null): string {
 
 /** The short line of the top bar when nothing is open: never more than was judged. */
 export function noneOpenShort(s: Judged | null): string {
-  return ['no open incident', notJudgedWords(s), notReachedWords(s)].filter(Boolean).join(' · ');
+  // The bar has one row: the count alone here; which conditions and which sites is said on the Incidents page, one click away.
+  const n = s?.notJudged ?? 0;
+  return n > 0 ? `no open incident · ${n} not judged` : ['no open incident', notReachedWords(s)].filter(Boolean).join(' · ');
 }
 
 /** What is said when no incident is open: never more than was judged. */

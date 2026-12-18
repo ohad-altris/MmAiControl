@@ -15,7 +15,7 @@
  *    room, moving to the next when a limit is reached. A move is always written into the chat.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ACCOUNT_IDS, effective, isAccountId, modelUsed, type Account, type AccountId, type AccountManager } from './accounts.js';
 import { BRIEF } from './brief.js';
@@ -241,7 +241,7 @@ export class ChatHost {
   private load(): void {
     if (!existsSync(this.file)) return;
     try {
-      const j = JSON.parse(readFileSync(this.file, 'utf8')) as { chats?: unknown[] };
+      const j = JSON.parse(readFileSync(this.file, 'utf8')) as { chats?: unknown[]; titles?: unknown };
       for (const raw of (Array.isArray(j.chats) ? j.chats : []).slice(0, MAX_CHATS)) {
         const r = obj(raw);
         const id = str(r['id'], 40);
@@ -259,7 +259,26 @@ export class ChatHost {
         };
         this.chats.set(id, this.fresh(rec, false));
       }
+      // Once: a chat used before chats named themselves is called by the first message a person sent in it.
+      if (j.titles !== 1) { for (const c of this.chats.values()) this.nameOld(c.rec); try { this.save(); } catch { /* tried again at the next start */ } }
     } catch { /* an unreadable list starts empty; Claude Code's own history files are untouched */ }
+  }
+
+  /** A chat that still carries the title every chat was given: the first line a person wrote in it, as the transcript keeps it (scrubbed), names it. */
+  private nameOld(rec: ChatRecord): void {
+    if (!rec.started || rec.title !== defaultTitle(rec.mode, rec.repo)) return;
+    try {
+      const f = this.transcript(rec.id);
+      if (statSync(f).size > 64 * 1024 * 1024) return;
+      const j = JSON.parse(readFileSync(f, 'utf8')) as { items?: unknown[] };
+      for (const raw of Array.isArray(j.items) ? j.items : []) {
+        const r = obj(raw);
+        if (r['kind'] !== 'user' || typeof r['text'] !== 'string') continue;
+        const t = titleFrom(r['text'].slice(0, 4000), this.o.scrub);
+        if (t) { rec.title = t; rec.named = true; }
+        return;
+      }
+    } catch { /* no transcript was kept: the chat keeps its title */ }
   }
 
   private fresh(rec: ChatRecord, loaded: boolean): Live {
@@ -268,7 +287,7 @@ export class ChatHost {
 
   private save(): void {
     const chats = [...this.chats.values()].map((c) => c.rec);
-    writeFileSync(`${this.file}.tmp`, `${JSON.stringify({ chats }, null, 1)}\n`, { mode: 0o600 });
+    writeFileSync(`${this.file}.tmp`, `${JSON.stringify({ titles: 1, chats }, null, 1)}\n`, { mode: 0o600 });
     renameSync(`${this.file}.tmp`, this.file);
   }
 

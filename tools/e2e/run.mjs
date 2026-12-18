@@ -855,7 +855,11 @@ try {
     await page.locator('.memorypane .ctitle', { hasText: 'What the desk chats remember' }).waitFor();
     await page.locator('.memorypane .cnote', { hasText: 'Nothing is remembered yet.' }).waitFor();
     await page.screenshot({ path: join(shots, '18b-ask-memory.png') });
+    // The page's plain address opens the chat a person was in last, not the list; the list has its own address.
     await page.locator('nav.rail a', { hasText: 'Ask' }).click();
+    await page.waitForFunction(() => /^#\/ask\/[0-9a-f-]{36}$/.test(location.hash));
+    await page.locator('.chatpane').waitFor();
+    await page.goto(`${BASE}/#/ask/list`);
     await page.locator('.sess .t').first().click();
     await page.locator('.msg.user .bubble', { hasText: 'FAKE-TOOL what is open at aur?' }).waitFor();
   });
@@ -1009,6 +1013,19 @@ try {
     await page.locator('nav.rail').waitFor();
     const railW = async () => Math.round((await page.locator('nav.rail').boundingBox()).width);
     if ((await railW()) < 150) throw new Error('the rail does not start open');
+    // The bar is one row on the owner's screen, also with the longest thing the incidents chip says on the live estate.
+    const was = page.viewportSize();
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.locator('header.top [data-incidents]').waitFor();
+    const barH = await page.evaluate(() => {
+      const chip = document.querySelector('header.top [data-incidents]');
+      chip.textContent = 'no open incident · 88 not judged';
+      return Math.round(document.querySelector('header.top').getBoundingClientRect().height);
+    });
+    if (barH > 60) throw new Error(`the top bar takes two rows at 1920 px (${barH} px high)`);
+    if (was) await page.setViewportSize(was);
+    await page.reload();
+    await page.locator('nav.rail').waitFor();
     await page.getByRole('button', { name: /Roll the navigation up/ }).click();
     if ((await railW()) > 60) throw new Error('the rail did not roll up');
     if ((await page.locator('nav.rail a').count()) !== 15) throw new Error('a page left the rail when it rolled up');
@@ -1052,8 +1069,8 @@ try {
     const tour = join(shots, 'tour');
     mkdirSync(tour, { recursive: true });
     const PAGES = ['estate', 'sites', 'sites/aur', 'seats', 'trading/positions/aur', 'trading/pnl', 'trading/fills', 'trading/books/aur', 'trading/hunters/aur', 'trading/rolls/aur', 'trading/volbot/aur', 'trading/skyline/aur', 'trading/depth/aur', 'trading/ribbon/aur',
-      'reference', 'timeline', 'incidents', 'ask', 'ask/memory', 'code', 'workbench', 'development', 'accounts', 'knowledge', 'access', 'settings'];
-    const NAMES = { ask: 'ask', code: 'workbench', workbench: 'terminal', 'ask/memory': 'ask-memory' };
+      'reference', 'timeline', 'incidents', 'ask/list', 'ask/memory', 'code/list', 'workbench', 'development', 'accounts', 'knowledge', 'access', 'settings'];
+    const NAMES = { 'ask/list': 'ask', 'code/list': 'workbench', workbench: 'terminal', 'ask/memory': 'ask-memory' };
     // An open desk chat too: the reading cards, the tables, the strip of what an answer rests on.
     const tourToken = await page.evaluate(() => sessionStorage.getItem('mmctl.token'));
     const deskChat = ((await (await fetch(`${BASE}/api/chats`, { headers: { authorization: `Bearer ${tourToken}` } })).json()).chats ?? []).find((c) => c.mode === 'trading');
